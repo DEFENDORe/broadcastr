@@ -18,6 +18,7 @@ import { makeCtx, sendError, HttpError, setHttpErrorLog, pipeFile } from './http
 import { Catalog } from './data/catalog'
 import { Parental } from './data/parental'
 import { Joins } from './data/joins'
+import { Kinds } from './data/kinds'
 import { MyGroups } from './data/myGroups'
 import { Picks } from './data/picks'
 import { NewEpisodes } from './data/newEpisodes'
@@ -173,6 +174,9 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const picks = new Picks(app, meta)
   queries.picked = (kind) => picks.here(kind, new Set(catalog.enabledIds()))
   const myGroups = new MyGroups(app)
+  const kinds = new Kinds(app, meta)
+  catalog.afterEpg.add(() => kinds.soon())
+  kinds.soon(3 * 60_000)
   const sports = new Sports(app, queries)
   const tuners = new Tuners(app)
   // (what is read of a provider's film while it plays stays on the disk for the evening: stream/filmKept.ts)
@@ -221,7 +225,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   setTimeout(() => void forgetOld(), 15_000).unref?.()
   setInterval(() => void forgetOld(), 24 * 3600_000).unref?.()
   app.onSettings((st, before) => {
-    if (tmdbOn(st) && (!tmdbOn(before) || tmdbKey(st) !== tmdbKey(before))) queueAllLibraries()
+    if (tmdbOn(st) && (!tmdbOn(before) || tmdbKey(st) !== tmdbKey(before))) { queueAllLibraries(); kinds.soon() }
   })
   const devices = new Devices(app)
   const playLog = new PlayLog(app)
@@ -454,6 +458,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     outputs.hdhr.discovery(false, 0)
     updates.close()
     newEpisodes.close()
+    kinds.close()
     notifier.close()
     backups.close()
     remotes.close()

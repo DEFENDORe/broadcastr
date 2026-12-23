@@ -171,11 +171,15 @@ export function LiveView () {
   useEffect(() => { if (loaded.key) listIs(channels, loaded.key) }, [channels, loaded.key])
   // "Now playing": switch to the playing channel's group and focus it
   const reveal = useStore(liveReveal, (s) => s)
-  const pendingReveal = useRef<{ id: string, group: string | null, time: number | null } | null>(null)
+  const pendingReveal = useRef<{
+    id: string, group: string | null, time: number | null, whole: boolean
+  } | null>(null)
   useEffect(() => {
     if (reveal.n === revealConsumed || !reveal.channelId) return
     revealConsumed = reveal.n
-    pendingReveal.current = { id: reveal.channelId, group: reveal.groupKey, time: reveal.time }
+    pendingReveal.current = {
+      id: reveal.channelId, group: reveal.groupKey, time: reveal.time, whole: reveal.whole,
+    }
     setSportsOnly(false)
     if (reveal.groupKey) setGroupKey(reveal.groupKey)
   }, [reveal.n]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -206,7 +210,7 @@ export function LiveView () {
       if (mode === 'guide') {
         // (the focus first: the guide puts its highlight on something in sight when it comes)
         guideRef.current?.focus()
-        guideRef.current?.showChannelNow(idx, want.time ?? undefined)
+        guideRef.current?.showChannelNow(idx, want.time ?? undefined, want.whole)
       } else {
         setListScrollTo({ id: rowId, n: Date.now() })
       }

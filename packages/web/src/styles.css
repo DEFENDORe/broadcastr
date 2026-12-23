@@ -3219,3 +3219,29 @@ html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(
 .plays-table { overflow-x: auto; }
 .plays-table :is(th, td) { white-space: nowrap; }
 .plays-table .bad { color: var(--warn); font-weight: 600; }
+
+/* Documentaries in the guide, and what the colours there mean (views/settings/GuideLooks.tsx) */
+.g-prog.genre-docs { --gc: #14c4c9; }
+.kind-key { padding: 12px 0 14px; }
+.kind-key b { font-size: 14px; font-weight: 600; }
+.guide-opts-box .kind-key b { font-size: 13.5px; }
+.kind-key ul { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.kind-key li { display: flex; align-items: center; }
+.kind-key li::before { content: ''; width: 4px; height: 16px; margin-right: 8px; border-radius: 2px; background: var(--gc); }
+.kind-key .genre-sports { --gc: #2fbf71; }
+.kind-key .genre-news { --gc: #4a90e2; }
+.kind-key .genre-kids { --gc: #f5a623; }
+.kind-key .genre-movie { --gc: #b05cff; }
+.kind-key .genre-music { --gc: #ff5fa2; }
+.kind-key .genre-series { --gc: #8a93a6; }
+.kind-key .genre-docs { --gc: #14c4c9; }
+
+/* A game shown again by a channel: its own line on the card (views/sports/ShownAgain.tsx) */
+.game-actions.again { margin-top: 10px; }
+.kind-key li { white-space: nowrap; }
+
+/* Favourite teams (views/settings/TeamsDialog.tsx), and their mark on a game's card */
+.teams-list { display: flex; flex-direction: column; max-height: 50vh; margin-top: 10px; overflow: auto; }
+.teams-list .opt { flex: none; justify-content: flex-start; min-height: 44px; padding-right: 8px; border-bottom: 1px solid var(--line); }
+.teams-list .opt-text { flex: 1; }
+.team-mine { flex: none; color: #f5b83d; }

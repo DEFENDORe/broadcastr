@@ -2,6 +2,7 @@
 // the one object made from it (index.ts) and doesn't deal with addresses or requests.
 
 import type { GameStats } from '@broadcastr/core/sports/stats'
+import type { TeamPick } from '@broadcastr/core/sports/teams'
 import { unpackOptions } from '@broadcastr/core/sports/sent'
 import type {
   Channel, Movie, Series, Episode, Programme, Source, EpgSource, Progress, Schedule, Recording, ItemKind,
@@ -405,14 +406,21 @@ export class Backend {
       games: r.games,
       tomorrow: r.tomorrow,
       yesterday: r.yesterday,
+      older: r.older ?? [],
       error: r.error,
       tag: r.tag ?? '',
-      ...(r.watch ? { options: unpackOptions(r), progGame: new Map<string, string>(r.progGame) } : {}),
+      ...(r.watch ? {
+        options: unpackOptions(r),
+        progGame: new Map<string, string>(r.progGame),
+        replayed: new Map<string, string>(r.replayed ?? []),
+      } : {}),
     }
   }
 
   /** One game's score by period, who scored, team numbers and players */
   gameStats (gameId: string): Promise<GameStats> { return get(`/api/sports/game?${q({ id: gameId })}`) }
+
+  sportsTeams (league: string): Promise<TeamPick[]> { return get(`/api/sports/teams?${q({ league })}`) }
 
   // ---------------------------------------------------------------- backup
 

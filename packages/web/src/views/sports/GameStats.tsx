@@ -56,9 +56,11 @@ const SCROLL = 160
  * which takes the focus, and beside the picture while the game is being watched, where the player keeps it
  * (player/StatsPanel.tsx).
  */
-export function GameDetails ({ g, hidden, onClose, dialog, keys }: {
+export function GameDetails ({ g, hidden, again, onClose, dialog, keys }: {
   g: Game
   hidden: boolean
+  /** It is over, and is being watched again */
+  again?: boolean
   onClose: () => void
   dialog?: boolean
   keys?: RefObject<StatsKeys | null>
@@ -122,8 +124,13 @@ export function GameDetails ({ g, hidden, onClose, dialog, keys }: {
       </div>
       {!shown ? (
         <div className="gs-hidden">
-          <p className="muted">Scores are hidden. The details give the score away.</p>
-          <button ref={first} className="btn small" onClick={() => setShown(true)}>Show the details</button>
+          <p className="muted">
+            {again ? 'This game is over: the stats show how it ended.'
+              : 'Scores are hidden. The details give the score away.'}
+          </p>
+          <button ref={first} className="btn small" onClick={() => setShown(true)}>
+            {again ? 'Show the stats' : 'Show the details'}
+          </button>
         </div>
       ) : (
         <>

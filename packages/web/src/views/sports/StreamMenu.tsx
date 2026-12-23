@@ -37,8 +37,10 @@ export function useRanked (opts: WatchOption[]) {
  * The streams that show one game, best first, to pick one from. Drawn over the page rather than
  * in the card: the cards are kept out of layout while off screen, which would cut it off.
  */
-export function StreamMenu ({ title, note, opts, live, marks, mark, tone, onPick, onClose }: {
+export function StreamMenu ({ title, note, opts, live, when, marks, mark, tone, onPick, onClose }: {
   title: string, note: string, opts: RankedOption[], live: boolean,
+  /** When each shows it, where that differs */
+  when?: (o: WatchOption) => string,
   /** Streams that have a reminder or a recording already (channel ids), marked with `mark` */
   marks?: Set<string>, mark?: string, tone?: 'record',
   onPick: (o: WatchOption) => void, onClose: () => void
@@ -81,7 +83,9 @@ export function StreamMenu ({ title, note, opts, live, marks, mark, tone, onPick
               <Logo src={o.channel.logo} name={o.channel.name} />
               <span className="watch-text">
                 <span className="watch-name">{o.channel.name}</span>
-                {o.programme && <span className="muted small watch-prog">{o.programme.title}</span>}
+                {o.programme && (
+                  <span className="muted small watch-prog">{when ? `${when(o)} · ` : ''}{o.programme.title}</span>
+                )}
               </span>
               <span className="watch-kind">
                 {marks?.has(o.channel.id) && <span className="stream-mark">{mark}</span>}

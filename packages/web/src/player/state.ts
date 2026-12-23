@@ -12,7 +12,8 @@ export type PlayItem =
   | { kind: 'episode', episode: Episode, series: Series }
   | { kind: 'recording', recording: Recording }
   /** A past programme from the provider's archive; `from` = wall-clock start of playback */
-  | { kind: 'catchup', channel: Channel, programme: Programme, from: number }
+  /** `game`: a game's replay, started on the Sports page (its id there) */
+  | { kind: 'catchup', channel: Channel, programme: Programme, from: number, game?: string }
 
 export type PlayerMode = 'dock' | 'full' | 'mini'
 

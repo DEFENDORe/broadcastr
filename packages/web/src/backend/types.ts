@@ -14,12 +14,15 @@ export interface SportsScores {
   games: Game[]
   tomorrow: Game[]
   yesterday: Game[]
+  /** From before yesterday, those that can still be watched */
+  older: Game[]
   error: string | null
 }
 /** … and with them where each game can be watched */
 export interface SportsData extends SportsScores {
   options: Map<string, WatchOption[]>
   progGame: Map<string, string>
+  replayed: Map<string, string>
 }
 
 export interface TmdbStatus {

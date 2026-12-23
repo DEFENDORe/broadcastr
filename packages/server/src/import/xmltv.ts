@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { eventOf } from '@broadcastr/core/lib/eventName'
 import { channelCountry } from '@broadcastr/core/lib/region'
 import { HOUR } from '@broadcastr/core/lib/util'
-import { genreOf } from '@broadcastr/core/lib/genre'
+import { genreOf, kindOfCategories, nothingOn } from '@broadcastr/core/lib/genre'
 import { guideSuits, freeGuide } from '@broadcastr/core/lib/freeGuides'
 import { channelNames, epgChannelNames, MATCHING } from '@broadcastr/core/lib/epgMatch'
 import { sportyProgramme } from '@broadcastr/core/sports/match'
@@ -15,6 +15,7 @@ import { openSource } from '../net/fetch'
 import type { Db } from '../db/sqlite'
 import { BATCH, type EpgReporter } from './shared'
 import { forgetProgrammes } from './forget'
+import { KnownKinds, shareKinds } from './kinds'
 
 /** How long programmes are kept once they are over: as far back as the TV guide goes */
 const PAST = 12 * HOUR
@@ -121,6 +122,7 @@ export async function importXmltv (
   const opened = await openSource(from)
   const now = Date.now()
   const keepFrom = now - PAST
+  const known = new KnownKinds(db)
   // What may have been a game is kept longer if a provider has an archive: yesterday's games are found by it
   const archive = !!db.get('SELECT 1 FROM channels WHERE archive_days > 0 OR catchup IS NOT NULL LIMIT 1')
   const keepSport = archive ? now - REPLAY_SPAN : keepFrom
@@ -203,7 +205,8 @@ export async function importXmltv (
       const stop = sp.stop ?? sp.start + HOUR
       if (stop < keepSport || sp.start > keepUntil) return
       const title = sp.title || 'Untitled'
-      const genre = genreOf(sp.categories, title) ?? null
+      const genre = (nothingOn(title) ? undefined : kindOfCategories(sp.categories))
+        ?? known.of(title, sp.start, stop) ?? null
       if (stop < keepFrom && !sportyProgramme(title, sp.secondaryTitle, genre)) return
       const ex: Record<string, unknown> = {}
       if (sp.episodeNum) ex.ep = sp.episodeNum
@@ -264,6 +267,7 @@ export async function importXmltv (
   if (staleCh.length) db.tx(() => { for (const r of staleCh) db.run('DELETE FROM epg_channels WHERE id = ?', r.id) })
   await forgetPast(db, keepFrom, keepSport)
   importEvents(db)
+  await shareKinds(db)
   report.changed(['programmes', 'epg'])
   report.patchEpg({
     lastSync: Date.now(),

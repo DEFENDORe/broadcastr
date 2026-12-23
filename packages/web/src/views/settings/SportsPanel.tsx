@@ -4,7 +4,9 @@ import { COUNTRY_NAMES, autoCountry } from '@broadcastr/core/lib/region'
 import { LEAGUES } from '@broadcastr/core/sports/espn'
 import { useSettings } from '../../app/state'
 import { updateSettings } from '../../app/actions'
-import { Group, Row, Toggle } from './parts'
+import { hasTeams, teamKey } from '@broadcastr/core/sports/teams'
+import { openDialog } from '../../app/nav'
+import { Group, Pick, Row, Toggle } from './parts'
 
 export function SportsSettings () {
   const s = useSettings((x) => x)
@@ -43,6 +45,26 @@ export function SportsSettings () {
         </select>
       </Row>
     </Group>}
+    {s.sportsEnabled && s.sportsLeagues.some(hasTeams) && (
+      <Group title="Favourite teams">
+        <p className="muted small">Their games come first on the Sports page and on Home.</p>
+        {LEAGUES.filter((l) => hasTeams(l.id) && s.sportsLeagues.includes(l.id)).map((l) => {
+          // (a football club is one in every competition it plays in: see teamKey)
+          const n = s.sportsTeams.filter((k) => k.startsWith(teamKey(l.id, ''))).length
+          return (
+            <Row key={l.id} label={l.name}>
+              <Pick
+                title={`Choose your ${l.name} teams`}
+                none={!n}
+                onClick={() => openDialog({ kind: 'teams', league: l.id })}
+              >
+                {n ? `${n} ${n === 1 ? 'team' : 'teams'}` : 'None'}
+              </Pick>
+            </Row>
+          )
+        })}
+      </Group>
+    )}
     {s.sportsEnabled && <section className="card-section set-group" id="sports-settings">
       <h3>Leagues</h3>
       <div className="chips">

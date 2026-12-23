@@ -7,7 +7,11 @@ import { fetchGameStats, type GameStats } from '@broadcastr/core/sports/stats'
 import {
   matchGames, matchingGames, sportyChannel, sportyProgramme, type WatchOption,
 } from '@broadcastr/core/sports/match'
-import { replaysOf, REPLAY_SPAN } from '@broadcastr/core/sports/replay'
+import { replaysOf, REPLAY_DAYS, REPLAY_SPAN } from '@broadcastr/core/sports/replay'
+import {
+  findingReruns, maybeRerun, mayBeIn, rerunOptions, RERUN_DAYS,
+} from '@broadcastr/core/sports/rerun'
+import { fetchTeams, type TeamPick } from '@broadcastr/core/sports/teams'
 import { packOptions } from '@broadcastr/core/sports/sent'
 import { boardGoodFor, LIVE } from '@broadcastr/core/sports/fresh'
 import { archiveDays, canCatchup } from '@broadcastr/core/lib/catchup'
@@ -28,7 +32,11 @@ export interface SportsResult extends Partial<ReturnType<typeof packOptions>> {
   games: Game[]
   tomorrow: Game[]
   yesterday: Game[]
+  /** From before yesterday: those that can still be watched, the last first */
+  older: Game[]
   progGame?: [string, string][]
+  /** Programmes that show a game that is over, from the archive or once more: the guide shows no score there */
+  replayed?: [string, string][]
   tag: string
   updated: number
   error: string | null
@@ -38,7 +46,11 @@ export class Sports {
   private boards = new Map<string, { at: number, keep: number, games: Promise<Game[]> }>()
   private matched = new Map<string, { key: string, found: Promise<ReturnType<typeof matchGames>> }>()
   /** Where games that are over were shown on channels with an archive, by viewer */
-  private replays = new Map<string, { key: string, options: Map<string, WatchOption[]> }>()
+  private replays = new Map<string, {
+    key: string, options: Map<string, WatchOption[]>, shown: Map<string, string>
+  }>()
+  /** Programmes that show an old game again, by viewer */
+  private reruns = new Map<string, { key: string, found: Promise<Map<string, string>> }>()
 
   constructor (private app: App, private queries: Queries) {
     const apply = () => { if (app.settings.sportsApi) setSportsApiBase(app.settings.sportsApi) }
@@ -46,15 +58,18 @@ export class Sports {
     app.onSettings(apply)
   }
 
-  private board (league: string, day?: Date): Promise<Game[]> {
+  /** `keep`: how long at least, for a day that is long over */
+  private board (league: string, day?: Date, keep = 0): Promise<Game[]> {
     const key = league + '|' + (day ? day.toDateString() : 'current')
     const hit = this.boards.get(key)
     if (hit && Date.now() - hit.at < hit.keep) return hit.games
     const games = fetchScoreboard(league, (url) => getJson(url, { timeout: 15_000 }), day)
+    // (nobody asks for the boards of last week any more)
+    for (const [k, b] of this.boards) if (Date.now() - b.at > 24 * HOUR) this.boards.delete(k)
     // Good for half a minute until it is known what is on it: then for as long as nothing on it can change
     const read = { at: Date.now(), keep: LIVE, games }
     this.boards.set(key, read)
-    games.then((list) => { read.keep = boardGoodFor(list, read.at) }, () => {
+    games.then((list) => { read.keep = Math.max(keep, boardGoodFor(list, read.at)) }, () => {
       if (this.boards.get(key) === read) this.boards.delete(key)
     })
     return games
@@ -78,6 +93,18 @@ export class Sports {
     // Only so many kept: the oldest go first
     for (const key of this.details.keys()) { if (this.details.size <= 60) break; this.details.delete(key) }
     return stats
+  }
+
+  private teamLists = new Map<string, { at: number, teams: Promise<TeamPick[]> }>()
+
+  /** A league's teams, to pick favourites from (they change once a year) */
+  teams (league: string): Promise<TeamPick[]> {
+    const hit = this.teamLists.get(league)
+    if (hit && Date.now() - hit.at < 24 * HOUR) return hit.teams
+    const teams = fetchTeams(league, (url) => getJson(url, { timeout: 15_000 }))
+    this.teamLists.set(league, { at: Date.now(), teams })
+    teams.then((t) => { if (!t.length) this.teamLists.delete(league) }, () => this.teamLists.delete(league))
+    return teams
   }
 
   /** A game from a scoreboard already fetched for someone (so an id from outside never starts a fetch of its own) */
@@ -110,7 +137,10 @@ export class Sports {
   private findReplays (viewer: Viewer, games: Game[], lists: string, now: number): Map<string, WatchOption[]> {
     const key = [lists, viewer.kids, viewer.prefs.hideAdult].join('|')
     let known = this.replays.get(viewer.id)
-    if (known?.key !== key) { known = { key, options: new Map() }; this.replays.set(viewer.id, known) }
+    if (known?.key !== key) {
+      known = { key, options: new Map(), shown: new Map() }
+      this.replays.set(viewer.id, known)
+    }
     const options = known!.options
     const fresh = games.filter((g) => g.state === 'post' && !options.has(g.id))
     if (fresh.length) {
@@ -124,9 +154,10 @@ export class Sports {
       }
       const programmes = !byEpgKey.size ? [] : this.sportyProgrammes(now).filter((p) =>
         byEpgKey.has(p.epgKey) && fresh.some((g) => p.stop > g.start && p.start < g.start + 7 * HOUR))
-      const found = byEpgKey.size || channels.length
-        ? matchGames({ games, only: new Set(fresh.map((g) => g.id)), programmes, byEpgKey, channels, now }).options
-        : new Map<string, WatchOption[]>()
+      const { options: found, progGame } = byEpgKey.size || channels.length
+        ? matchGames({ games, only: new Set(fresh.map((g) => g.id)), programmes, byEpgKey, channels, now })
+        : { options: new Map<string, WatchOption[]>(), progGame: new Map<string, string>() }
+      for (const [programme, game] of progGame) known!.shown.set(programme, game)
       const guide = new Map<string, Programme[]>()
       for (const p of programmes) {
         const list = guide.get(p.epgKey)
@@ -144,11 +175,40 @@ export class Sports {
     return out
   }
 
+  /**
+   * The programmes that show an old game again, up to a day ahead, and the games of the last week. The scoreboards
+   * of last week are only asked for where the guide has something that may be one, and once: nothing on them changes.
+   */
+  private async findReruns (
+    viewer: Viewer, leagues: string[], day: (offset: number) => Date, games: Game[],
+    known: Map<string, string>, lists: string, now: number
+  ) {
+    const byEpgKey = this.queries.channelsByEpgKeyCached(viewer)
+    // (not further than the games to come are known: two teams often meet again within days)
+    const programmes = this.sportyProgrammes(now).filter((p) =>
+      p.stop > now - REPLAY_SPAN && p.start < now + 24 * HOUR && byEpgKey.has(p.epgKey)
+      && !known.has(`${p.epgKey}|${p.start}`) && maybeRerun(p))
+    const asked = leagues.filter((l) => programmes.some((p) => mayBeIn(p, l)))
+    const boards = asked.flatMap((l) =>
+      Array.from({ length: RERUN_DAYS - 1 }, (_, i) => this.board(l, day(-2 - i), 12 * HOUR)))
+    const old = (await Promise.allSettled(boards)).flatMap((r) => r.status === 'fulfilled' ? r.value : [])
+    const all = [...new Map([...old, ...games].map((g) => [g.id, g])).values()]
+    const key = [lists, viewer.kids, viewer.prefs.hideAdult, Math.floor(now / (5 * 60_000)), known.size,
+      ...all.filter((g) => g.state === 'post').map((g) => g.id)].join('|')
+    let r = this.reruns.get(viewer.id)
+    if (r?.key !== key) {
+      r = { key, found: unhurried(findingReruns({ games: all, programmes, known })) }
+      this.reruns.set(viewer.id, r)
+    }
+    const found = await r!.found
+    return { found, old, options: rerunOptions(found, programmes, byEpgKey, now) }
+  }
+
   /** The programmes that may be a game, read for a whole hour's worth of the windows above at a time */
   private sporty: { v: string, hour: number, list: Programme[] } | null = null
 
   /**
-   * Programmes from yesterday to 36 hours ahead whose genre, title or subtitle is about sport:
+   * Programmes from some days ago to 36 hours ahead whose genre, title or subtitle is about sport:
    * a superset for any moment of this hour (each caller narrows it to its own window). With
    * several guides that window is most of the programmes table, so it is read once, and in the
    * file's own order with only the columns that decide: through the index on when programmes end,
@@ -243,19 +303,37 @@ export class Sports {
       found.catch(() => { if (this.matched.get(viewer.id)?.found === found) this.matched.delete(viewer.id) })
     }
     const { options, progGame } = await m.found
-    const replays = this.findReplays(viewer, [...yesterday, ...games], lists, now)
+    // (one of these that can't be read is only missed: today's games are what the page is for)
+    const before = (await Promise.allSettled(leagues.flatMap((l) =>
+      Array.from({ length: REPLAY_DAYS - 1 }, (_, i) => this.board(l, day(-2 - i), 12 * HOUR)))))
+      .flatMap((r) => r.status === 'fulfilled' ? r.value : []).filter((g) => !all.has(g.id))
+    const replays = this.findReplays(viewer, [...before, ...yesterday, ...games], lists, now)
+    const reruns = await this.findReruns(viewer, leagues, day, [...yesterday, ...games], progGame, lists, now)
+    const older = [...new Map([...before, ...reruns.old].map((g) => [g.id, g])).values()]
+      .filter((g) => !all.has(g.id) && (replays.has(g.id) || reruns.options.has(g.id)))
+      .sort((a, b) => b.start - a.start)
+    const replayed = new Map([...this.replays.get(viewer.id)?.shown ?? [], ...reruns.found])
     // What the where-to-watch part was made from: the same again, and it is the same (a replay leaves when its
     // archive no longer reaches back to it, so how many there are of each is part of it)
     const tag = createHash('sha1')
-      .update([viewer.id, key, ...[...replays].map(([id, list]) => id + ':' + list.length)].join('|'))
+      .update([viewer.id, key, ...[...replays].map(([id, list]) => id + ':' + list.length),
+        ...[...reruns.options].flatMap(([id, list]) =>
+          [id, ...list.map((o) => o.channel.id + o.programme!.start + o.live)])].join('|'))
       .digest('hex').slice(0, 16)
-    const scores = { games: today, tomorrow: later, yesterday, tag, updated: now, error: all.size ? null : error }
+    const scores = {
+      games: today, tomorrow: later, yesterday, older, tag, updated: now, error: all.size ? null : error,
+    }
+    const watch = new Map([...options, ...replays])
+    for (const [id, list] of reruns.options) {
+      watch.set(id, [...(watch.get(id) ?? []).filter((o) => o.replay), ...list])
+    }
     if (have === tag) return scores
     return {
       ...scores,
       // (once a game is over its channels show something else: where it can be had, the archive takes their place)
-      ...packOptions(new Map([...options, ...replays])),
+      ...packOptions(watch),
       progGame: [...progGame],
+      replayed: [...replayed],
     }
   }
 }

@@ -1,6 +1,7 @@
 // Home: what you were watching, your channels and what is on them, new episodes, what is coming up, today's
 // games and what is recommended. One row each, and a row with nothing in it isn't there.
 
+import { isFavouriteGame } from '@broadcastr/core/sports/teams'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PICKS, type ContinueItem } from '@broadcastr/core/prefs'
 import type { Channel, Movie, Schedule, Series } from '@broadcastr/core/types'
@@ -155,10 +156,11 @@ function ComingUp ({ items }: { items: Schedule[] }) {
   )
 }
 
-/** Today's games that are on one of your channels and aren't over: the ones being played first */
+/** Today's games that are on one of your channels and aren't over: favourite teams first, then the ones being played */
 function useTodaysGames () {
   const on = useSettings((s) => s.sportsEnabled && s.sportsScores)
   const leagues = useSettings((s) => s.sportsLeagues.length > 0)
+  const teams = useSettings((s) => s.sportsTeams)
   useEffect(() => on ? watchSports() : undefined, [on])
   const all = useSports((s) => s.games)
   const options = useSports((s) => s.options)
@@ -166,7 +168,8 @@ function useTodaysGames () {
   const known = useSports((s) => s.updated > 0 || !!s.error) || !on || !leagues
   const games = (on ? all : [])
     .filter((g) => g.state !== 'post' && options.get(g.id)?.length)
-    .sort((a, b) => Number(b.state === 'in') - Number(a.state === 'in') || a.start - b.start)
+    .sort((a, b) => Number(isFavouriteGame(b, teams)) - Number(isFavouriteGame(a, teams))
+      || Number(b.state === 'in') - Number(a.state === 'in') || a.start - b.start)
   return { games, options, known }
 }
 

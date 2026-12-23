@@ -18,6 +18,7 @@ export interface NavState {
     | { kind: 'programme' }
     | { kind: 'guideMatch' }
     | { kind: 'versions', id: string }
+    | { kind: 'teams', league: string }
     | { kind: 'myGroups', of: ItemKind }
     | { kind: 'putInGroups', of: ItemKind, ids: string[], name: string }
     | { kind: 'remote' }

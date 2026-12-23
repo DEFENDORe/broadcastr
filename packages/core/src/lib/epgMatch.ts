@@ -9,7 +9,7 @@
 //   "#wcbs"         a US station's call sign, however much city and network is written around it
 
 /** Goes up when guides have to be read again for a change here to show (what is kept of one depends on it) */
-export const MATCHING = 3
+export const MATCHING = 4
 
 const QUALITY =
   /\b(uhd|fhd|hd|sd|4k|8k|hevc|h\.?265|h\.?264|hdr|50fps|60fps|1080p?|720p?|2160p?|backup|vip|raw|multi(?:-?audio)?)\b/g

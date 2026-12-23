@@ -3,6 +3,7 @@
 
 import { useSettings } from '../../app/state'
 import { updateSettings } from '../../app/actions'
+import { KINDS } from '@broadcastr/core/lib/genre'
 import { Row, Toggle } from './parts'
 
 /** Pixels for an hour, and for a row: a name says more than a number, and needs no typing on a TV */
@@ -23,6 +24,16 @@ function Size ({ value, sizes, label, onChange }: {
       {!sizes.some(([n]) => n === value) && <option value={value}>As it is now</option>}
       {sizes.map(([n, name]) => <option key={n} value={n}>{name}</option>)}
     </select>
+  )
+}
+
+/** What the bar at the beginning of a programme says */
+function ColourKey () {
+  return (
+    <div className="kind-key">
+      <b>Colours in the guide</b>
+      <ul>{KINDS.map(([kind, name]) => <li key={kind} className={'genre-' + kind}>{name}</li>)}</ul>
+    </div>
   )
 }
 
@@ -58,6 +69,7 @@ export function GuideLooks ({ brief }: { brief?: boolean }) {
           onChange={(v) => updateSettings({ guideContinuousFiller: v })}
         />
       </Row>
+      <ColourKey />
     </>
   )
 }

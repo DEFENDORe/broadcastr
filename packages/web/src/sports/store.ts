@@ -13,9 +13,13 @@ export interface SportsState {
   /** Tomorrow and later (e.g. the next UFC card) */
   tomorrow: Game[]
   yesterday: Game[]
+  /** From before yesterday: those that can still be watched */
+  older: Game[]
   options: Map<string, WatchOption[]>
   /** `${epgKey}|${start}` → game id */
   progGame: Map<string, string>
+  /** The same for programmes that show a game that is over, from the archive or once more: no score is shown there */
+  replayed: Map<string, string>
   updated: number
   loading: boolean
   error: string | null
@@ -27,8 +31,10 @@ const sportsStore = createStore<SportsState>({
   games: [],
   tomorrow: [],
   yesterday: [],
+  older: [],
   options: new Map(),
   progGame: new Map(),
+  replayed: new Map(),
   updated: 0,
   loading: false,
   error: null,
@@ -37,7 +43,7 @@ const sportsStore = createStore<SportsState>({
 export const useSports = <S>(sel: (s: SportsState) => S) => useStore(sportsStore, sel)
 export const gameById = (id: string) => {
   const s = sportsStore.get()
-  return s.games.find((g) => g.id === id) ?? s.tomorrow.find((g) => g.id === id) ?? s.yesterday.find((g) => g.id === id)
+  return [s.games, s.tomorrow, s.yesterday, s.older].flatMap((l) => l.find((g) => g.id === id) ?? [])[0]
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -48,7 +54,10 @@ let have = ''
 export async function refreshSports () {
   const s = settingsStore.get()
   if (!s.sportsEnabled || !s.sportsScores || !s.sportsLeagues.length) {
-    sportsStore.set({ games: [], tomorrow: [], yesterday: [], options: new Map(), progGame: new Map(), error: null })
+    sportsStore.set({
+      games: [], tomorrow: [], yesterday: [], older: [],
+      options: new Map(), progGame: new Map(), replayed: new Map(), error: null,
+    })
     have = ''
     return
   }

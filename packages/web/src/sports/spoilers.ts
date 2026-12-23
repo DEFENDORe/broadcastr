@@ -2,6 +2,7 @@
 // night can still be watched without knowing how it ended, while the new day's scores show.
 
 import type { Game } from '@broadcastr/core/sports/espn'
+import { REPLAY_DAYS } from '@broadcastr/core/sports/replay'
 
 interface Hiding { spoilerFree: boolean, spoilerDays: string[] }
 
@@ -20,13 +21,19 @@ export const isHidden = (g: Pick<Game, 'start' | 'state'>, s: Hiding, now = Date
 export const hidingOf = (s: Hiding, day: string): 'all' | 'day' | 'none' =>
   s.spoilerFree ? 'all' : s.spoilerDays.includes(day) ? 'day' : 'none'
 
-/** The settings once something else is chosen for a day. Days that no page shows any more are forgotten. */
-export function hide (s: Hiding, what: 'all' | 'day' | 'none', day: string, now = Date.now()): Hiding {
-  const yesterday = new Date(now)
-  yesterday.setDate(yesterday.getDate() - 1)
-  const days = s.spoilerDays.filter((d) => d !== day && d >= dayOf(yesterday.getTime()))
+/** The days before today that have games to watch, yesterday first */
+export const daysBefore = (now = Date.now()) => Array.from({ length: REPLAY_DAYS }, (_, i) => {
+  const d = new Date(now)
+  d.setDate(d.getDate() - 1 - i)
+  return dayOf(d.getTime())
+})
+
+/** The settings once something else is chosen for some days. Days that no page shows any more are forgotten. */
+export function hide (s: Hiding, what: 'all' | 'day' | 'none', which: string[], now = Date.now()): Hiding {
+  const first = daysBefore(now)[REPLAY_DAYS - 1]
+  const days = s.spoilerDays.filter((d) => !which.includes(d) && d >= first)
   // (with everything hidden, a day chosen before is kept for when it isn't any more)
-  if (what === 'day' || (what === 'all' && s.spoilerDays.includes(day))) days.push(day)
+  days.push(...which.filter((d) => what === 'day' || (what === 'all' && s.spoilerDays.includes(d))))
   return { spoilerFree: what === 'all', spoilerDays: days.sort() }
 }
 

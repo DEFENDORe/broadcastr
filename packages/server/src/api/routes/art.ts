@@ -1,5 +1,6 @@
 // Posters, TMDB details and matching, the image proxy, sports.
 
+import { hasTeams } from '@broadcastr/core/sports/teams'
 import { HttpError } from '../../http/router'
 import type { Api } from './context'
 
@@ -75,9 +76,11 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
         games: [],
         tomorrow: [],
         yesterday: [],
+        older: [],
         channels: [],
         watch: [],
         progGame: [],
+        replayed: [],
         tag: '',
         updated: Date.now(),
         error: null,
@@ -86,6 +89,14 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
     // (`have`: the where-to-watch part the page has already; it is sent again only when it is another)
     const have = (ctx.query.get('have') ?? '').slice(0, 40) || undefined
     return ctx.json(await s.sports.get(viewer(ctx), p.sportsLeagues, Number(ctx.query.get('tz')) || 0, have))
+  })
+  // A league's teams, to pick favourites from (?league=<one of ours>)
+  r.get('/api/sports/teams', async (ctx) => {
+    const league = ctx.query.get('league') ?? ''
+    if (!hasTeams(league)) throw new HttpError(404, 'There are no teams for this league.')
+    return ctx.json(await s.sports.teams(league).catch(() => {
+      throw new HttpError(502, "ESPN didn't answer. Try again in a moment.")
+    }))
   })
   // One game's score by period, who scored, team numbers and players (?id=<league>:<event>)
   r.get('/api/sports/game', async (ctx) => {

@@ -30,19 +30,36 @@ export function usePlayingGame (): Game | undefined {
   const epgKey = loose ? item.channel.epgKey : guide
   const programme = loose ? item.programme : epgKey ? findAt(epg.get(epgKey), rewound || now) : undefined
   const id = useSports((s) => {
+    if (item?.kind === 'catchup' && item.game) return item.game
     if (!epgKey || !programme) return undefined
-    const exact = s.progGame.get(`${epgKey}|${programme.start}`)
+    const at = `${epgKey}|${programme.start}`
+    const exact = s.progGame.get(at) ?? s.replayed.get(at)
     if (exact || !loose) return exact
-    for (const [key, game] of s.progGame) {
-      if (!key.startsWith(epgKey + '|')) continue
-      const start = Number(key.slice(epgKey.length + 1))
-      if (start >= programme.start - EARLY && start < programme.stop) return game
+    for (const known of [s.progGame, s.replayed]) {
+      for (const [key, game] of known) {
+        if (!key.startsWith(epgKey + '|')) continue
+        const start = Number(key.slice(epgKey.length + 1))
+        if (start >= programme.start - EARLY && start < programme.stop) return game
+      }
     }
     return undefined
   })
   // (the score moves on without the game becoming another)
   useSports((s) => s.updated)
   return id ? gameById(id) : undefined
+}
+
+/** A game that is over is being watched again: how it ended is only said to who asks for it */
+function useWatchedAgain (game: Game) {
+  const archive = usePlayer((s) => s.item?.kind === 'catchup')
+  const guide = usePlayer(playingGuide)
+  const now = useNow(5000)
+  const rewound = usePlayer(rewoundTo)
+  const programme = guide ? findAt(epg.get(guide), rewound || now) : undefined
+  const at = programme && `${guide}|${programme.start}`
+  // (whoever sees a game to its end on the channel that has it live knows how it ended)
+  const again = useSports((s) => !!at && s.replayed.has(at) && !s.progGame.has(at))
+  return game.state === 'post' && (archive || again)
 }
 
 interface Props {
@@ -56,11 +73,12 @@ interface Props {
 /** Beside the picture, in the big player */
 export function StatsColumn ({ game, close, keys, couch }: Props) {
   const hidden = useHidden()
+  const again = useWatchedAgain(game)
   // (kept up to date while it is open, as on the Sports page)
   useEffect(() => watchSports(), [])
   return (
     <aside className="gs-side" aria-label={`${game.away.name} at ${game.home.name}: details`}>
-      <GameDetails key={game.id} g={game} hidden={hidden(game)} onClose={close} keys={keys} />
+      <GameDetails key={game.id} g={game} hidden={again || hidden(game)} again={again} onClose={close} keys={keys} />
       {couch && (
         <div className="pad-hints in-player" aria-hidden="true">
           <span className="pad-hint"><kbd className="pad-btn">◂ ▸</kbd>Teams</span>
@@ -82,6 +100,7 @@ export function StatsSheet ({ game, close, host }: {
   host: RefObject<HTMLElement | null>
 }) {
   const hidden = useHidden()
+  const again = useWatchedAgain(game)
   const [at, setAt] = useState<React.CSSProperties>()
   useEffect(() => watchSports(), [])
   // (not a layout effect: when this opens with the player, the player isn't in `host` yet at that point)
@@ -123,7 +142,7 @@ export function StatsSheet ({ game, close, host }: {
       onTouchStart={(e) => e.stopPropagation()}
       data-nav-section="stats"
     >
-      <GameDetails key={game.id} g={game} hidden={hidden(game)} onClose={close} />
+      <GameDetails key={game.id} g={game} hidden={again || hidden(game)} again={again} onClose={close} />
     </aside>,
     document.body,
   )

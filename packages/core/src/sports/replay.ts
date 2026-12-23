@@ -9,8 +9,10 @@ import { HOUR } from '../lib/util'
 
 const MINUTE = 60_000
 
-/** How far back games are looked for: from the start of yesterday, and what was on just before it */
-export const REPLAY_SPAN = 50 * HOUR
+/** How many days back the Sports page has games that can still be watched */
+export const REPLAY_DAYS = 3
+/** How far back games are looked for: from the start of the first of those days, and what was on just before it */
+export const REPLAY_SPAN = ((REPLAY_DAYS + 1) * 24 + 2) * HOUR
 
 /** How long a game may take, in hours. A guide says when it should have ended, and overtime is not to be missed. */
 const LONGEST: Record<string, number> = { soccer: 2.5, basketball: 3, hockey: 3.5, football: 4, baseball: 4, mma: 6.5 }

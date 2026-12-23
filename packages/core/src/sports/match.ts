@@ -13,20 +13,22 @@ export interface WatchOption {
   live: boolean
   /** A game that is over, to be had from the provider's archive: what to ask for (replay.ts) */
   replay?: Replay
+  /** A game that is over, shown again by this channel: its programme says when (rerun.ts) */
+  rerun?: boolean
 }
 
 /** From when to when to ask an archive for, and where in it to begin */
 export interface Replay { start: number, stop: number, from: number }
 
 /** Lowercase, accents removed, punctuation → spaces, padded so we can test whole words with includes(). */
-function norm (s: string) {
+export function norm (s: string) {
   return ' ' + s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '
 }
 
-const has = (text: string, phrase: string) => phrase.length > 1 && text.includes(' ' + phrase + ' ')
+export const has = (text: string, phrase: string) => phrase.length > 1 && text.includes(' ' + phrase + ' ')
 
 /** Ways a team is written: " toronto maple leafs ", " maple leafs ", " leafs " (padded like the texts). */
-function teamNames (t: Team): string[] {
+export function teamNames (t: Team): string[] {
   const out = new Set<string>()
   for (const n of [t.name, t.short, t.nickname, t.location && t.nickname ? `${t.location} ${t.nickname}` : '']) {
     const k = norm(n || '').trim()
@@ -38,13 +40,13 @@ function teamNames (t: Team): string[] {
   return [...out].map((n) => ` ${n} `)
 }
 
-const teamHit = (text: string, names: string[]) => names.some((n) => text.includes(n))
+export const teamHit = (text: string, names: string[]) => names.some((n) => text.includes(n))
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /**
  * "TOR @ BOS", "TOR vs BOS", "TOR-BOS" in a text in small letters. (Made once for a game: it is tried on thousands
  * of names, nearly all of which have neither of the two in them, and that is seen sooner without the pattern.)
  */
-const abbrPair = ({ home, away }: Game) => {
+export const abbrPair = ({ home, away }: Game) => {
   if (!home.abbr || !away.abbr) return undefined
   const a = home.abbr.toLowerCase(), b = away.abbr.toLowerCase()
   const A = literal(a), B = literal(b)
@@ -52,7 +54,7 @@ const abbrPair = ({ home, away }: Game) => {
   return (lower: string) => lower.includes(a) && lower.includes(b) && pair.test(lower)
 }
 /** Names another league and not this one: "NBA 03: TOR @ BOS" isn't the hockey game of those cities */
-const otherLeague = (text: string, league: League | undefined) =>
+export const otherLeague = (text: string, league: League | undefined) =>
   !league?.words.some((w) => has(text, w)) && LEAGUES.some((l) => l !== league && has(text, l.short.toLowerCase()))
 
 // Broadcaster names ESPN uses → how IPTV channel names usually spell them

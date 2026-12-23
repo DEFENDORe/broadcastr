@@ -45,7 +45,7 @@ export interface GuideHandle {
   /** Focuses and reveals a channel row. */
   focusRow: (row: number) => void
   /** Centers a channel row at the current time and focuses what's on now. */
-  showChannelNow: (row: number, time?: number) => void
+  showChannelNow: (row: number, time?: number, whole?: boolean) => void
 }
 
 interface Props {
@@ -389,7 +389,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     scrollToNow,
     scrollToTime,
     focusRow: (row: number) => move(row, Math.max(focus.t, tOf(sp.scrollLeft)), true),
-    showChannelNow: (row: number, time?: number) => {
+    showChannelNow: (row: number, time?: number, whole?: boolean) => {
       const el = sp
       if (!el) return
       // (yesterday's game, watched from the archive, is further back than the guide goes)
@@ -409,8 +409,10 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       }
       setFocus({ row, t: (time ?? Date.now()) + 1 })
       markProgrammatic(900)
-      // Now: the current half-hour (like the Now button); earlier: the programme's start, a little in from the edge
-      const from = block?.p ? block.start : time ?? 0
+      // Now: the current half-hour (like the Now button). Earlier: the half-hour of that moment, or all of a
+      // programme from the archive, unless it is still on
+      if (whole && block && block.stop > Date.now()) time = undefined
+      const from = whole && block?.p ? block.start : time ?? 0
       const left = time === undefined ? halfHourX() : Math.max(0, xOf(Math.floor(from / (30 * MINUTE)) * 30 * MINUTE))
       const top = Math.max(0, row * rowHeight - (el.clientHeight - TIMEBAR_H) / 2 + rowHeight / 2)
       // (glide: it takes over from whatever is still sliding. Hundreds of channels are jumped, not slid past.)

@@ -23,6 +23,8 @@ export interface UserPrefs {
   sportsLeagues: string[]
   /** Default leagues the user has already been given (so new defaults are added once, and removals stick) */
   sportsLeaguesSeen: string[]
+  /** Sports: favourite teams, whose games come first (`teamKey` in sports/teams.ts) */
+  sportsTeams: string[]
   sportsScores: boolean
   spoilerFree: boolean
   /** Sports: days whose games' scores are hidden ("2026-12-18"), while spoiler-free is off */
@@ -64,6 +66,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   sportsEnabled: true,
   sportsLeagues: ['hockey/nhl', 'football/nfl', 'basketball/nba', 'baseball/mlb', 'mma/ufc'],
   sportsLeaguesSeen: ['hockey/nhl', 'football/nfl', 'basketball/nba', 'baseball/mlb', 'mma/ufc'],
+  sportsTeams: [],
   sportsScores: true,
   spoilerFree: false,
   spoilerDays: [],

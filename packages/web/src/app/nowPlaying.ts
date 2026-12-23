@@ -15,14 +15,16 @@ import { showFull } from '../player/fullscreen'
 
 /**
  * Live TV listens to this: switch to `groupKey`, bring it into view in the list of groups, and focus `channelId` in
- * the guide/list, on the programme that is on at `time` (null: now).
+ * the guide/list, on the programme that is on at `time` (null: now). The guide then begins at the half hour of that
+ * moment; `whole`: where that programme begins.
  */
 export const liveReveal = createStore<{
   channelId: string | null
   groupKey: string | null
   time: number | null
+  whole: boolean
   n: number
-}>({ channelId: null, groupKey: null, time: null, n: 0 })
+}>({ channelId: null, groupKey: null, time: null, whole: false, n: 0 })
 
 /** Opens a title's page, unless that is where we are (opening it again would only add a Back step) */
 function openPage (kind: 'movie' | 'series', id: string) {
@@ -45,7 +47,7 @@ export async function goToNowPlaying () {
       localStorage.setItem('broadcastr.liveGroup', groupKey)
       // Live: the programme on now. Rewound, or from the archive: the one being watched
       const time = whatPlays(itemRef(it), playing).at || null
-      liveReveal.set((s) => ({ channelId: ch.id, groupKey, time, n: s.n + 1 }))
+      liveReveal.set((s) => ({ channelId: ch.id, groupKey, time, whole: it.kind === 'catchup', n: s.n + 1 }))
       navigate('live')
       break
     }
