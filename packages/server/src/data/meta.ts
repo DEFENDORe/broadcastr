@@ -14,9 +14,15 @@ import type { Queries } from './queries'
 import { xtreamFor } from '../import/xtream'
 import { upstream } from '../net/fetch'
 import { Pace } from '../net/pace'
+import { tmdbKey, tmdbOn } from './tmdbKey'
 
 const DAY = 86400_000
 const TMDB_PER_SECOND = 20
+/**
+ * What came from TMDB may be kept for six months (its terms of use, 1.C). It goes after four, as what a title gets
+ * may have been up to two months old by then (`tmdbLookup`).
+ */
+const KEEP = 120 * DAY
 
 export class Meta {
   readonly stats = {
@@ -43,7 +49,7 @@ export class Meta {
   constructor (private app: App, private queries: Queries) {}
   private get db () { return this.app.db }
 
-  get on () { const s = this.app.settings; return s.tmdbEnabled && !!s.tmdbKey.trim() }
+  get on () { return tmdbOn(this.app.settings) }
   private get api () { return (this.app.settings.tmdbApi.replace(/\/+$/, '') || 'https://api.themoviedb.org') + '/3' }
   get img (): ImgFn {
     return tmdbImg(this.app.settings.tmdbApi ? this.app.settings.tmdbApi.replace(/\/+$/, '') + '/t/p' : undefined)
@@ -67,13 +73,16 @@ export class Meta {
   private pace = new Pace(TMDB_PER_SECOND)
   /** A key TMDB refused: not tried again for a while (asking over and over with a bad key is what gets one blocked) */
   private badKey: { key: string, until: number } | null = null
+  private get badKeySays () {
+    return this.app.settings.tmdbKey.trim()
+      ? 'TMDB rejected the API key'
+      : 'TMDB no longer accepts the key broadcastr came with. Add one of your own, or look for a newer version.'
+  }
   private failures = 0
 
   async tmdb<T> (path: string, params: Record<string, string> = {}): Promise<T> {
-    const key = this.app.settings.tmdbKey.trim()
-    if (this.badKey && this.badKey.key === key && Date.now() < this.badKey.until) {
-      throw new Error('TMDB rejected the API key')
-    }
+    const key = tmdbKey(this.app.settings)
+    if (this.badKey && this.badKey.key === key && Date.now() < this.badKey.until) throw new Error(this.badKeySays)
     const q = new URLSearchParams(params)
     const headers: Record<string, string> = { accept: 'application/json' }
     // v4 "API Read Access Token" (a long JWT) goes in a header; the short v3 key in the URL
@@ -105,7 +114,7 @@ export class Meta {
     if (res.status === 401) {
       res.body?.cancel().catch(() => undefined)
       this.badKey = { key, until: Date.now() + 10 * 60_000 }
-      throw new Error('TMDB rejected the API key')
+      throw new Error(this.badKeySays)
     }
     if (!res.ok) {
       res.body?.cancel().catch(() => undefined)
@@ -256,7 +265,8 @@ export class Meta {
             genre: lib.genre,
             runtime: lib.runtime,
           }),
-          tmdb: Date.now(),
+          // (as old as what it is a copy of)
+          tmdb: lib.tmdb ?? Date.now(),
           tmdbMiss: false,
         }
       }
@@ -322,7 +332,7 @@ export class Meta {
       const type = kind === 'movie' ? 'movie' : 'tv'
       const key = art?.tmdbId ? `details:${type}:${art.tmdbId}` : item.id
       const cached = this.cacheGet<Details>(key) ?? this.cacheGet<Details>(item.id)
-      const maxAge = (isOwnSource(item.sourceId) ? 180 : 30) * DAY
+      const maxAge = (isOwnSource(item.sourceId) ? 120 : 30) * DAY
       if (cached && (Date.now() - cached.at < maxAge || !this.on)) {
         this.rememberCert(item.id, cached.certification)
         return { ...cached, id: item.id }
@@ -377,7 +387,7 @@ export class Meta {
 
   /**
    * Plex-style agent for your own media: after a scan, fetch each title's details, seasons and
-   * artwork once, and keep the images on disk for good. Runs in the background, a few at a time.
+   * artwork once, and keep the images on disk. Runs in the background, a few at a time.
    */
   private agentQueue: { kind: 'movie' | 'series', id: string }[] = []
   private agentRunning = false
@@ -513,6 +523,28 @@ export class Meta {
     clearTimeout(this.libArtTimer); this.libArtTimer = undefined
     this.app.changed(['art', 'matches'])
     return art
+  }
+
+  /**
+   * Lets go of what TMDB said too long ago; it is asked for again when somebody looks. Which film a title is stays,
+   * as that may have been chosen by hand, and so does its age rating: without it, a kids profile would see the title.
+   * How many there were.
+   */
+  forgetOld (now = Date.now()): number {
+    const before = now - KEEP
+    const old = this.db.all<{ data: string }>(
+      `SELECT data FROM art WHERE json_extract(data, '$.tmdb') < ? AND NOT coalesce(json_extract(data, '$.tmdbMiss'), 0)`,
+      before
+    )
+    this.db.tx(() => {
+      for (const r of old) {
+        const { id, tmdbId, manual, cert } = JSON.parse(r.data) as Art
+        this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', id, JSON.stringify({ id, tmdbId, manual, cert }))
+      }
+      this.db.run('DELETE FROM tmdb WHERE fetched < ?', before)
+    })
+    if (old.length) this.app.changed(['art', 'matches'])
+    return old.length
   }
 
   clearCache () {

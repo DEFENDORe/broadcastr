@@ -24,6 +24,7 @@ import { NewEpisodes } from './data/newEpisodes'
 import { Queries } from './data/queries'
 import { UserData } from './data/userdata'
 import { Meta } from './data/meta'
+import { tmdbKey, tmdbOn } from './data/tmdbKey'
 import { Sports } from './data/sports'
 import { Tuners } from './stream/tuners'
 import { Vod } from './stream/vod'
@@ -206,8 +207,15 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   }
   const queueAllLibraries = () => { for (const l of library.list()) meta.queueLibrary('lib:' + l.id) }
   setTimeout(queueAllLibraries, 20_000).unref?.()
+  // What is too old to keep goes just before that, and once a day; what is gone of a library is asked for again
+  const forgetOld = async () => {
+    const gone = meta.forgetOld() + await images.forgetOld()
+    if (gone) queueAllLibraries()
+  }
+  setTimeout(() => void forgetOld(), 15_000).unref?.()
+  setInterval(() => void forgetOld(), 24 * 3600_000).unref?.()
   app.onSettings((st, before) => {
-    if ((st.tmdbEnabled && st.tmdbKey) && (!before.tmdbEnabled || st.tmdbKey !== before.tmdbKey)) queueAllLibraries()
+    if (tmdbOn(st) && (!tmdbOn(before) || tmdbKey(st) !== tmdbKey(before))) queueAllLibraries()
   })
   const devices = new Devices(app)
   devices.watching = () => [

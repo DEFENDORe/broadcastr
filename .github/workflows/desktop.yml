@@ -24,7 +24,33 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The TMDB key the app comes with (docs/development.md). Without one it is built all the same, and asks for one.
+      - name: Try the TMDB key
+        shell: bash
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          if [ -z "$TMDB_API_KEY" ]; then echo "::warning::No TMDB_API_KEY: this app comes without a TMDB key."; exit 0; fi
+          # (a long one is a read-access token; handed over on stdin, so it is on no command line)
+          if [ ${#TMDB_API_KEY} -gt 40 ]; then
+            ask() { printf 'url = "https://api.themoviedb.org/3/configuration"\nheader = "Authorization: Bearer %s"\n' "$TMDB_API_KEY"; }
+          else
+            ask() { printf 'url = "https://api.themoviedb.org/3/configuration?api_key=%s"\n' "$TMDB_API_KEY"; }
+          fi
+          answer=$(ask | curl -s -o /dev/null -w '%{http_code}' -m 30 -K - || true)
+          if [ "$answer" = 401 ]; then echo "::error::TMDB doesn't accept TMDB_API_KEY."; exit 1; fi
+          echo "TMDB answered $answer."
       - run: npm run build
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+      - name: The key is in the server, and only there
+        shell: bash
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          if [ -z "$TMDB_API_KEY" ]; then exit 0; fi
+          grep -qF -- "$TMDB_API_KEY" packages/server/dist/index.mjs || { echo "::error::The key isn't in the server."; exit 1; }
+          if grep -rqF -- "$TMDB_API_KEY" packages/web/dist; then echo "::error::The key is in the web client."; exit 1; fi
       # Signed only where there is a certificate (docs/development.md says how to add one). These are handed over
       # only when set: an empty one is taken for a certificate that can't be read.
       - name: Build the installers

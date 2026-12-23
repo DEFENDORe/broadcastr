@@ -24,6 +24,8 @@ const opts = {
     'backup-worker': 'src/backup/worker.ts',
   },
   sourcemap: true,
+  // (src/data/tmdbKey.ts: only the builds for the releases page have one)
+  define: { __TMDB_KEY__: JSON.stringify((process.env.TMDB_API_KEY ?? '').trim()) },
   logLevel: 'info',
   legalComments: 'none',
   // Some deps use require(); give ESM bundles a working one

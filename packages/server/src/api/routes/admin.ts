@@ -3,6 +3,7 @@
 import os from 'node:os'
 import { existsSync as fileExists, createReadStream as readStream, statSync as fileStat } from 'node:fs'
 import { VERSION } from '../../app'
+import { keyIncluded } from '../../data/tmdbKey'
 import { HttpError } from '../../http/router'
 import { chipReads } from '../../stream/chip'
 import { hwStatus } from '../../stream/hardware'
@@ -40,6 +41,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
     (ctx) =>
       ctx.json({
         ...app.settings,
+        tmdbIncluded: keyIncluded,
         ffmpeg: ffInfo(),
         dataDir: app.paths.data,
         defaultRecordingsDir: app.paths.recordings,

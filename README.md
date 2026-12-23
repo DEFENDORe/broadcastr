@@ -79,7 +79,7 @@ Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBU
 
 - broadcastr ships the ffmpeg build made by the [Jellyfin project](https://github.com/jellyfin/jellyfin-ffmpeg), unchanged. It is licensed under the GPL, version 3 or later; its license and a link to its source go with every copy. See [Installation](docs/install.md#ffmpeg).
 - The free guides are made by the volunteers of [EPGShare](https://epgshare01.online/) and [Open-EPG](https://www.open-epg.com/).
-- Posters and details come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
+- Posters and details come from [TMDB](https://www.themoviedb.org/). This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
 - Phone notifications go through [ntfy](https://ntfy.sh).
 
 ## License

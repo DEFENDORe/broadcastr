@@ -23,6 +23,8 @@ export interface ServerSettingsData {
   recordingsPreempt: boolean
   tmdbKey: string
   tmdbEnabled: boolean
+  /** This copy came with a key: TMDB works without entering one */
+  tmdbIncluded: boolean
   tmdbApi: string
   sportsApi: string
   guideDays: number

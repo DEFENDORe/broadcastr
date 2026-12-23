@@ -53,6 +53,7 @@ Notifications contain programme and channel names, never addresses or logins. Th
 
 - **Passwords.** Give every admin profile a password. An admin profile without one only opens on the server's own computer, and that can't be worked around from the network.
 - **What other devices can see.** Your provider's addresses and logins, media-server keys and the TMDB key stay on the server. Devices only ever get broadcastr addresses, and only admins see the logins in Settings.
+- **Posters and details.** For these, the server sends the names of your movies and shows to [TMDB](https://www.themoviedb.org/), and nothing about you, your provider or your logins. The desktop apps come with a TMDB key and do this from the start; turn it off in **Settings → Posters & details**. Details and pictures are deleted after a few months and asked for again when needed.
 - **App passwords and links.** Each profile's app password, and the playlist and guide links that contain it, open that profile's streams and nothing else. Making a new app password, or a new sign-in password, ends the old ones.
 - **The HDHomeRun tuner** can't ask for a password, so anyone on your network can use it while it's on.
 - **Outside your home**, use a VPN or a reverse proxy with HTTPS: see [Getting started](getting-started.md#from-outside-your-home).

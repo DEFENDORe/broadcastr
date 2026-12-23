@@ -35,6 +35,7 @@ async function readCapped (res: Response): Promise<Buffer> {
   reader.cancel().catch(() => undefined)
   throw new HttpError(413, 'Image too large')
 }
+const KEEP = 90 * 24 * 3600_000
 const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 const EXT_MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -61,8 +62,8 @@ export class Images {
   private get pinnedDir () { return join(this.app.paths.images, '..', 'artwork') }
 
   /**
-   * Keeps an image for good (artwork of your own movies and shows, like Plex's metadata folder):
-   * stored outside the trimmed cache, so it's served locally forever without asking TMDB again.
+   * Keeps an image (artwork of your own movies and shows, like Plex's metadata folder): stored outside the
+   * trimmed cache, so it's served locally until it is too old to keep (`forgetOld`), however much else there is.
    */
   async pin (url: string | undefined) {
     if (!url || !/^https?:\/\//i.test(url)) return
@@ -256,6 +257,29 @@ export class Images {
     // (replaced by another picture of the same name, it is another picture)
     const key = createHash('sha1').update(`${path}|${mtimeMs}|${size}`).digest('hex')
     return this.sendSized(ctx, key, { file: path, type: EXT_MIME[extname(path).toLowerCase()] ?? 'image/jpeg' }, 3600)
+  }
+
+  /**
+   * Pictures from TMDB may be kept for six months, and what is kept doesn't say where it came from: so none is
+   * for longer than that. Three months for each of the two folders, as one gets its pictures from the other.
+   */
+  async forgetOld (now = Date.now()): Promise<number> {
+    let gone = 0
+    for (const dir of [this.pinnedDir, this.app.paths.images]) {
+      const names = (await readdir(dir).catch(() => [])).filter((f) => !f.endsWith('.type'))
+      for (let i = 0; i < names.length; i += 200) {
+        await Promise.all(names.slice(i, i + 200).map(async (f) => {
+          const file = join(dir, f)
+          // (what kind it is was written when the picture came; a copy has the age of what it was copied from)
+          const s = await stat(file + '.type').catch(() => stat(file)).catch(() => undefined)
+          if (!s || now - s.mtimeMs < KEEP) return
+          await rm(file + '.type', { force: true }).catch(() => undefined)
+          await rm(file, { force: true }).catch(() => undefined)
+          if (dir === this.pinnedDir) gone++
+        }))
+      }
+    }
+    return gone
   }
 
   /**

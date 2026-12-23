@@ -55,7 +55,9 @@ export interface ServerSettings {
   allowLan: boolean
   /** When a recording needs a provider connection and none is free, stop a viewer-only stream */
   recordingsPreempt: boolean
+  /** An admin's own key (blank = the one this copy came with, if any: data/tmdbKey.ts) */
   tmdbKey: string
+  /** Ask TMDB for posters and details, if there is a key */
   tmdbEnabled: boolean
   tmdbApi: string
   sportsApi: string
@@ -106,7 +108,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   allowLan: true,
   recordingsPreempt: true,
   tmdbKey: '',
-  tmdbEnabled: false,
+  tmdbEnabled: true,
   tmdbApi: '',
   sportsApi: '',
   guideDays: 8,

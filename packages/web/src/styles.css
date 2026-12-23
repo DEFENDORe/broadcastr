@@ -3205,3 +3205,7 @@ html.light .detail-bg { display: none; }
    the layers was the largest part of every step. (--seen is how much shows: guide/inSight.ts) */
 html.light .g-prog.cut { overflow: visible; }
 html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(--seen, 100%)); margin-right: 0; }
+
+/* Where posters and details come from (ui/TmdbNotice.tsx) */
+.tmdb-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.tmdb-notice img { flex: none; }

@@ -110,6 +110,7 @@ Each option can be given on the command line or as an environment variable.
 | `--host <address>` | `BROADCASTR_HOST` | `0.0.0.0` (every network the computer is on) |
 | `--data <dir>` | `BROADCASTR_DATA` | See below |
 | `--recordings <dir>` | `BROADCASTR_RECORDINGS` | `recordings` in the data folder |
+| (none) | `BROADCASTR_TMDB_KEY` | The TMDB key the desktop apps come with. Docker and Node.js have none: set one here or in **Settings → Posters & details** |
 | `--ffmpeg <path>` | `BROADCASTR_FFMPEG` | The bundled ffmpeg, else one installed on the computer |
 
 Where the data folder is by default:

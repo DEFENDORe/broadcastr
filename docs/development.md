@@ -76,6 +76,8 @@ Add the file as `ANDROID_KEYSTORE_BASE64` (`base64 -i broadcastr.jks | pbcopy` o
 
 **Mac (optional).** With an Apple Developer membership the app opens without a warning and can update itself. Add the "Developer ID Application" certificate as `MAC_CERTIFICATE` (the `.p12` in base64) with `MAC_CERTIFICATE_PASSWORD`, and an App Store Connect API key for notarizing: `MAC_API_KEY` (the text of the `.p8`), `MAC_API_KEY_ID` and `MAC_API_ISSUER`. The name on the certificate can be seen by everybody who has the app.
 
+**TMDB (posters and details).** `TMDB_API_KEY` is the key the desktop apps come with, so nobody has to get one. It is put into the server when it's built (`packages/server/build.mjs`), and only there. A secret keeps it out of the code, not out of the app: somebody who looks for it in a download will find it, so use one made for this and nothing else. If TMDB ever blocks it, posters stop for everybody who has no key of their own, until a version with a new key is out. Without the secret, the apps are built without a key.
+
 **Xbox.** The Store signs the app itself. It needs three variables, not secrets: see [clients/xbox/README.md](../clients/xbox/README.md#for-the-store).
 
 ## Where to start reading

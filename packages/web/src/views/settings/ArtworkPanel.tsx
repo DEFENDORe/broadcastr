@@ -6,6 +6,7 @@ import { backend } from '../../backend'
 import { useIsAdmin, useApp, toast } from '../../app/state'
 import { useServerSettings } from './ServerPanel'
 import { OnOff } from './parts'
+import { TmdbNotice } from '../../ui/TmdbNotice'
 
 function TmdbActivity () {
   const tick = useNow(3000)
@@ -43,15 +44,15 @@ export function ServerArtwork () {
       <p className="muted small">
         This covers everything in Movies and Series, whether it comes from an IPTV provider, your own folders,
         or Plex, Jellyfin or Emby. Pages use what the source itself gives first: your provider's details, your
-        library's artwork and .nfo files. With a free TMDB key they become rich pages: ratings, cast with
+        library's artwork and .nfo files. With TMDB they become rich pages: ratings, cast with
         photos, reviews, trailers, episode info, "More like this" matched to what you have, and posters for
         anything missing. Lookups happen once on the server and are shared by every profile.
       </p>
       {admin
         ? <TmdbKeyEditor />
-        : <p>{tmdb ? 'TMDB is on.' : 'TMDB is off. An admin can add a key in Settings → Posters & details.'}</p>}
+        : <p>{tmdb ? 'TMDB is on.' : 'TMDB is off. An admin can turn it on here.'}</p>}
       {tmdb && <TmdbActivity />}
-      <p className="muted small">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+      <TmdbNotice />
     </section>
   )
 }
@@ -63,34 +64,37 @@ function TmdbKeyEditor () {
   const value = key ?? s.tmdbKey
   const commit = async () => {
     if (key === null || key.trim() === s.tmdbKey) return
-    await save({ tmdbKey: key.trim(), tmdbEnabled: !!key.trim() })
+    // (without one of their own, the one broadcastr came with is used again, if TMDB was on)
+    await save({ tmdbKey: key.trim(), ...(key.trim() ? { tmdbEnabled: true } : {}) })
     await backend.clearTmdbCache()
-    toast(key.trim() ? 'TMDB key saved.' : 'TMDB turned off.')
+    toast(key.trim() ? 'TMDB key saved.' : s.tmdbIncluded ? 'Using the key broadcastr came with.' : 'TMDB key removed.')
   }
+  const works = !!s.tmdbKey || s.tmdbIncluded
   return (
     <>
+      <OnOff
+        label="Use TMDB for details, cast, reviews and missing posters"
+        hint="Sends the names of your movies and shows to TMDB, never your provider or logins."
+        checked={s.tmdbEnabled && works}
+        disabled={!works}
+        onChange={(v) => void save({ tmdbEnabled: v })}
+      />
       <label className="field">
-        <span>TMDB API key or read-access token</span>
+        <span>{s.tmdbIncluded ? 'Your own TMDB key (optional)' : 'TMDB API key or read-access token'}</span>
         <input
           type="password"
           value={value}
           onChange={(e) => setKey(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') void commit() }}
-          placeholder="Paste your key from themoviedb.org"
+          placeholder={s.tmdbIncluded ? 'Using the key broadcastr came with' : 'Paste your key from themoviedb.org'}
           autoComplete="off"
           spellCheck={false}
         />
       </label>
-      <OnOff
-        label="Use TMDB for details, cast, reviews and missing posters"
-        checked={s.tmdbEnabled}
-        disabled={!s.tmdbKey}
-        onChange={(v) => void save({ tmdbEnabled: v })}
-      />
       <p className="muted small">
-        Get a key: sign up at themoviedb.org → Settings → API (free for personal use). Only titles are sent to
-        TMDB, never your provider or logins.
+        {s.tmdbIncluded && 'broadcastr came with a key that everybody shares. If it ever stops working, use your own. '}
+        Get a key: sign up at themoviedb.org → Settings → API (free for personal use).
       </p>
     </>
   )

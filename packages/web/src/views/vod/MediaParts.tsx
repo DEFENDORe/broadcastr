@@ -8,6 +8,7 @@ import type { Art } from '@broadcastr/core/lib/artInfo'
 import { useAsync } from '../../lib/hooks'
 import { openTitle } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
+import { TmdbNotice } from '../../ui/TmdbNotice'
 import { canOpenLinks } from '../../shell/shell'
 import { Poster } from '../../ui/Logo'
 import { CloseX } from '../../ui/CloseX'
@@ -377,11 +378,4 @@ function CreditGrid ({ title, list, map, onOpen }: {
   )
 }
 
-export const TmdbCredit = ({ d }: { d: Details | null }) =>
-  d
-    ? (
-      <p className="muted small tmdb-credit">
-        Details, cast and reviews from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
-      </p>
-    )
-    : null
+export const TmdbCredit = ({ d }: { d: Details | null }) => d ? <TmdbNotice className="tmdb-credit" /> : null
