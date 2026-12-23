@@ -41,9 +41,11 @@ What the app and the web client say to each other is written down in one place: 
 
 **The APK.** Every release has one: `Broadcastr-androidtv.apk`. For a test build, the "Android TV app" workflow on GitHub makes one whenever this folder changes on `main`, or when started by hand from the Actions tab. Download its `broadcastr-androidtv` artifact and unzip it. To build it yourself instead you need JDK 21 and the Android SDK (Android Studio has both): open this folder in Android Studio, or run `gradle assembleDebug` here.
 
+**With the Downloader app.** The quickest way, straight on the TV: install [Downloader](https://www.aftvnews.com/downloader/) by AFTVnews from the TV's app store and enter the code **1286456**. It leads to the newest release's APK. The TV asks once whether Downloader may install apps.
+
 **In Android Studio.** Open this folder (`clients/android`, not the whole repository) and let it sync. Then Run puts the app on whichever device is chosen at the top: a TV emulator, or the TV once `adb` is connected to it (below). For an emulator, add one in Device Manager under Television, with an Android TV or Google TV system image. The emulator can't find a server by itself; type the address `10.0.2.2:7700`, which is the computer the emulator runs on. The computer's arrow keys, Enter and Esc work as the remote's arrows, OK and Back, and the emulator's extended controls (`⋯`) have a remote too.
 
-**Installing it** needs the TV's developer options:
+**From a computer** needs the TV's developer options:
 
 1. On the TV: Settings → System → About, then select "Android TV OS build" seven times. "Developer options" then appears under Settings → System. Turn on "USB debugging" there (on some TVs it is called "Network debugging"), and note the TV's address (Settings → Network & Internet).
 2. On a computer with Android's `adb` (in Android Studio, or `brew install --cask android-platform-tools` on a Mac):

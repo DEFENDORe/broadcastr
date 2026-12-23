@@ -7,7 +7,7 @@ const row = os && document.querySelector(`[data-os="${os}"]`)
 if (row) {
   row.classList.add('yours')
   const main = document.getElementById('main-download')
-  main.textContent = `Download for ${row.querySelector('h3').textContent}`
+  main.textContent = `Download for ${row.querySelector('h4').textContent}`
   // A Mac's browser doesn't say which processor it has: the list, where both are, is the safe place to go
   if (os !== 'mac') main.href = row.querySelector('.button').href
 }

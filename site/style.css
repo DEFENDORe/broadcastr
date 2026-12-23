@@ -9,10 +9,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-color: #5b6880 }
 a:hover { text-decoration-color: currentColor }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 6px }
 .wrap { width: min(1160px, 100% - 48px); margin-inline: auto }
-h1, h2, h3 { line-height: 1.12; letter-spacing: -.025em; text-wrap: balance }
+h1, h2, h3, h4 { line-height: 1.12; letter-spacing: -.025em; text-wrap: balance }
 h1 { font-size: clamp(42px, 7vw, 80px); font-weight: 750; letter-spacing: -.04em }
 h2 { font-size: clamp(28px, 3.6vw, 40px); font-weight: 700 }
-h3 { font-size: 22px; font-weight: 650 }
+h3 { font-size: 27px; font-weight: 680 }
+h4 { font-size: 21px; font-weight: 650 }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.02em; text-decoration: none }
@@ -47,10 +48,19 @@ nav a:hover { color: var(--text) }
 
 #download { padding-top: clamp(96px, 13vw, 168px) }
 .lead { max-width: 38em; margin-top: 14px; color: var(--dim) }
-.downloads { list-style: none; padding: 0; margin-top: 36px; border-top: 1px solid var(--line) }
-.downloads li { display: grid; grid-template-columns: 150px auto auto 1fr; gap: 10px 12px; align-items: center; padding: 22px 0; border-bottom: 1px solid var(--line) }
+.part { margin-top: 64px }
+.part + .lead { margin-top: 8px }
+.downloads { list-style: none; padding: 0; margin-top: 24px; border-top: 1px solid var(--line) }
+.downloads li { display: grid; grid-template-columns: 170px auto auto 1fr; gap: 10px 12px; align-items: center; padding: 22px 0; border-bottom: 1px solid var(--line) }
 .downloads p { grid-column: 4; margin-left: 20px; font-size: 16px; line-height: 1.5; color: var(--dim) }
-.downloads li.yours h3::after { content: 'This device'; display: block; margin-top: 4px; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--blue) }
+.downloads li.yours h4::after { content: 'This device'; display: block; margin-top: 4px; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--blue) }
+/* What a TV's Downloader app is given instead of an address: read across a room, so it is large */
+.downloads .short { grid-column: 2 / -1; display: flex; align-items: center; justify-content: space-between; gap: 14px 32px; margin-top: 10px; padding: 18px 24px; border-radius: 14px; background: var(--raised) }
+.downloads .short p { max-width: 32em; margin: 0 }
+.downloads .short b { color: var(--text); font-weight: 600 }
+.code { font-size: clamp(32px, 4.4vw, 46px); font-weight: 700; line-height: 1.1; letter-spacing: .06em; font-variant-numeric: tabular-nums; text-decoration: none }
+.code:hover { color: var(--blue) }
+.downloads .wide { grid-column: 2 / -1; margin-left: 0 }
 .also { margin-top: 24px; color: var(--dim) }
 
 .asked { padding-block: clamp(88px, 11vw, 140px) }
@@ -63,7 +73,8 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6p
   .pair, .flip { grid-template-columns: 1fr }
   .flip > div { order: 0 }
   .downloads li { grid-template-columns: auto auto 1fr }
-  .downloads h3, .downloads p { grid-column: 1 / -1; margin-left: 0 }
+  .downloads h4, .downloads p, .downloads .short, .downloads .wide { grid-column: 1 / -1; margin-left: 0 }
+  .downloads .short { flex-wrap: wrap }
   .screens .hand { right: 8px }
 }
 @media (max-width: 460px) {
