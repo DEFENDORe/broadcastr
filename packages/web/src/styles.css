@@ -3241,7 +3241,14 @@ html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(
 .kind-key li { white-space: nowrap; }
 
 /* Favourite teams (views/settings/TeamsDialog.tsx), and their mark on a game's card */
-.teams-list { display: flex; flex-direction: column; max-height: 50vh; margin-top: 10px; overflow: auto; }
-.teams-list .opt { flex: none; justify-content: flex-start; min-height: 44px; padding-right: 8px; border-bottom: 1px solid var(--line); }
+.teams-list { display: flex; flex-direction: column; gap: 2px; max-height: 54vh; margin: 2px -10px 0; overflow: auto; }
+.teams-list .opt { flex: none; justify-content: flex-start; gap: 14px; min-height: 46px; padding: 0 10px; border-radius: 10px; cursor: pointer; }
+.teams-list .opt.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.teams-list .opt.on .opt-text { font-weight: 600; }
 .teams-list .opt-text { flex: 1; }
+.teams-list .team-logo, .teams-list .team-dot { flex: none; width: 28px; height: 28px; object-fit: contain; }
+.teams-list > p { padding: 0 10px; }
+@media (hover: hover) { .teams-list .opt:not(.on):hover { background: var(--panel2); } }
+html.couch .teams-list .opt { min-height: 54px; }
+html.couch .teams-list :is(.team-logo, .team-dot) { width: 34px; height: 34px; }
 .team-mine { flex: none; color: #f5b83d; }

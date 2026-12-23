@@ -44,11 +44,17 @@ export function TeamsDialog ({ league }: { league: string }) {
         <div className="teams-list">
           {list.map((t) => {
             const key = teamKey(league, t.id)
+            const on = chosen.includes(key)
             return (
-              <div key={t.id} className="opt">
+              <div
+                key={t.id}
+                className={'opt' + (on ? ' on' : '')}
+                // (all of the line is for a mouse or a finger; the switch in it does its own)
+                onClick={(e) => { if (!(e.target as Element).closest('.switch')) set(key, !on) }}
+              >
                 <TeamLogo team={t} />
                 <span className="opt-text">{t.name}</span>
-                <Toggle label={t.name} checked={chosen.includes(key)} onChange={(v) => set(key, v)} />
+                <Toggle label={t.name} checked={on} onChange={(v) => set(key, v)} />
               </div>
             )
           })}
