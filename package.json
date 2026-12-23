@@ -1,6 +1,6 @@
 {
   "name": "broadcastr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A self-hosted TV server: live TV from your IPTV provider, movies and series, recordings, and your own media, on every device at home.",
   "author": "Dan Ferguson",
