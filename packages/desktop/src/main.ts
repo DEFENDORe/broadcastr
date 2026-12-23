@@ -17,7 +17,7 @@ import {
 import { join } from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { hostOf, testServer, discover } from './discover'
+import { hostOf, testServer, discover, askForNetwork } from './discover'
 import { openAtLogin, setOpenAtLogin } from './autostart'
 import { APP_NAME, DEFAULT_PORT, lanUrls } from './common'
 import { canInstall, update } from './updates'
@@ -633,6 +633,8 @@ if (!app.requestSingleInstanceLock()) {
     const hidden = process.argv.includes('--hidden')
       || !!(app.getLoginItemSettings() as { wasOpenedAtLogin?: boolean }).wasOpenedAtLogin
     await showMain({ hidden })
+    // With the window there, so it is plain who asks
+    if (isMac) setTimeout(askForNetwork, 1500)
   })
   app.on('activate', () => void showMain())
   app.on('before-quit', (e) => {

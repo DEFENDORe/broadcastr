@@ -36,6 +36,18 @@ const rowsOf = (list: unknown, id: 'stream_id' | 'series_id' | 'id') =>
 
 export const xtreamFor = (source: Source) => new XtreamClient(source, (url) => getJson(url, { timeout: 120_000 }))
 
+/** Does the provider say that one of its logins has a stream free just now? Undefined: it can't be told */
+export async function hasRoom (source: Source | undefined, login: number): Promise<boolean | undefined> {
+  if (source?.type !== 'xtream') return undefined
+  const who = login ? source.logins?.[login - 1] : source
+  if (!who) return undefined
+  const { server } = source
+  const { username, password } = who
+  const client = new XtreamClient({ server, username, password }, (url) => getJson(url, { timeout: 5000 }))
+  const { activeConnections: active, maxConnections: most } = accountOf(await client.account())
+  return active === undefined || !most ? undefined : active < most
+}
+
 /**
  * Asks the provider about each of a source's extra logins: how many streams it allows, when it
  * runs out, and whether it is accepted at all (one that isn't is left unused until it is). A login

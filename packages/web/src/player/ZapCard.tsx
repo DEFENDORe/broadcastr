@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Logo } from '../ui/Logo'
 import { lastPicture } from './lastPicture'
 import { usePlayer } from './state'
+import { Working } from './Working'
 
 /** It fades away once the new picture is there (ms; the same in styles.css) */
 const FADE = 250
@@ -25,10 +26,11 @@ export function ZapCard () {
   })
   if (!channel || (!waiting && !shown)) return null
   return (
-    <div ref={back} className={'zap' + (waiting ? '' : ' gone')} aria-hidden="true">
+    <div ref={back} className={'zap' + (waiting ? '' : ' gone')}>
       <div className="zap-what">
         <Logo src={channel.logo} name={channel.name} />
         <span className="zap-wait" />
+        {waiting && <Working />}
       </div>
     </div>
   )

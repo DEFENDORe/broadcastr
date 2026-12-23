@@ -10,11 +10,13 @@
   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
   <!-- Backups would hold the sign-in to the server: left out. A home server has no HTTPS of its own,
-       so plain http is allowed (xml/network.xml). -->
+       so plain http is allowed (xml/network.xml).
+       The icon is as wide as the banner, with everything in its middle: a Fire TV shows the icon, not the banner, in
+       its row of apps, and a square one looked like a phone's app there. -->
   <application
     android:allowBackup="false"
     android:banner="@drawable/banner"
-    android:icon="@mipmap/ic_launcher"
+    android:icon="@drawable/tile"
     android:label="@string/app_name"
     android:networkSecurityConfig="@xml/network"
     android:supportsRtl="true"

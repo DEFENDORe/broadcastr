@@ -71,3 +71,20 @@ export function discover (ownPort?: number): Promise<{ url: string, name: string
     setTimeout(done, 1600)
   })
 }
+
+/**
+ * A Mac asks once whether an app may use the local network, the first time the app does. For a server that was when a
+ * TV looked for it: the question came up on a computer nobody was looking at, and the TV found nothing. So it is
+ * brought up when the app starts. (Apple's own way, TN3179: a UDP socket connected to an address on each network,
+ * which sends nothing. And the question every app here asks the network, as a TV's search is answered in that way.)
+ */
+export function askForNetwork () {
+  for (const [name, addresses] of Object.entries(os.networkInterfaces())) {
+    if (!addresses?.some((a) => a.family === 'IPv6' && !a.internal && a.address.startsWith('fe80:'))) continue
+    const sock = dgram.createSocket('udp6')
+    const done = () => { try { sock.close() } catch {} }
+    sock.on('error', done)
+    try { sock.connect(9, `fe80::1:2:3:4%${name}`, done) } catch { done() }
+  }
+  void discover()
+}

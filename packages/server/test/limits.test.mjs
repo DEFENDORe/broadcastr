@@ -676,6 +676,71 @@ test('changing channel waits for the last one to be forgotten only where that co
   await Promise.all([one(), three(), film(), strict(), other()])
 })
 
+test('a provider that goes on being full is asked for channels less and less often, whichever they are', async (t) => {
+  const { ConnectionLimiter } = await load('server', 'src', 'net', 'limiter.ts')
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000_000 })
+  const limiter = new ConnectionLimiter(() => [1])
+  const notes = []
+  limiter.onNote = (_, what) => notes.push(what)
+  const slot = await limiter.acquire('s', 'one', { kind: 'live' })
+  assert.equal(limiter.channelAskIn('s', 0, true), 0, 'nothing is known against it')
+  const waits = []
+  for (let i = 0; i < 7; i++) {
+    limiter.channelRefused('s', 0, 458)
+    waits.push(limiter.channelAskIn('s', 0))
+    t.mock.timers.tick(waits.at(-1))
+    assert.equal(limiter.channelAskIn('s', 0), 0)
+  }
+  assert.deepEqual(waits, [1500, 2500, 4000, 10_000, 20_000, 30_000, 30_000])
+  limiter.channelRefused('s', 0, 458)
+  assert.equal(limiter.channelAskIn('s', 0, true), 10_000, 'another channel, just picked, waits less')
+  assert.equal(slot.full(), 458, 'a film is told so at once')
+  assert.match(notes[0], /goes on saying that its streams are all in use \(458\)/)
+  // It gives one: all of that is over
+  slot.came()
+  assert.deepEqual([limiter.channelAskIn('s', 0), slot.full()], [0, undefined])
+  assert.match(notes[1], /^refused a channel 8 times, .* for 98 s, then gave it$/)
+  // And what was long ago says nothing about now
+  limiter.channelRefused('s', 0, 458)
+  t.mock.timers.tick(180_000)
+  assert.equal(limiter.channelAskIn('s', 0), 0)
+})
+
+test('while it is waited for a stream, the provider is asked how many it counts, and the stream once one is free',
+  async () => {
+    const { HttpTsInput } = await load('server', 'src', 'stream', 'inputs.ts')
+    const packets = Buffer.alloc(188 * 50)
+    for (let i = 0; i < packets.length; i += 188) packets[i] = 0x47
+    /** Full for 7 s. `says`: what the provider answers when asked whether a stream is free */
+    const ask = async (says) => {
+      const began = Date.now()
+      let asked = 0
+      const there = createServer((_req, res) => {
+        asked++
+        if (Date.now() - began < 7000) { res.writeHead(458); res.end() } else { res.writeHead(200); res.write(packets) }
+      })
+      await new Promise((r) => there.listen(0, '127.0.0.1', r))
+      let refused = 0
+      const input = new HttpTsInput(`http://127.0.0.1:${there.address().port}/`, () => 0, () => false, undefined, {
+        refused: () => { refused++ }, came: () => { refused = 0 }, askIn: () => (refused ? 12_000 : 0), free: says,
+      })
+      await new Promise((r) => input.start({
+        data: r, fatal: r, connected () {}, reconnecting () {}, waiting () {},
+      }))
+      input.stop()
+      there.closeAllConnections()
+      there.close()
+      return { asked, seconds: Math.round((Date.now() - began) / 1000) }
+    }
+    const began = Date.now()
+    const [knows, lies, silent] = await Promise.all([
+      ask(async () => Date.now() - began > 7000), ask(async () => true), ask(async () => undefined),
+    ])
+    assert.deepEqual(knows, { asked: 2, seconds: 10 })
+    assert.deepEqual(silent, { asked: 2, seconds: 12 })
+    assert.equal(lies.asked, 3, 'one that says so and refuses all the same is not believed again')
+  })
+
 test('a channel that is simply gone makes no later channel change slower; one refused for a moment does', async () => {
   const { HttpTsInput } = await load('server', 'src', 'stream', 'inputs.ts')
   const packets = Buffer.alloc(188 * 50)

@@ -84,6 +84,14 @@ const PAUSES_KEPT_MS = 3600_000
 const FULL_MS = 10_000
 /** And for this long it is asked once at a time: so long may it go on counting a stream that is over */
 const WAS_FULL_MS = 180_000
+/**
+ * A channel's provider that says it is full is asked again after so long (ms), the last of these over and over. Often
+ * at first, as that is mostly over in a moment. Then seldom: asked every few seconds for minutes, one went on
+ * counting a film that had ended for as long as it was asked.
+ */
+const CHANNEL_AGAIN = [1500, 2500, 4000, 10_000, 20_000, 30_000]
+/** Somebody who picks a channel meanwhile waits no longer than this since the last time it was asked (ms) */
+const PICKED_MS = 10_000
 /** How a provider was sending lately is how it sends, for this long */
 const LAG_KEPT_MS = 600_000
 /** "Right after another closed": within this long of a connection to the source ending */
@@ -159,7 +167,7 @@ export class ConnectionLimiter {
     this.learned.delete(sourceId)
     this.pauses.delete(sourceId)
     this.pauses.delete(sourceId + '|film')
-    for (const known of [this.full, this.lags]) {
+    for (const known of [this.full, this.lags, this.refusals]) {
       for (const key of known.keys()) if (key.slice(0, key.lastIndexOf('|')) === sourceId) known.delete(key)
     }
   }
@@ -172,6 +180,54 @@ export class ConnectionLimiter {
   }
 
   private full = new Map<string, { status: number, at: number }>()
+
+  /** Channels it refused in a row because it was full, per login: for whichever channel is asked for next */
+  private refusals = new Map<string, { n: number, first: number, at: number }>()
+
+  /**
+   * It refused a channel because all its streams are in use. How many times in a row that makes, whatever channel it
+   * was: somebody who tries one after another would otherwise start asking often again with each.
+   */
+  channelRefused (sourceId: string, login: number, status: number) {
+    const key = sourceId + '|' + login
+    const now = Date.now()
+    const had = this.refusals.get(key)
+    const r = had && now - had.at < WAS_FULL_MS ? had : { n: 0, first: now, at: now }
+    r.n++
+    r.at = now
+    this.refusals.set(key, r)
+    // (past the usual moment: a film isn't tried in every way there is either, then)
+    if (r.n > 3) this.full.set(key, { status, at: now })
+    if (r.n === 4) {
+      const ended = this.freedAt.get(key)
+      const last = ended ? `, ${Math.round((now - ended) / 1000)} s after the last stream here ended` : ''
+      this.onNote(sourceId, `goes on saying that its streams are all in use (${status})${last}. Asked less often now`)
+    }
+    return r.n
+  }
+
+  /** How long until it may be asked for a channel again (ms). `picked`: somebody has only just chosen it */
+  channelAskIn (sourceId: string, login: number, picked = false) {
+    const key = sourceId + '|' + login
+    const r = this.refusals.get(key)
+    const f = this.full.get(key)
+    const at = Math.max(r?.at ?? 0, f?.at ?? 0)
+    const now = Date.now()
+    if (now - at >= WAS_FULL_MS) return 0
+    const gap = CHANNEL_AGAIN[Math.min(Math.max(r?.n ?? 0, 1), CHANNEL_AGAIN.length) - 1]
+    return Math.max(0, at + (picked ? Math.min(gap, PICKED_MS) : gap) - now)
+  }
+
+  /** A connection gave what it was asked for: it isn't full any more */
+  private notFull (key: string, sourceId: string) {
+    this.full.delete(key)
+    const r = this.refusals.get(key)
+    if (!r) return
+    this.refusals.delete(key)
+    if (r.n < 2) return
+    const s = Math.round((Date.now() - r.first) / 1000)
+    this.onNote(sourceId, `refused a channel ${r.n} times, as its streams were all in use, for ${s} s, then gave it`)
+  }
 
   /** Told what a provider did, where that is worth knowing afterwards: for the log */
   onNote: (sourceId: string, what: string) => void = () => undefined
@@ -305,7 +361,7 @@ export class ConnectionLimiter {
       login,
       soon: this.recentlyFreed(sourceId, login),
       hungUp: (lag) => { this.hungUp(id, lag) },
-      came: () => { counted = true; this.count(id); this.full.delete(id) },
+      came: () => { counted = true; this.count(id); this.notFull(id, sourceId) },
       note: (what) => { this.onNote(sourceId, what) },
       rest: () => this.limits(sourceId)[0] ? this.settleLeft(sourceId, login, true) : 0,
       refused: (times, status, first, at) => {

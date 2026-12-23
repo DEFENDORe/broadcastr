@@ -2,7 +2,7 @@
 
 A small Android app that shows the broadcastr web client on an Android TV or Google TV: a TV with it built in, or a box or stick such as a Chromecast with Google TV, a Google TV Streamer or an NVIDIA SHIELD. The web client is the whole app; this shell finds your server, shows it full screen, and does what a page can't: the remote's buttons, Back, keeping the screen on while something plays, and leaving.
 
-**Status: early.** Written and built, not yet tried on a TV: "What to check first" below lists what needs checking.
+**Status: early.** It has been tried on a Fire TV Stick and in the Android TV emulator: "What to check first" below lists what needs checking on others.
 
 ## The remote
 

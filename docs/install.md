@@ -70,6 +70,7 @@ Download the installer for your system from [the website](https://defendore.gith
 The installers include ffmpeg. They are not code-signed yet, so your computer asks before it opens one:
 
 - **macOS:** open the app once and close the warning. Then go to System Settings → Privacy & Security, scroll to Security, and choose **Open Anyway**.
+  When it then asks to find devices on your local network, choose **Allow**: without that, a TV can't find the server by itself. It can be changed later under Privacy & Security → Local Network.
 - **Windows:** in the blue SmartScreen window, choose **More info**, then **Run anyway**.
 - **Linux:** make the AppImage executable first (`chmod +x Broadcastr-linux.AppImage`).
 

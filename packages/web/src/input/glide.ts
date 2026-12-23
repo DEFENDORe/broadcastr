@@ -7,6 +7,7 @@
 
 import { isCalm, seenSlow } from '../lib/light'
 import { SlowScreen } from '../lib/slowScreen'
+import { partOfWay } from './ease'
 import { toast } from '../app/state'
 
 interface Trip {
@@ -20,8 +21,6 @@ interface Trip {
 const trips = new Map<Element, Trip>()
 let frame = 0
 let last = 0
-/** Time (ms) to cover about two thirds of the way */
-const EASE = 62
 const screen = new SlowScreen()
 
 const clamp = (v: number, max: number) => Math.min(Math.max(0, v), Math.max(0, max))
@@ -43,8 +42,7 @@ export function glide (box: Element, to: { left?: number, top?: number }) {
 
 function step (now: number) {
   screen.frame(now - last)
-  // (a long frame must not turn into one big jump)
-  const part = 1 - Math.exp(-Math.min(now - last, 50) / EASE)
+  const part = partOfWay(now - last)
   last = now
   for (const [box, trip] of trips) {
     // The wheel, a finger or the page moved it meanwhile: theirs wins

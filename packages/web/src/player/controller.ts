@@ -130,6 +130,7 @@ class PlayerController {
     v.addEventListener('playing', () => {
       clearTimeout(this.loadTimer)
       this.held = this.ours = false
+      this.wentOn()
       set({ status: 'playing', error: null, waiting: false })
     })
     v.addEventListener('pause', () => {
@@ -138,14 +139,16 @@ class PlayerController {
       // (played again since: this comes a moment late)
       if (!v.paused) return
       // (a video that has run to its end pauses too)
-      if (!v.ended && !this.ours) this.held = true
+      if (!v.ended && !this.ours) { this.held = true; this.pausedAt = Date.now() }
       this.ours = false
       if (get().status !== 'error' && get().item) set({ status: 'paused' })
       this.saveProgress(true)
     })
     v.addEventListener('waiting', () => {
       this.saidWaiting = Date.now()
-      if (get().status === 'playing') set({ status: 'buffering' })
+      // (also when play was pressed and nothing is in hand, as after a long pause: "paused" would look like it did
+      // nothing, until the picture moves)
+      if (get().status === 'playing' || (get().status === 'paused' && !v.paused)) set({ status: 'buffering' })
       this.ranDry()
     })
     v.addEventListener('seeked', () => this.landed())
@@ -222,6 +225,7 @@ class PlayerController {
       this.retries = 0
       this.fullWaits = 0
       this.away = false
+      this.resumed = 0
       this.breaks.reset()
       this.reported.clear()
       this.recoveries = []
@@ -1101,6 +1105,7 @@ class PlayerController {
     if (get().status === 'error') { if (on) this.tryAgain(); return }
     this.person({ what: on ? 'play' : 'pause' })
     if (on) {
+      if (this.held) this.resumed = Date.now()
       this.held = false
       if (!this.video.paused || this.filling) return
       if (!this.video.ended || !this.fromTheTop()) void this.safePlay()
@@ -1962,6 +1967,18 @@ class PlayerController {
     }
     // A file is there to be had, but a disk that has to wake up, or a conversion getting going, takes its time
     return !get().live && this.stall.still(performance.now()) > 18_000
+  }
+
+  /** When it was last paused, and when play was pressed after that: how long it took to go on is worth knowing */
+  private pausedAt = 0
+  private resumed = 0
+  private wentOn () {
+    const took = Date.now() - this.resumed
+    if (this.resumed && this.pausedAt && took > 4000 && took < 600_000) {
+      const pause = Math.round((this.resumed - this.pausedAt) / 1000)
+      this.report('was slow to go on', `${(took / 1000).toFixed(1)} s, after a pause of ${pause} s`)
+    }
+    this.resumed = 0
   }
 
   /** The parts of a provider's film that have been read here: of those there are pictures (seenParts.ts) */

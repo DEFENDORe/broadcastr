@@ -24,6 +24,7 @@ import { Timeline } from './Timeline'
 import { isPhone, FillButton } from './fill'
 import { PipButton } from './pip'
 import { PlayerPanel } from './PlayerPanel'
+import { Working } from './Working'
 import { streamsOf } from './streams'
 import { usePlayingGame } from './StatsPanel'
 import { Spinner, ErrorCard, Volume } from './parts'
@@ -240,7 +241,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               : `In step: ${led.length > 2 ? `${led.length} devices` : led.join(', ')}`}
           </button>
         )}
-        {s.reconnecting > 0 && !s.waiting && !s.error && (
+        {s.reconnecting > 0 && !s.waiting && !s.error && !loading && (
           <span
             className="pbadge"
             title="What was playing stopped. It is being asked for again; the number is the attempt."
@@ -250,7 +251,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
             )
           </span>
         )}
-        {s.waiting && !s.error && (
+        {s.waiting && !s.error && !loading && (
           <span
             className="pbadge"
             title="Providers go on counting a stream for a while after it has ended. The server asks again every few seconds."
@@ -274,7 +275,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
             </button>
           )}
           {loading
-            ? <div className="pc-loading"><Spinner big /></div>
+            ? <div className="pc-loading"><Spinner big /><Working /></div>
             : (
               <button
                 className="pbtn ring big"

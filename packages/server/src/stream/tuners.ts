@@ -8,6 +8,7 @@ import type { App } from '../app'
 import { Tuner, type TunerOptions } from './tuner'
 import { HttpTsInput, FfmpegInput, DerivedInput, type Input } from './inputs'
 import { liveUrl, kindOf } from './urls'
+import { hasRoom } from '../import/xtream'
 import { HttpError } from '../http/router'
 import type { Slot } from '../net/limiter'
 import { countRunning } from './ffmpeg'
@@ -160,7 +161,12 @@ export class Tuners {
       }, (learn) => learn
         ? this.app.limiter.refusedSoonAfterClose(ch.sourceId, held.login)
         : this.app.limiter.recentlyFreed(ch.sourceId, held.login), () =>
-        new FfmpegInput(url, s.userAgent, label, true)) : new FfmpegInput(url, s.userAgent, label)
+        new FfmpegInput(url, s.userAgent, label, true), {
+        refused: (status) => { this.app.limiter.channelRefused(ch.sourceId, held.login, status) },
+        askIn: (picked) => this.app.limiter.channelAskIn(ch.sourceId, held.login, picked),
+        came: () => held.came(),
+        free: () => hasRoom(src, held.login),
+      }) : new FfmpegInput(url, s.userAgent, label)
     }
     const minutes = profile === 'original' ? s.timeshiftMinutes : Math.min(30, s.timeshiftMinutes)
     // Until the tuner is registered below, the connection is ours to give back
