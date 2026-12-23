@@ -1,0 +1,13 @@
+<!-- macOS app icon: the logo on Apple's icon grid (824 px shape on a 1024 px canvas, with a soft shadow), so it sits at the same size as other apps in the Dock -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0.8" stdDeviation="1.1" flood-color="#000" flood-opacity="0.35"/></filter>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#161c26"/><stop offset="1" stop-color="#0b0f15"/></linearGradient>
+  </defs>
+  <g transform="translate(100 100) scale(12.875)">
+    <rect width="64" height="64" rx="14.4" fill="url(#g)" filter="url(#s)"/>
+    <rect x="10" y="17" width="44" height="30" rx="5" fill="none" stroke="#4f9cff" stroke-width="4"/>
+    <path d="M27 25v14l12-7z" fill="#ff5c7a"/>
+    <path d="M24 54h16" stroke="#4f9cff" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

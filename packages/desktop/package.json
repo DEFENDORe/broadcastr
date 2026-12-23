@@ -1,0 +1,23 @@
+{
+  "name": "@broadcastr/desktop",
+  "productName": "Broadcastr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "broadcastr: live TV, movies and series from your IPTV provider and your own media, with a built-in server.",
+  "author": "Dan Ferguson",
+  "homepage": "https://defendore.github.io/broadcastr/",
+  "license": "GPL-3.0-or-later",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && node scripts/run-dev.mjs",
+    "ffmpeg": "node ../../scripts/ffmpeg.mjs",
+    "dist": "node build.mjs && node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "@broadcastr/server": "*",
+    "@types/node": "^22.10.0",
+    "electron": "45.7.0",
+    "electron-updater": "6.8.11"
+  }
+}

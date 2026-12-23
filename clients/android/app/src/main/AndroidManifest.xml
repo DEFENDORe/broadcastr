@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Android TV app: one screen, the broadcastr web client (README.md) -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+
+  <!-- A TV app, driven with a remote: no touchscreen needed. (Leanback is not required, so it can
+       also be tried on a phone or an emulator.) -->
+  <uses-feature android:name="android.software.leanback" android:required="false" />
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+  <!-- Backups would hold the sign-in to the server: left out. A home server has no HTTPS of its own,
+       so plain http is allowed (xml/network.xml). -->
+  <application
+    android:allowBackup="false"
+    android:banner="@drawable/banner"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:networkSecurityConfig="@xml/network"
+    android:supportsRtl="true"
+    android:theme="@style/Broadcastr">
+
+    <!-- Plugging in a keyboard or a controller is a configuration change: listed here, so the page
+         isn't loaded again for it -->
+    <activity
+      android:name=".MainActivity"
+      android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+      android:exported="true"
+      android:launchMode="singleTask"
+      android:screenOrientation="landscape">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

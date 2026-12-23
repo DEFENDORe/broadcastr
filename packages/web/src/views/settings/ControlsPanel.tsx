@@ -1,0 +1,147 @@
+// Settings: the controller and the keyboard.
+
+import { shell } from '../../shell/shell'
+import { useStore } from '../../lib/store'
+import { lastInput } from '../../input/gamepad'
+import { feedbackStore, chooseFeedback, feedback, type Loudness, type Strength } from '../../input/feedback'
+import { Group, Row } from './parts'
+
+/** What each key and controller button does (input/spatial.ts, input/gamepad.ts and app/shortcuts.ts) */
+// (a console has no keyboard column, and leaves out what only a keyboard can do)
+const CONTROLS: { title: string, rows: [string, string, string][] }[] = [
+  { title: 'Getting around', rows: [
+    ['Move', 'Arrow keys', 'D-pad or left stick'],
+    ['Select', 'Enter', 'A'],
+    ['Back: out of what is open, then the groups, then the side menu. The video keeps playing', 'Esc', 'B'],
+    ['Next area, previous area', 'Tab, Shift+Tab', ''],
+    ['Show the groups or categories; then the next or previous one', '', 'RB, LB'],
+    ['Next or previous section or tab', '', 'RB, LB'],
+    ['Next pane: side menu, groups, the page', 'F6, Shift+F6', 'Left, right'],
+    ['Search', '', 'Y'],
+    ['The TV layout, and back', 'T', ''],
+    [shell?.tv ? 'What you can do with this' : 'The whole screen', '', shell?.tv ? 'X or Menu' : 'Menu'],
+    ['A page up or down the list you are in', 'Page Up, Page Down', 'LT, RT'],
+  ] },
+  { title: 'TV guide', rows: [
+    ['Watch the channel; once more for full screen', 'Enter', 'A'],
+    ['What you can do with a programme', 'I', 'X'],
+    ['Jump to now', 'Home', 'View'],
+    ['TV layout: the groups', '←', 'Left'],
+    ['TV layout: back in time', 'Hold ←', 'Hold left'],
+    ['A page of channels up or down', 'Page Up, Page Down', 'LT, RT'],
+    ['Go to a channel number', '0–9', ''],
+  ] },
+  { title: 'Typing with a controller', rows: [
+    ['Open the keyboard on a text box', '', 'A'],
+    ['Delete, space', '', 'X, Y'],
+    ['Done, close', '', 'Menu, B'],
+  ] },
+  { title: 'Player', rows: [
+    ['Play or pause', 'Space or K', 'Y'],
+    ['Back or forward 10 seconds (full screen)', '← →', 'Left, right'],
+    ['Back or forward 30 seconds (full screen)', 'J, L', 'LT, RT'],
+    ['Channel up or down (live TV, full screen)', '↑ ↓', 'Up, down or LB, RB'],
+    ['The list of channels over the picture (full screen)', 'C', 'A, then down'],
+    ['The last channel; again to return (full screen)', 'Backspace, or 0', 'Press the right stick'],
+    ['A channel by its number (full screen)', '0–9', ''],
+    ['What is on, and details of the stream (full screen)', 'I', 'X'],
+    ['Playback options (full screen)', 'O', 'Menu'],
+    ["A game's score by period, scorers and numbers", '', 'The chart button, while a game plays'],
+    ['Browse while it keeps playing (full screen)', 'Esc', 'B or View'],
+    ['Go to what is playing: its channel, or its movie or show page', '', 'Now playing in the side menu'],
+    ['Back to full screen', 'F', 'View (not in the TV guide), or A on what is playing'],
+    ['Close the video', '', shell?.tv ? 'Hold View, or B in the side menu' : 'Hold View'],
+    ['Volume', '+ −  (a movie in full screen: ↑ ↓)', 'Right stick up, down'],
+    ['Mute', 'M', ''],
+    ['Show the controls (full screen)', 'Enter', 'A'],
+    ['Full screen', 'F', 'A on the channel that is playing'],
+    ['Picture in picture', 'P', ''],
+    ['Record (live TV)', 'R', ''],
+  ] },
+]
+/**
+ * A way to see that a controller's buttons arrive, and how (useful on a console, where there is nothing else to
+ * look at)
+ */
+function ControllerCheck () {
+  const seen = useStore(lastInput, (s) => s.text)
+  return (
+    <section className="card-section set-group">
+      <h3>Check a controller</h3>
+      <p className="muted small">
+        Press any button on a controller or remote. Last button received: <b>{seen || 'none yet'}</b>
+      </p>
+    </section>
+  )
+}
+
+/** What a controller answers with: clicks and vibration (input/feedback.ts) */
+function ControllerFeel () {
+  const { sound, touch } = useStore(feedbackStore, (s) => s)
+  return (
+    <Group title="Controller">
+      <Row
+        label="Sounds"
+        hint="A soft click as you move and choose. Never over what you are watching in full screen. Kept on this device."
+      >
+        <select
+          value={sound}
+          aria-label="Controller sounds"
+          onChange={(e) => { chooseFeedback({ sound: e.target.value as Loudness }); feedback('select') }}
+        >
+          <option value="normal">On</option>
+          <option value="quiet">Quiet</option>
+          <option value="off">Off</option>
+        </select>
+      </Row>
+      <Row
+        label="Vibration"
+        hint="A light touch when you choose something or reach the end of a list. Not every controller can."
+      >
+        <select
+          value={touch}
+          aria-label="Vibration"
+          onChange={(e) => {
+            chooseFeedback({ touch: e.target.value as Strength })
+            feedback('edge', { silent: true })
+          }}
+        >
+          <option value="light">Light</option>
+          <option value="strong">Stronger</option>
+          <option value="off">Off</option>
+        </select>
+      </Row>
+    </Group>
+  )
+}
+
+export function ControlsHelp () {
+  const tv = !!shell?.tv
+  return <>
+    <ControllerFeel />
+    <ControllerCheck />
+    {CONTROLS.map((g) => (
+      <section key={g.title} className="card-section set-group">
+        <h3>{g.title}</h3>
+        <div className={'keys-table' + (tv ? ' pad-only' : '')} role="table">
+          <div className="keys-row keys-head" role="row">
+            <span role="columnheader" />
+            {!tv && <span role="columnheader">Keyboard</span>}
+            <span role="columnheader">Controller</span>
+          </div>
+          {g.rows.filter(([, , pad]) => pad || !tv).map(([what, key, pad]) => (
+            <div key={what} className="keys-row" role="row">
+              <span role="cell">{what}</span>
+              {!tv && <span role="cell">{key || '—'}</span>}
+              <span role="cell">{pad || '—'}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    ))}
+    <p className="muted small">
+      The bright ring shows where you are.
+      {!tv && ' It appears when you use the keyboard or a controller and goes away when you use the mouse.'}
+    </p>
+  </>
+}

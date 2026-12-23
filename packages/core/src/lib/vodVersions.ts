@@ -1,0 +1,256 @@
+// Groups copies of the same movie or show ("The Batman (2022)", "|EN| The Batman (2022) 4K",
+// "The Batman [MULTI-SUB]") into one card, and finds every version in the library for the detail page.
+
+import type { Movie, Series } from '../types'
+import { qualityOf, type QualityPref } from './variants'
+import { isOwnSource } from './util'
+
+// Leading tags that are clearly a language/region/quality marker (not part of a title like "It: Chapter Two")
+const TAG = '(?:en|eng|english|fr|fre|french|es|spa|de|ger|ita|pt|por|nl|ar|tr|ru|pl|hi|ca|us|usa|uk|gb|au|nz|ie|latam|lat|mx|br|vf|vo|vostfr|multi|4k|uhd|fhd|hd|sd|vod|netflix|nf|amzn|amazon|hbo|dsnp|disney\\+?|apple ?tv\\+?|atvp|hulu)'
+const LEAD = new RegExp(`^\\s*(?:[|[(]\\s*${TAG}\\s*[|\\])]\\s*[-:|]?\\s*|${TAG}\\s*(?:[-:|]|\\s-\\s)\\s*)+`, 'i')
+
+/**
+ * Any short UPPERCASE code followed by " - " ("ISR - ", "SC-4K - ", "SD/CAM - ") is a playlist tag, never part of
+ * a title
+ */
+const LEAD_CODE = /^\s*[A-Z]{2,4}(?:[-/][A-Z0-9]{1,4})?\s+[-–]\s+/
+const stripLead = (n: string) => n.replace(LEAD_CODE, '').replace(LEAD, '')
+
+export interface VodKey { title: string, year?: string }
+
+/** Normalised title (+ year when present) that copies of the same movie/show share. */
+const keyCache = new Map<string, VodKey>()
+/** Cached: the clean-up below is a dozen regexes, and lists run to 100k+ titles */
+export function vodKey (name: string, year?: string): VodKey {
+  const ck = year ? name + '\u0000' + year : name
+  let k = keyCache.get(ck)
+  if (!k) {
+    if (keyCache.size > 400000) keyCache.clear()
+    k = computeKey(name, year)
+    keyCache.set(ck, k)
+  }
+  return k
+}
+
+function computeKey (name: string, year?: string): VodKey {
+  let t = name.normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  t = stripLead(t)
+  // Quality/extras first, so a year followed by "FHD" is still found at the end
+  t = t.replace(/\[[^\]]*\]/g, ' ') // [MULTI-SUB], [4K]
+    .replace(/\((?!\s*(?:19|20)\d{2}\s*\))[^)]*\)/g, ' ') // (Dubbed), (4K) but not (2022)
+    .replace(
+      /\b(4k|8k|uhd|fhd|hdr10|hdr|hd|sd|dv|dolby ?vision|hevc|h\.?26[45]|x26[45]|1080p|720p|2160p|480p|web-?dl|webrip|bluray|brrip|remux|multi[- ]?(?:sub|audio)s?|subbed|dubbed|vostfr|extended|director'?s cut|unrated|imax)\b/gi,
+      ' '
+    )
+    .replace(/[\s\-–|:]+$/, '')
+  const ym = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
+  const y = year || ym?.[1] || ym?.[2] || ym?.[3]
+  // The title is what comes before "(1994)"; anything after it is tags or actor names ("… (1994) JIM CARREY")
+  if (ym) {
+    const after = t.slice(ym.index! + ym[0].length)
+    // Text after "(1994)" is dropped when it's tags or shouting actor names ("JIM CARREY", "(US)", "PIXAR"),
+    // kept when it's real words ("Boxing (2019) 11 09 Haney vs Santiago" are different events)
+    const junk = !/\p{Ll}/u.test(after) || /^\s*[([]/.test(after)
+    t = t.slice(0, ym.index) + (junk ? '' : ' ' + after)
+  }
+  t = t.toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ') // keep letters of every script (Greek, Cyrillic, Arabic…)
+    .replace(/^(the|a|an) /, '')
+    .replace(/(^| )(1|i|part 1|vol 1)(?= |$)/g, ' ') // "Ace Ventura 1 Pet Detective" = "Ace Ventura: Pet Detective"
+    .replace(/\s+/g, ' ')
+    .trim()
+  return { title: t, year: y }
+}
+
+/** Name without language/quality tags, for display: "|EN| Dune Part Two 2024 FHD" → "Dune Part Two 2024" */
+export function displayTitle (name: string): string {
+  const t = stripLead(name)
+    // drop "JIM CARREY", "(US)" etc. after the year
+    .replace(/(\(\s*(?:19|20)\d{2}\s*\))([^\p{Ll}]*|\s*[([].*)$/u, '$1')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\((?!\s*(?:19|20)\d{2}\s*\))[^)]*\)/g, ' ')
+    .replace(
+      /\b(4k|8k|uhd|fhd|hdr10|hdr|hd|sd|hevc|h\.?26[45]|x26[45]|1080p|720p|2160p|480p|multi[- ]?(?:sub|audio)s?)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ').replace(/[\s\-–|:]+$/, '').trim()
+    .replace(/\s-?\s*((?:19|20)\d{2})$/, ' ($1)') // bare trailing year → "(2024)"
+  return t || name
+}
+
+/** Short label telling versions apart: language tag, quality, extras ("EN · 4K · Multi-sub"). */
+export function versionLabel (
+  item: Movie | Series,
+  others: (Movie | Series)[] = [],
+  sourceName?: (id: string) => string | undefined
+): string {
+  const n = item.name
+  const parts: string[] = []
+  const lead = n.match(LEAD_CODE)?.[0] ?? n.match(LEAD)?.[0]
+  if (lead) {
+    const code = lead.replace(/[^a-z0-9+ ]/gi, ' ').trim().split(/\s+/)[0]
+    if (code) parts.push(code.toUpperCase())
+  }
+  const q = qualityOf(n)
+  if (q.label !== 'Default') parts.push(q.label)
+  if (/multi[- ]?sub/i.test(n)) parts.push('Multi-sub')
+  else if (/multi[- ]?audio/i.test(n)) parts.push('Multi-audio')
+  if (/\bdubbed\b/i.test(n)) parts.push('Dubbed')
+  if (/\bextended\b/i.test(n)) parts.push('Extended')
+  if ('ext' in item && item.ext && others.some((o) => 'ext' in o && o.ext && o.ext !== item.ext)) {
+    parts.push(item.ext.toUpperCase())
+  }
+  if (others.some((o) => o.sourceId !== item.sourceId)) {
+    const src = sourceName?.(item.sourceId)
+    if (src) parts.push(src)
+  }
+  if (!parts.length || others.some((o) => o !== item && versionLabelBase(o) === parts.join(' · '))) {
+    parts.push(item.group)
+  }
+  return parts.join(' · ')
+}
+const versionLabelBase = (o: Movie | Series) => {
+  const q = qualityOf(o.name)
+  return q.label !== 'Default' ? q.label : ''
+}
+
+const LANG_OF: Record<string, string> = {
+  en: 'en',
+  eng: 'en',
+  english: 'en',
+  us: 'en',
+  usa: 'en',
+  uk: 'en',
+  gb: 'en',
+  ca: 'en',
+  au: 'en',
+  nz: 'en',
+  ie: 'en',
+  fr: 'fr',
+  fre: 'fr',
+  french: 'fr',
+  vf: 'fr',
+  vostfr: 'fr',
+  es: 'es',
+  spa: 'es',
+  lat: 'es',
+  latam: 'es',
+  mx: 'es',
+  de: 'de',
+  ger: 'de',
+  ita: 'it',
+  pt: 'pt',
+  por: 'pt',
+  br: 'pt',
+  nl: 'nl',
+  ar: 'ar',
+  tr: 'tr',
+  ru: 'ru',
+  pl: 'pl',
+  hi: 'hi',
+}
+let preferredLang = ((globalThis as { navigator?: { language?: string } }).navigator?.language || 'en').slice(
+  0,
+  2
+).toLowerCase()
+/** The viewer's language (copies in it are preferred). The server sets it per request. */
+export const setPreferredLang = (lang: string) => { preferredLang = (lang || 'en').slice(0, 2).toLowerCase() }
+const myLang = () => preferredLang
+/** Language of a copy from its leading tag ("EN - ", "|FR|"), if any */
+export function langOf (name: string): string | undefined {
+  const lead = name.match(LEAD_CODE)?.[0] ?? name.match(LEAD)?.[0]
+  if (!lead) return undefined
+  for (const w of lead.toLowerCase().split(/[^a-z]+/)) if (LANG_OF[w]) return LANG_OF[w]
+  return undefined
+}
+
+const qualityScore = (item: Movie | Series, pref: QualityPref) => {
+  const q = qualityOf(item.name)
+  const r = pref === 'best' ? q.rank
+    : pref === 'low' ? -q.rank
+    : ({ 3: 5, 2.5: 4.5, 2: 4, 4: 3, 1: 2 } as Record<number, number>)[q.rank] ?? q.rank
+  // Your language first (a French copy in 4K isn't "better" for an English speaker), then quality
+  const lang = langOf(item.name)
+  const langScore = lang === myLang() ? 20 : lang ? 0 : 10
+  const hq = /\bhq\b/i.test(item.name) ? 0.3 : /\blq\b/i.test(item.name) ? -0.5 : 0
+  return langScore + r + hq + (item.poster ? 0.05 : 0) + (item.year ? 0.02 : 0)
+}
+
+const clusterKey = (title: string, year: string | undefined, clusters: Map<string, { year?: string }[]>) => {
+  // Same title: same cluster unless both have years more than a year apart (remakes)
+  const list = clusters.get(title) ?? []
+  let i = list.findIndex((c) => !c.year || !year || Math.abs(Number(c.year) - Number(year)) <= 1)
+  if (i < 0) { list.push({ year }); i = list.length - 1 } else if (!list[i].year && year) list[i].year = year
+  clusters.set(title, list)
+  return title + '#' + i
+}
+
+export type WithVersions<T> = T & { versions?: T[] }
+
+/**
+ * Merge copies within a list (kept at the position of the first copy; the preferred copy is shown).
+ * Copies are the same title when their names agree, or when TMDB matched them to the same film or
+ * show (`tmdbOf`), however differently the playlists name them.
+ */
+export function mergeVod<T extends Movie | Series> (
+  list: T[],
+  pref: QualityPref,
+  tmdbOf?: (item: T) => number | undefined
+): WithVersions<T>[] {
+  const clusters = new Map<string, { year?: string }[]>()
+  const groups = new Map<string, T[]>()
+  const order: string[] = []
+  // Same TMDB match: the cluster key of the first copy seen with that match
+  const byTmdb = new Map<number, string>()
+  /** clusters joined because of a shared TMDB match: key → the key it joined */
+  const joined = new Map<string, string>()
+  const root = (k: string): string => {
+    let r = k
+    while (joined.has(r)) r = joined.get(r)!
+    return r
+  }
+  for (const it of list) {
+    const { title, year } = vodKey(it.name, it.year)
+    let k = title ? clusterKey(title, year, clusters) : 'id:' + it.id
+    const tm = tmdbOf?.(it)
+    if (tm) {
+      const seen = byTmdb.get(tm)
+      if (!seen) byTmdb.set(tm, root(k))
+      else if (root(seen) !== root(k)) {
+        // two name-clusters are one title: fold this one into the earlier one
+        const into = root(seen), from = root(k)
+        const g = groups.get(from)
+        if (g) {
+          groups.get(into)!.push(...g)
+          groups.delete(from)
+          order.splice(order.indexOf(from), 1)
+        }
+        joined.set(from, into)
+      }
+    }
+    k = root(k)
+    const g = groups.get(k)
+    if (g) g.push(it)
+    else { groups.set(k, [it]); order.push(k) }
+  }
+  return order.map((k) => {
+    const g = groups.get(k)!
+    if (g.length === 1) return g[0] as WithVersions<T>
+    const sorted = sortVersions(g, pref)
+    const primary = { ...sorted[0], versions: sorted } as WithVersions<T>
+    if (!primary.poster) primary.poster = sorted.find((x) => x.poster)?.poster
+    if (!primary.year) primary.year = sorted.find((x) => x.year)?.year
+    if (!primary.rating) primary.rating = sorted.find((x) => x.rating)?.rating
+    return primary
+  })
+}
+
+/**
+ * Sorts copies best-first for the viewer: your own copy before a provider's (it uses no provider connection),
+ * then language, then quality.
+ */
+export function sortVersions<T extends Movie | Series> (list: T[], pref: QualityPref): T[] {
+  const own = (x: T) => (isOwnSource(x.sourceId) ? 1 : 0)
+  return [...list].sort((a, b) => own(b) - own(a) || qualityScore(b, pref) - qualityScore(a, pref))
+}

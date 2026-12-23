@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The whole screen, in broadcastr's own dark colours, from the first frame -->
+<resources>
+  <style name="Broadcastr" parent="android:Theme.Material.NoActionBar.Fullscreen">
+    <item name="android:windowBackground">@color/background</item>
+    <item name="android:colorBackground">@color/background</item>
+    <item name="android:colorAccent">@color/accent</item>
+    <item name="android:textColor">@color/text</item>
+  </style>
+
+  <style name="Broadcastr.Button" parent="android:Widget.Material.Button.Borderless">
+    <item name="android:background">@drawable/button</item>
+    <item name="android:textColor">@color/text</item>
+    <item name="android:textSize">20sp</item>
+    <item name="android:textAllCaps">false</item>
+    <item name="android:minHeight">56dp</item>
+    <item name="android:paddingStart">28dp</item>
+    <item name="android:paddingEnd">28dp</item>
+    <item name="android:focusable">true</item>
+  </style>
+</resources>

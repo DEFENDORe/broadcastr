@@ -1,0 +1,226 @@
+// What can be done with a programme, for a controller: a panel from the right, with the programme at
+// the top and one line for each thing to do, so the guide stays in sight beside it and up and down
+// are all it takes. (With a mouse it is the pop-up and the card: ProgrammeCard.tsx.)
+
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { Channel, SeriesRule } from '@broadcastr/core/types'
+import type { Block } from '../../guide/blocks'
+import { get, del } from '../../backend/http'
+import { useAsync, useDataVersion } from '../../lib/hooks'
+import { bump, toast, useApp, useIsAdmin } from '../../app/state'
+import { closeDialog, openDialog } from '../../app/nav'
+import { versionIds } from '../../player/channelGuide'
+import { Icon } from '../../ui/Icon'
+import { Logo } from '../../ui/Logo'
+import { PlayingTag } from '../../ui/PlayingMark'
+import { ask } from '../../ui/ask'
+import { errMsg, fmtTime } from '@broadcastr/core/lib/util'
+import { GameBadge } from './ProgrammeActions'
+import { moveFavourite, ruleFor, toggleLock, useProgramme, whenIs } from './useProgramme'
+import { PadKey } from '../../ui/ButtonHints'
+import { CloseX } from '../../ui/CloseX'
+
+const say = (e: unknown) => toast(errMsg(e), 'error')
+
+/** One thing to do. `on`: it is set already, and choosing it again undoes it. */
+function Line ({ icon, name, hint, on, main, run }: {
+  icon: string
+  name: string
+  hint?: string
+  on?: boolean
+  main?: boolean
+  run: () => unknown
+}) {
+  return (
+    <button
+      className={'sheet-line' + (on ? ' on' : '') + (main ? ' main' : '')}
+      data-nav
+      aria-pressed={on}
+      data-nav-default={main || undefined}
+      onClick={() => { void Promise.resolve().then(run).catch(say) }}
+    >
+      <span className="sheet-icon"><Icon name={icon} size={20} filled={icon === 'star' && on} /></span>
+      <span className="sheet-text"><b>{name}</b>{hint && <small>{hint}</small>}</span>
+      {on && <span className="sheet-on"><Icon name="check" size={18} /></span>}
+    </button>
+  )
+}
+const Lines = ({ title, children }: { title: string, children: ReactNode }) => (
+  <section className="sheet-lines"><h3>{title}</h3>{children}</section>
+)
+
+export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
+  ch: Channel
+  block: Block | null
+  lineup: Channel[]
+  favIds: string[] | null
+}) {
+  const a = useProgramme({ ch, block, lineup, onDone: closeDialog })
+  const { p, live, past, archive, state, here, behind } = a
+  const admin = useIsAdmin()
+  const pinSet = useApp((s) => !!s.server?.parentalPin)
+  const version = useDataVersion('rules')
+  const [rules] = useAsync(() => get<SeriesRule[]>('/api/rules'), [version], [] as SeriesRule[])
+  const rule = p && ruleFor(rules, ch, p.title)
+  const lines = useRef<HTMLDivElement>(null)
+  // In at once on the first thing to do, so the highlight travels here with the panel
+  useEffect(() => { lines.current?.querySelector('button')?.focus({ preventScroll: true }) }, [])
+
+  const series = async () => {
+    if (!rule) return a.recordSeries()
+    if (!await ask(`Stop recording "${p!.title}"? Recordings already made are kept.`, 'Stop recording it')) return
+    await del(`/api/rules/${rule.id}`)
+    bump(['rules', 'schedules'])
+  }
+  const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
+  const place = favIds ? favIds.indexOf(ch.id) : -1
+  const shift = (by: -1 | 1) => moveFavourite(favIds!, ch.id, by)
+
+  return (
+    <div className="dialog-backdrop sheet-back" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
+      <div className="sheet" role="dialog" aria-label={p?.title ?? ch.name} data-nav-scope>
+        <CloseX onClose={closeDialog} />
+        <header className="sheet-head">
+          <div className="sheet-ch">
+            <Logo src={ch.logo} name={ch.name} />
+            <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
+          </div>
+          <h2>{p?.title ?? 'No programme information'}</h2>
+          {block && p && (
+            <div className="sheet-when">
+              {live && <span className="sheet-live">LIVE</span>}
+              {a.onNow && <PlayingTag device={a.onNow.device} />}
+              <span>{[whenIs(block, a.now), p.ep, p.cat].filter(Boolean).join(' · ')}</span>
+            </div>
+          )}
+          {through !== null && p && <div className="sheet-bar"><div style={{ width: through + '%' }} /></div>}
+          <GameBadge epgKey={ch.epgKey} start={p?.start} />
+          {p?.sub && <div className="sheet-sub">{p.sub}</div>}
+          {p?.desc && <p>{p.desc}</p>}
+        </header>
+        <div className="sheet-body" ref={lines} data-nav-lines>
+          <Lines title="This programme">
+            {/* (what is being watched right now: to its picture, not from the start again) */}
+            {here && (
+              <Line
+                main
+                icon="fullscreen"
+                name="Full screen"
+                hint="It is playing now"
+                run={a.showPicture}
+              />
+            )}
+            {(live || !p) && (!here || behind) && (
+              <Line
+                main={!here}
+                icon={behind || a.playing ? 'live' : 'play'}
+                name={behind || a.playing ? 'Go live' : 'Watch'}
+                run={a.watch}
+              />
+            )}
+            {archive && (live || past) && !a.fromArchive && (
+              <Line
+                main={past && !here}
+                icon="catchup"
+                name={past ? 'Watch' : 'Watch from the start'}
+                hint="From your provider's archive"
+                run={a.fromStart}
+              />
+            )}
+            {past && archive && p && (
+              <Line
+                icon="record"
+                name="Record"
+                on={state.record}
+                hint={state.record ? 'It is saved when nobody needs the stream' : "Saved from your provider's archive"}
+                run={a.record}
+              />
+            )}
+            {live && p && (
+              <Line icon="record" name={a.recordingHere ? 'Recording now' : 'Record'} on={a.recordingHere}
+                hint={a.recordingHere ? 'Stop it under Recordings' : `Until ${fmtTime(block!.stop)}, on the server`}
+                run={a.recordingHere ? () => undefined : a.recordNow} />
+            )}
+            {!live && !past && p && (
+              <>
+                <Line
+                  icon="bell"
+                  name="Remind me"
+                  on={state.remind}
+                  hint={state.remind ? 'You will be told when it starts' : 'When it is about to start'}
+                  run={a.remind}
+                />
+                <Line
+                  icon="record"
+                  name="Record"
+                  on={state.record}
+                  hint={state.record ? 'It will be recorded' : 'The server does it by itself'}
+                  run={a.record}
+                />
+              </>
+            )}
+            {!past && p && (
+              <Line
+                icon="series"
+                name="Record series"
+                on={!!rule}
+                hint={rule ? 'Every new episode is recorded' : 'Every new episode on this channel'}
+                run={series}
+              />
+            )}
+            {!live && p && <Line main={past && !archive} icon="live" name="Watch this channel now" run={a.watch} />}
+          </Lines>
+          <Lines title={ch.name}>
+            <Line
+              icon="star"
+              name="Favourite"
+              on={state.fav}
+              hint={state.fav ? 'In your Favourites' : 'Keep it at the top of the groups'}
+              run={a.favourite}
+            />
+            {place > 0 && <Line icon="up" name="Move up in Favourites" run={() => shift(-1)} />}
+            {place >= 0 && place < favIds!.length - 1 && (
+              <Line icon="down" name="Move down in Favourites" run={() => shift(1)} />
+            )}
+            <Line
+              icon="folder"
+              name="Groups"
+              hint="Your own groups this channel is in"
+              run={() => openDialog({ kind: 'putInGroups', of: 'live', ids: versionIds(ch), name: ch.name })}
+            />
+            {admin && (
+              <Line
+                icon="link"
+                name="Guide match"
+                hint="Choose where its programmes come from"
+                run={() => openDialog({ kind: 'guideMatch' })}
+              />
+            )}
+            {admin && (
+              <Line
+                icon={ch.locked ? 'lock' : 'unlock'}
+                name="Lock"
+                on={!!ch.locked}
+                hint={ch.locked ? 'It asks for the parental PIN'
+                  : pinSet ? 'Ask for the parental PIN to watch'
+                  : 'Needs a parental PIN: see Settings'}
+                run={() => toggleLock({ kind: 'channel', id: ch.id, name: ch.name, locked: !!ch.locked })}
+              />
+            )}
+            <Line
+              icon="hide"
+              name="Hide channel"
+              on={state.hidden}
+              hint={state.hidden ? 'Choose again to bring it back' : 'Take it out of the guide'}
+              run={a.hide}
+            />
+          </Lines>
+        </div>
+        <div className="pad-hints" aria-hidden="true">
+          <span className="pad-hint"><PadKey button="A" />Choose</span>
+          <span className="pad-hint"><PadKey button="B" />Close</span>
+        </div>
+      </div>
+    </div>
+  )
+}

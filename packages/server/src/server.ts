@@ -1,0 +1,496 @@
+// Starts the broadcastr server: database, services, HTTP. Used by the CLI (main.ts) and embedded
+// by the desktop app.
+
+import { ADULT } from '@broadcastr/core/lib/contentFilter'
+import { SystemStats } from './net/system'
+import { running as ffRunning, initFfmpeg, setFfLog } from './stream/ffmpeg'
+import { chipReads } from './stream/chip'
+import http from 'node:http'
+import dgram from 'node:dgram'
+import { existsSync, createReadStream, statSync, readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { join, normalize, resolve, extname, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import os from 'node:os'
+import { App, VERSION } from './app'
+import { DEFAULT_PORT, type ServerOptions, type ServerSettings } from './config'
+import { makeCtx, sendError, HttpError, setHttpErrorLog, pipeFile } from './http/router'
+import { Catalog } from './data/catalog'
+import { Parental } from './data/parental'
+import { Joins } from './data/joins'
+import { MyGroups } from './data/myGroups'
+import { Picks } from './data/picks'
+import { NewEpisodes } from './data/newEpisodes'
+import { Queries } from './data/queries'
+import { UserData } from './data/userdata'
+import { Meta } from './data/meta'
+import { Sports } from './data/sports'
+import { Tuners } from './stream/tuners'
+import { Vod } from './stream/vod'
+import { forgetAllKept, keepFilmsIn } from './stream/filmKept'
+import { Recorder } from './record/recorder'
+import { ArchiveCopies } from './record/archive'
+import { Scheduler } from './record/scheduler'
+import { MediaLibrary } from './library/library'
+import { MediaServers } from './library/servers'
+import { Images } from './http/images'
+import { Skips } from './stream/skips'
+import { Notifier } from './data/notify'
+import { Updates } from './data/updates'
+import { Devices } from './data/devices'
+import { Remotes } from './data/remotes'
+import { Backups } from './backup/backups'
+import { HlsSessions } from './stream/hls'
+import { routes } from './api/routes'
+import { Outputs } from './api/outputs'
+import { lanAddresses } from './net/lan'
+
+export interface RunningServer {
+  url: string
+  port: number
+  host: string
+  app: App
+  close: () => Promise<void>
+  /** Listen on a different address (desktop: "let other devices connect") */
+  rebind: (host: string) => Promise<void>
+  /** What's going on right now (the desktop app keeps the computer awake while recording) */
+  activity: () => { tuners: number, viewers: number, recordings: number }
+}
+
+/** Apps on the local network find servers by broadcasting this on UDP DISCOVERY_PORT. */
+const DISCOVERY_PORT = 7709
+const DISCOVERY_HELLO = 'broadcastr?'
+
+const DATA_CSP = "default-src 'none'; sandbox"
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+}
+
+const here = () => { try { return dirname(fileURLToPath(import.meta.url)) } catch { return process.cwd() } }
+
+/** The ffmpeg broadcastr ships (npm run ffmpeg): beside the server in the Docker image, in vendor/ in a checkout */
+function shippedFfmpeg (): string | undefined {
+  const name = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  return [
+    join(here(), 'ffmpeg', name),
+    join(here(), '..', '..', '..', 'vendor', 'ffmpeg', name),
+  ].find((p) => existsSync(p))
+}
+
+function defaultWebDir () {
+  const candidates = [
+    join(here(), 'web'),
+    join(here(), '..', '..', 'web', 'dist'),
+    join(process.cwd(), 'packages', 'web', 'dist'),
+  ]
+  return candidates.find((d) => existsSync(join(d, 'index.html'))) ?? candidates[0]
+}
+
+export async function startServer (opts: ServerOptions = {}): Promise<RunningServer> {
+  const app = new App(opts)
+  setFfLog((level, msg) => app.log(level, msg))
+  setHttpErrorLog((msg) => app.log('error', 'request failed: ' + msg))
+  const findFfmpeg = () => {
+    const bundled = opts.bundledFfmpeg ?? shippedFfmpeg()
+    const ffi = initFfmpeg({ ffmpeg: opts.ffmpeg, ffprobe: opts.ffprobe, bundled, configured: app.settings.ffmpegPath })
+    if (!ffi.ok) {
+      app.log(
+        'warn',
+        `ffmpeg not found (tried ${ffi.tried.map((t) => `${t.path}: ${t.error}`).join('; ')}). Audio conversion, transcoding and recording need it.`
+      )
+      return ffi
+    }
+    const whose = ffi.ffmpeg === bundled ? 'the one broadcastr ships' : ffi.ffmpeg
+    app.log('info', `ffmpeg ${ffi.version} (${whose})${ffi.probeOk ? '' : ', but ffprobe was not found'}`)
+    // Ours is there but another one plays: say why, as it changes what plays smoothly
+    const ours = bundled && ffi.tried.find((t) => t.path === bundled)
+    if (ours) app.log('warn', `the ffmpeg broadcastr ships did not run (${ours.error}), so ${ffi.ffmpeg} is used`)
+    else if (bundled && ffi.ffmpeg !== bundled) {
+      app.log('info', `using ${ffi.ffmpeg} as chosen, not the ffmpeg broadcastr ships`)
+    }
+    return ffi
+  }
+  // What the chosen graphics chip can decode is tried out now, so that it is known when somebody presses Play
+  const tryChip = async (again = false) => {
+    const chip = chipReads(app.settings, again)
+    if (chip.done) return
+    await chip.ready
+    const names = [...chip.reads].map((c) => (c === 'h264' ? 'H.264' : c.toUpperCase())).join(' and ')
+    if (chip.done) {
+      app.log('info', names ? `the graphics chip decodes ${names}` : 'the graphics chip only encodes: the processor decodes')
+    }
+  }
+  findFfmpeg()
+  void tryChip()
+  // Another graphics chip is chosen, or none: what is being converted right now carries on with it. Not before it is
+  // known what the chip reads, and not for every choice passed on the way to the one that is meant.
+  const converter = (s: ServerSettings) => s.hwaccel + (s.hwaccel === 'vaapi' ? ' ' + s.vaapiDevice : '')
+  let convertsWith = converter(app.settings)
+  const carryOn = async () => {
+    const chosen = converter(app.settings)
+    await Promise.all([tryChip(), new Promise((r) => setTimeout(r, 1000))])
+    if (chosen === convertsWith || chosen !== converter(app.settings)) return
+    convertsWith = chosen
+    // (films can't change over by themselves: their players ask again from where they are)
+    tuners.convertAnew()
+    app.events.send({ type: 'converter' })
+  }
+  app.onSettings((s, before) => {
+    if (s.ffmpegPath !== before.ffmpegPath) findFfmpeg()
+    void carryOn()
+  })
+  app.recheckFfmpeg = () => { findFfmpeg(); void tryChip(true) }
+
+  // First run of the desktop app: its owner becomes the admin (no password, they can add one later)
+  if (!app.auth.hasUsers && opts.ownerName) await app.auth.createUser(opts.ownerName, 'admin')
+
+  const workerFile = join(here(), 'import-worker.mjs')
+  const catalog = new Catalog(app, workerFile)
+  const joins = new Joins(app)
+  const queries = new Queries(app, catalog, joins)
+  const parental = new Parental(app, joins)
+  queries.parental = parental
+  const userdata = new UserData(app, queries)
+  const meta = new Meta(app, queries)
+  const picks = new Picks(app, meta)
+  queries.picked = (kind) => picks.here(kind, new Set(catalog.enabledIds()))
+  const myGroups = new MyGroups(app)
+  const sports = new Sports(app, queries)
+  const tuners = new Tuners(app)
+  // (what is read of a provider's film while it plays stays on the disk for the evening: stream/filmKept.ts)
+  keepFilmsIn(join(app.paths.tmp, 'films'), () => app.settings.keepFilms)
+  const vod = new Vod(app, queries)
+  vod.onAppPlay = (userId, play, seconds) => userdata.appPlay(userId, play, seconds)
+  const hls = new HlsSessions(app)
+  vod.hls = hls
+  app.limiter.onNote = (sourceId, what) => app.log('info', `${app.source(sourceId)?.name ?? 'the provider'} ${what}`)
+  tuners.films = { watched: (sourceId) => vod.watched(sourceId), end: (w, why) => vod.endWatched(w, why) }
+  tuners.freeQuiet = (except) => hls.endQuiet(6000, except)
+  vod.roomToConvert = () => tuners.roomToConvert()
+  const notifier = app.phone = new Notifier(app)
+  const recorder = new Recorder(app, tuners)
+  const archive = new ArchiveCopies(app, recorder)
+  tuners.yielding.push(vod.films.quietFilms, vod.ahead, archive)
+  const scheduler = new Scheduler(app, queries, recorder, tuners, archive)
+  scheduler.rules.allowed = (ch, userId) =>
+    !(parental.pinSet && parental.channelLocked(ch))
+    && !(userId && app.auth.user(userId)?.kids && ADULT.test(ch.group))
+  vod.ahead.recordsSoon = (sourceId) => scheduler.recordsSoon(sourceId, Date.now())
+  const library = new MediaLibrary(app, catalog)
+  const servers = new MediaServers(app)
+  vod.skipFinder = new Skips(app, servers)
+  vod.mediaServers = servers
+  library.extraVirtual = () => servers.virtualSources()
+  const newEpisodes = new NewEpisodes(app, queries, userdata)
+  queries.newEpisodes = (userId) => newEpisodes.newFor(userId)
+  catalog.afterContent.add(() => newEpisodes.soon())
+  servers.afterSync = () => newEpisodes.soon()
+  catalog.afterEpg.add(() => scheduler.guideRead())
+  const images = new Images(app)
+  // Your own media gets its metadata and artwork once and keeps it (Plex-style); playlists reuse it
+  meta.pin = (u) => images.pin(u)
+  library.afterScan = (sid, fresh) => {
+    newEpisodes.soon()
+    meta.queueLibrary(sid, fresh)
+  }
+  const queueAllLibraries = () => { for (const l of library.list()) meta.queueLibrary('lib:' + l.id) }
+  setTimeout(queueAllLibraries, 20_000).unref?.()
+  app.onSettings((st, before) => {
+    if ((st.tmdbEnabled && st.tmdbKey) && (!before.tmdbEnabled || st.tmdbKey !== before.tmdbKey)) queueAllLibraries()
+  })
+  const devices = new Devices(app)
+  devices.watching = () => [
+    ...tuners.onDevices(),
+    ...[...vod.sessions.values()].filter((x) => x.open > 0).map((x) => ({
+      device: x.device,
+      title: x.title,
+      how: x.mode,
+    })),
+  ]
+  const remotes = new Remotes(app, devices)
+  vod.films.leaderOf = (device) => remotes.leaderOf(device)
+  vod.films.others = (device) => remotes.others(device)
+  vod.films.opening = (leader, id) => remotes.opening(leader, id)
+  const outputs = new Outputs(app, { devices, queries, userdata, tuners, vod, meta, parental })
+  const system = new SystemStats({
+    ffmpegPids: () => [...ffRunning.values()].map((j) => j.pid).filter((p): p is number => !!p),
+    appIn: () => tuners.info().filter((t) => t.profile === 'original').reduce((n, t) => n + (t.bitrate || 0), 0),
+    disks: () => [{ label: 'Recordings', path: recorder.dir }, { label: 'Server data', path: app.paths.data }],
+  }).start()
+  notifier.disks = () => system.drives()
+  const backups = new Backups(app, join(here(), 'backup-worker.mjs'))
+  backups.quiet = () => !tuners.all().length && !vod.sessions.size && !recorder.activeAll().length && !ffRunning.size
+    && !Object.keys(catalog.imports).length && !library.scanning.size && !servers.syncing.size
+  const updates = new Updates(app)
+  const router = routes(app, {
+    catalog, queries, userdata, meta, sports, tuners, vod, recorder, scheduler, library, servers,
+    images, outputs, parental, joins, myGroups, hls, system, devices, remotes, backups, notifier, updates, newEpisodes,
+  })
+
+  const webDir = resolve(opts.webDir || defaultWebDir())
+  if (!existsSync(join(webDir, 'index.html'))) {
+    app.log('warn', `web client not found at ${webDir} (build it with: npm run build -w @broadcastr/web)`)
+  }
+
+  // Which build of the web client is being served: a page that has been open since before an update
+  // finds out it is an old one (each build has a number, which the page asks for its files with)
+  app.webBuild = () => {
+    try {
+      return /app\.js\?v=(\w+)/.exec(readFileSync(join(webDir, 'index.html'), 'utf8'))?.[1]
+    } catch {
+      return undefined
+    }
+  }
+
+  const serveStatic = (req: http.IncomingMessage, res: http.ServerResponse, pathname: string) => {
+    let decoded = pathname
+    try { decoded = decodeURIComponent(pathname) } catch { /* served as index.html below */ }
+    let file = normalize(join(webDir, decoded))
+    if (!file.startsWith(webDir)) {
+      res.writeHead(403)
+      res.end()
+      return
+    }
+    if (!existsSync(file) || statSync(file).isDirectory()) file = join(webDir, 'index.html')
+    if (!existsSync(file)) {
+      res.writeHead(503, { 'content-type': 'text/plain' })
+      res.end('broadcastr server is running, but the web client has not been built.')
+      return
+    }
+    const ext = extname(file)
+    const headers: Record<string, string | number> = {
+      'content-type': MIME[ext] || 'application/octet-stream',
+      'cache-control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=604800, immutable',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+    }
+    // Text assets go out gzipped (compressed once, kept in memory)
+    if (
+      ['.js', '.css', '.html', '.svg', '.json', '.webmanifest'].includes(ext)
+      && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))
+    ) {
+      const st = statSync(file)
+      const key = `${file}:${st.mtimeMs}:${st.size}`
+      let z = zipped.get(key)
+      if (!z) {
+        z = gzipSync(readFileSync(file), { level: 6 })
+        zipped.set(key, z)
+        if (zipped.size > 300) zipped.delete(zipped.keys().next().value!)
+      }
+      res.writeHead(200, {
+        ...headers,
+        'content-encoding': 'gzip',
+        'content-length': z.length,
+        vary: 'accept-encoding',
+      })
+      res.end(req.method === 'HEAD' ? undefined : z)
+      return
+    }
+    res.writeHead(200, headers)
+    if (req.method === 'HEAD') { res.end(); return }
+    pipeFile(createReadStream(file), res)
+  }
+  const zipped = new Map<string, Buffer>()
+
+  const server = http.createServer((req, res) => {
+    // Nothing a request does may take the server down (a malformed address used to)
+    handle(req, res).catch((e) => {
+      app.log('error', `request failed: ${req.method} ${req.url}: ${e instanceof Error ? e.message : e}`)
+      try {
+        if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' })
+        res.end('Bad request')
+      } catch { /* gone */ }
+    })
+  })
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const url = new URL(req.url || '/', 'http://localhost')
+    // Everything except the web client's own files is data, and much of it is passed on from
+    // providers and guides. None of it may ever run as a page of this site (a provider answering
+    // with HTML or an SVG where a picture or a video segment was expected), so it is all sandboxed.
+    // Players, <img> and fetch() are unaffected; only opening such an answer as a page is.
+    res.setHeader('content-security-policy', DATA_CSP)
+    res.setHeader('x-content-type-options', 'nosniff')
+    // Xtream Codes API, HDHomeRun and playlists for other apps
+    if (!url.pathname.startsWith('/api/') && outputs.handle(req, res, url)) return
+    if (!url.pathname.startsWith('/api/')) {
+      res.removeHeader('content-security-policy')
+      if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname)
+      res.writeHead(405); res.end(); return
+    }
+    const ctx = makeCtx(req, res, url)
+    try {
+      const m = router.match(req.method || 'GET', url.pathname)
+      if (!m) throw new HttpError(404, 'Not found')
+      ctx.params = m.params
+      app.auth.authenticate(ctx)
+      devices.follow(ctx)
+      if (m.route.auth !== 'none' && !ctx.user) throw new HttpError(401, 'Please sign in.', 'auth')
+      if (m.route.auth === 'admin' && ctx.user?.role !== 'admin') throw new HttpError(403, 'Only an admin can do that.')
+      // Cross-site requests can't use the session cookie to change things
+      const origin = req.headers.origin
+      if (origin && req.method !== 'GET' && req.method !== 'HEAD' && new URL(origin).host !== req.headers.host) {
+        throw new HttpError(403, 'Cross-site request refused')
+      }
+      await m.route.handler(ctx)
+    } catch (e) {
+      sendError(ctx, e)
+    }
+  }
+  server.keepAliveTimeout = 65_000
+  server.requestTimeout = 0 // long-lived streams
+
+  let host = opts.host ?? (app.settings.allowRemote ? '0.0.0.0' : '127.0.0.1')
+  const port = opts.port ?? Number(process.env.BROADCASTR_PORT || DEFAULT_PORT)
+  const listen = (h: string) => new Promise<void>((resolveListen, reject) => {
+    const onErr = (e: NodeJS.ErrnoException) => {
+      server.off('listening', onOk)
+      reject(
+        e.code === 'EADDRINUSE'
+          ? new Error(`Port ${port} is already in use. Is broadcastr already running? Use --port to pick another.`)
+          : e
+      )
+    }
+    const onOk = () => { server.off('error', onErr); resolveListen() }
+    server.once('error', onErr)
+    server.once('listening', onOk)
+    server.listen(port, h)
+  })
+  await listen(host)
+  const actualPort = (server.address() as { port: number }).port
+  app.log(
+    'info',
+    `broadcastr ${VERSION} listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${actualPort}  (data: ${app.paths.data})`
+  )
+  if (host === '0.0.0.0') {
+    for (const ip of lanAddresses()) app.log('info', `  on your network: http://${ip}:${actualPort}`)
+  }
+
+  // Answer "is there a broadcastr server here?" from apps on the network while other devices may connect
+  let udp: dgram.Socket | null = null
+  const discovery = (on: boolean) => {
+    if (!on) {
+      udp?.close()
+      udp = null
+      return
+    }
+    if (udp) return
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    sock.on('error', (e) => {
+      app.log('warn', `network discovery off: ${e.message}`)
+      try { sock.close() } catch {}
+      if (udp === sock) udp = null
+    })
+    sock.on('message', (msg, rinfo) => {
+      if (msg.toString().trim() !== DISCOVERY_HELLO) return
+      const reply = JSON.stringify({
+        broadcastr: VERSION,
+        name: os.hostname(),
+        port: actualPort,
+        needsSetup: !app.auth.hasUsers,
+      })
+      sock.send(reply, rinfo.port, rinfo.address)
+    })
+    sock.bind(DISCOVERY_PORT)
+    udp = sock
+  }
+  discovery(host === '0.0.0.0')
+  // HDHomeRun discovery while the tuner is on and other devices may connect
+  const hdhrDiscovery = () => outputs.hdhr.discovery(!!app.settings.hdhrEnabled && host === '0.0.0.0', actualPort)
+  hdhrDiscovery()
+  app.onSettings((st, before) => {
+    if (st.hdhrEnabled !== before.hdhrEnabled || st.allowRemote !== before.allowRemote) setTimeout(hdhrDiscovery, 500)
+  })
+
+  // Desktop app: "let other devices connect" switches between localhost only and the whole network
+  if (opts.host === undefined) {
+    app.onSettings((s, before) => {
+      if (s.allowRemote === before.allowRemote) return
+      const h = s.allowRemote ? '0.0.0.0' : '127.0.0.1'
+      rebind(h).then(() => {
+        discovery(h === '0.0.0.0')
+        app.log(
+          'info',
+          s.allowRemote
+            ? `other devices can connect: ${lanAddresses().map((ip) => `http://${ip}:${actualPort}`).join(', ')}`
+            : 'only this computer can connect now'
+        )
+      })
+        .catch((e) => app.log('error', `couldn't change who can connect: ${e instanceof Error ? e.message : e}`))
+    })
+  }
+
+  const close = async () => {
+    discovery(false)
+    outputs.hdhr.discovery(false, 0)
+    updates.close()
+    newEpisodes.close()
+    notifier.close()
+    backups.close()
+    remotes.close()
+    devices.close()
+    system.stop()
+    scheduler.close()
+    archive.close()
+    recorder.stopAll()
+    tuners.closeAll()
+    forgetAllKept()
+    catalog.close()
+    library.close()
+    servers.close()
+    app.events.close()
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections?.() })
+    app.db.close()
+  }
+
+  const { onRestart } = opts
+  if (onRestart) {
+    let going = false
+    // (a moment later, so that whoever asked gets an answer)
+    app.restart = () => {
+      if (going) return
+      going = true
+      setTimeout(() => { void close().catch((e) => app.log('error', `closing: ${e}`)).then(onRestart) }, 400)
+    }
+  }
+
+  async function rebind (h: string) {
+    if (h === host) return
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections?.() })
+    host = h
+    await listen(h)
+  }
+
+  const activity = () => {
+    const ts = tuners.info()
+    return {
+      tuners: ts.length,
+      viewers: ts.reduce((n, t) => n + (t.viewers || 0), 0),
+      recordings: recorder.activeAll().length,
+    }
+  }
+
+  return {
+    url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${actualPort}`,
+    port: actualPort,
+    host,
+    app,
+    close,
+    rebind,
+    activity,
+  }
+}
+
+export { lanAddresses }
+
+export { VERSION }

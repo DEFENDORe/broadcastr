@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A broadcastr server at home is reached over plain http (192.168.1.20:7700): it has no
+     certificate to offer. Reached from outside the home it should be behind HTTPS, and is then. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

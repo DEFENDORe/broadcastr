@@ -1,0 +1,56 @@
+// The parts of the player that tick. The position changes twice a second: only these small pieces follow it; the
+// controls around them (some thirty buttons) are drawn again only when something about them changes.
+
+import { fmtDuration, clamp } from '@broadcastr/core/lib/util'
+import type { Programme } from '@broadcastr/core/types'
+import { useNow } from '../lib/hooks'
+import { player } from './controller'
+import { usePlayer, type PlayerState } from './state'
+
+/**
+ * Live TV with a buffer to pause and rewind in: the time being watched, to the quarter minute (at the live edge
+ * that is about now). 0 for anything else.
+ */
+export const rewoundTo = (p: PlayerState) => (p.timeshift && p.live ? Math.floor(p.position / 15_000) * 15_000 : 0)
+
+/** How far behind live, as "−1:23" */
+export function Behind () {
+  const secs = usePlayer((p) => Math.max(0, Math.round((p.liveEdge - p.position) / 1000)))
+  return <>−{fmtDuration(secs)}</>
+}
+
+/** Where a movie or episode has got to, and how long it is (`whole`: the length shows on small players too) */
+export function PlayClock ({ whole }: { whole?: boolean }) {
+  const s = usePlayer((p) => ({ position: Math.floor(p.position), duration: Math.floor(p.duration) }))
+  if (whole) return <>{fmtDuration(s.position)} / {fmtDuration(s.duration)}</>
+  return <>{fmtDuration(s.position)}<span className="hide-xs"> / {fmtDuration(s.duration)}</span></>
+}
+
+/** The thin line along the top of the small player: how far through the movie, or through the programme on live TV */
+export function MiniProgress ({ vod, programme }: { vod: boolean, programme?: Programme }) {
+  const s = usePlayer((p) => ({ position: p.position, duration: p.duration, timeshift: p.timeshift }))
+  const now = useNow(15_000)
+  const pct = vod
+    ? clamp(s.position / s.duration, 0, 1) * 100
+    : programme ? clamp(
+      ((s.timeshift ? s.position : now) - programme.start) / (programme.stop - programme.start),
+      0, 1
+    ) * 100
+    : 0
+  const seekTo = (e: { currentTarget: HTMLDivElement, clientX: number }) => {
+    if (!vod) return
+    const r = e.currentTarget.getBoundingClientRect()
+    player.goTo(clamp((e.clientX - r.left) / r.width, 0, 1) * s.duration)
+  }
+  return (
+    <div
+      className={'mb-progress' + (vod ? ' seek' : '')}
+      onClick={seekTo}
+      role={vod ? 'slider' : undefined}
+      aria-label={vod ? 'Position' : undefined}
+      aria-valuenow={vod ? Math.round(pct) : undefined}
+    >
+      <div style={{ width: pct + '%' }} />
+    </div>
+  )
+}

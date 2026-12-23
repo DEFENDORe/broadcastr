@@ -1,0 +1,38 @@
+{
+  "name": "broadcastr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A self-hosted TV server: live TV from your IPTV provider, movies and series, recordings, and your own media, on every device at home.",
+  "author": "Dan Ferguson",
+  "homepage": "https://defendore.github.io/broadcastr/",
+  "repository": { "type": "git", "url": "git+https://github.com/DEFENDORe/broadcastr.git" },
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/server",
+    "packages/web",
+    "packages/desktop"
+  ],
+  "scripts": {
+    "build": "npm run build -w @broadcastr/web && npm run build -w @broadcastr/server",
+    "dev": "node scripts/dev.mjs",
+    "ffmpeg": "node scripts/ffmpeg.mjs",
+    "start": "node packages/server/dist/server.mjs",
+    "typecheck": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/server && tsc --noEmit -p packages/web && tsc --noEmit -p packages/desktop",
+    "lint": "node scripts/lint.mjs",
+    "test": "node --test packages/server/test/*.test.mjs packages/web/test/*.test.mjs",
+    "desktop": "npm run build && npm run start -w @broadcastr/desktop",
+    "dist:desktop": "npm run build && npm run dist -w @broadcastr/desktop"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.0"
+  },
+  "allowScripts": {
+    "esbuild": true
+  }
+}

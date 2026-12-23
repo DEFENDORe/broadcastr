@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the app's own screen says (the rest is the web client's) -->
+<resources>
+  <string name="app_name">broadcastr</string>
+  <string name="where">Where is your broadcastr server?</string>
+  <string name="intro">Choose it below, or type its address: it is shown in Settings → Server on the computer it runs on.</string>
+  <string name="looking">Looking for servers on your network…</string>
+  <string name="none_found">No server answered on this network. Type its address instead.</string>
+  <string name="address_hint">For example 192.168.1.20:7700</string>
+  <string name="connect">Connect</string>
+  <string name="look_again">Look again</string>
+  <string name="connecting">Connecting to %1$s…</string>
+  <string name="not_an_address">That isn\'t an address. It looks like 192.168.1.20:7700.</string>
+  <string name="not_broadcastr">That address answers, but it isn\'t a broadcastr server.</string>
+  <string name="no_answer">No broadcastr server answered at %1$s. Check the address, and that \"Let other devices connect\" is on in that server\'s settings.</string>
+  <string name="lost">The connection to %1$s was lost. Check that the server is running, then connect again.</string>
+  <string name="old_webview">This TV\'s Android System WebView is too old for broadcastr. Update it from the Play Store (or the TV\'s system updates), then open broadcastr again.</string>
+  <string name="no_webview">This TV has no working Android System WebView, which broadcastr needs. Install or turn it on from the Play Store, then open broadcastr again.</string>
+</resources>

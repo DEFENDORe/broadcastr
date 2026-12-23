@@ -1,0 +1,37 @@
+node_modules/
+dist/
+release/
+*.tsbuildinfo
+.broadcastr-data/
+.DS_Store
+packages/desktop/vendor/
+# the ffmpeg broadcastr ships (npm run ffmpeg)
+/vendor/
+.dev-data/
+# the renamed Electron bundle npm run desktop makes on a Mac
+packages/desktop/.dev/
+# the Xbox app's build output, and certificates made for test builds
+clients/xbox/**/bin/
+clients/xbox/**/obj/
+clients/xbox/**/AppPackages/
+clients/xbox/**/BundleArtifacts/
+clients/xbox/**/.vs/
+clients/xbox/**/*.pfx
+clients/xbox/**/*.cer
+clients/xbox/**/*.csproj.user
+# the Android TV app's build output, and Android Studio's own files
+clients/android/**/build/
+clients/android/.gradle/
+clients/android/.idea/
+clients/android/local.properties
+clients/android/**/*.iml
+# signing keys and the like, wherever they are put
+*.jks
+*.keystore
+*.p12
+*.p8
+*.pfx
+.env
+.env.*
+# Claude Code's worktrees and settings on this computer
+.claude/

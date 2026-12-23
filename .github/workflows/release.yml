@@ -1,0 +1,72 @@
+# A release. Pushing a version tag (v1.2.3) builds the desktop, Android TV and Xbox apps and puts them into a draft
+# on the releases page. Nobody sees a draft: publishing it there is what makes it the version the website links to and
+# running copies offer. The packages for the stores (play-store, xbox-store) stay with the run, to be uploaded by hand.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is this version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the code says $version (docs/development.md, Releasing)."
+            exit 1
+          fi
+      # (found out now, not when everything else has been built)
+      - name: The key for the Android app is there
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::Add the Android signing key first (docs/development.md, Releasing)."
+            exit 1
+          fi
+
+  desktop:
+    needs: check
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+  android:
+    needs: check
+    uses: ./.github/workflows/android.yml
+    with:
+      release: true
+    secrets: inherit
+  xbox:
+    needs: check
+    uses: ./.github/workflows/xbox.yml
+
+  draft:
+    needs: [desktop, android, xbox]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: files
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: broadcastr-xbox
+          path: xbox
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd xbox && zip -qr ../files/Broadcastr-xbox-devmode.zip .)
+          cd files && sha256sum Broadcastr-* > SHA256SUMS.txt && ls -l
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Broadcastr ${GITHUB_REF_NAME#v}" \
+            --generate-notes ./*

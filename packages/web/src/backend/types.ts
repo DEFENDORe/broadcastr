@@ -1,0 +1,35 @@
+// Answers of the server that are put together for the UI (see backend.ts).
+
+import type { Channel, Programme } from '@broadcastr/core/types'
+import type { Game } from '@broadcastr/core/sports/espn'
+import type { WatchOption } from '@broadcastr/core/sports/match'
+
+export interface ProgrammeHit { p: Programme, channels: Channel[] }
+
+/** What guide channels have on now, by their key (null: nothing) */
+export type OnNow = Record<string, Pick<Programme, 'title' | 'sub' | 'start' | 'stop'> | null>
+
+/** The scores themselves, which change by the minute */
+export interface SportsScores {
+  games: Game[]
+  tomorrow: Game[]
+  yesterday: Game[]
+  error: string | null
+}
+/** … and with them where each game can be watched */
+export interface SportsData extends SportsScores {
+  options: Map<string, WatchOption[]>
+  progGame: Map<string, string>
+}
+
+export interface TmdbStatus {
+  on: boolean
+  found: number
+  missed: number
+  errors: number
+  lastError: string
+  /** Requests sent to TMDB since the server started */
+  requests?: number
+  /** Times TMDB said "too many requests" */
+  refused?: number
+}

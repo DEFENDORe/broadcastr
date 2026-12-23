@@ -1,0 +1,56 @@
+# Installers for Windows (NSIS), macOS (DMG) and Linux (AppImage, .deb).
+# Build on each OS (see .github/workflows/desktop.yml): npm run dist:desktop
+# The files have no version in their names, so the website can link to the newest of each.
+appId: app.broadcastr.desktop
+productName: Broadcastr
+copyright: Copyright © 2024-2026 Dan Ferguson and broadcastr contributors
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+  - "!**/*.map"
+extraResources:
+  # The server bundle, its import worker and the web client it serves
+  - from: ../server/dist
+    to: server
+    filter: ["**/*", "!**/*.map"]
+  # Jellyfin's ffmpeg and ffprobe, with their license (fetched by scripts/dist.mjs)
+  - from: vendor/ffmpeg-${arch}
+    to: ffmpeg
+  - from: build/icon.png
+    to: icon.png
+# The app's own code has no runtime dependencies (everything is bundled)
+npmRebuild: false
+# Where the app looks for new versions (src/updates.ts). Nothing is published from here.
+publish:
+  provider: github
+  owner: DEFENDORe
+  repo: broadcastr
+asar: true
+mac:
+  category: public.app-category.video
+  # padded to Apple's icon grid so it matches other apps in the Dock
+  icon: build/icon-mac.png
+  target: [dmg, zip]
+  artifactName: Broadcastr-mac-${arch}.${ext}
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSLocalNetworkUsageDescription: Broadcastr finds Broadcastr servers and lets your other devices watch through this computer.
+win:
+  target: [nsis]
+nsis:
+  artifactName: Broadcastr-windows-${arch}-setup.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+linux:
+  target: [AppImage, deb]
+  artifactName: Broadcastr-linux.${ext}
+  category: AudioVideo
+  maintainer: broadcastr contributors
+  executableName: broadcastr
+  synopsis: Live TV, movies and series from IPTV and your own media

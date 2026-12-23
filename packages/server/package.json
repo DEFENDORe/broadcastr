@@ -1,0 +1,21 @@
+{
+  "name": "@broadcastr/server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "broadcastr server: shared live tuners, stream proxy, ffmpeg, recordings, guide, media library.",
+  "type": "module",
+  "main": "dist/server.mjs",
+  "bin": { "broadcastr-server": "dist/server.mjs" },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "start": "node dist/server.mjs"
+  },
+  "dependencies": {
+    "@broadcastr/core": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  }
+}

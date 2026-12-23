@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="description" content="broadcastr: live TV with a full guide, movies, series and your own media library." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="assets/app.css?v=%BUILD_ID%" />
+  <script>
+    // A browser from before 2023 gets the same styles written the old way (oldStyles.mjs)
+    if (!window.CSS || !CSS.supports('color', 'color-mix(in srgb, red, blue)') || !CSS.supports('container-type', 'size')) {
+      document.querySelector('link[rel="stylesheet"]').href = 'assets/old.css?v=%BUILD_ID%'
+    }
+  </script>
+  <link rel="modulepreload" href="assets/app.js?v=%BUILD_ID%" />
+  <title>%APP_NAME%</title>
+</head>
+<body>
+  <div id="root"></div>
+  <noscript>broadcastr needs JavaScript.</noscript>
+  <script>
+    // Too old even for that, and nothing was drawn: say so, not a black screen. (In the plainest JavaScript there is.)
+    addEventListener('load', function () {
+      setTimeout(function () {
+        var root = document.getElementById('root')
+        if (root.firstChild || (window.CSS && CSS.supports('aspect-ratio', '1'))) return
+        root.innerHTML = '<div style="max-width: 560px; margin: 0 auto; padding: 15vh 24px; font-size: 18px">'
+          + '<h1>This browser is too old</h1><p>broadcastr needs a browser from 2021 or later (Chrome 88). On an '
+          + 'Android device, update "Android System WebView" and "Chrome" in the Play Store, then start again.</p></div>'
+      }, 3000)
+    })
+  </script>
+  <script type="module" src="assets/app.js?v=%BUILD_ID%"></script>
+</body>
+</html>

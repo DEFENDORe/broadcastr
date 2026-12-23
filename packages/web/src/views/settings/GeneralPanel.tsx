@@ -1,0 +1,134 @@
+// Settings: how the app looks, what it shows, the guide, and the app this page runs in.
+
+import { useEffect } from 'react'
+import { tvScreen, shell } from '../../shell/shell'
+import { useSticky } from '../../lib/hooks'
+import { useStore } from '../../lib/store'
+import { couchStore, chooseCouch, type CouchChoice } from '../../input/couch'
+import { useSettings } from '../../app/state'
+import { updateSettings } from '../../app/actions'
+import { lightStore, chooseLight, type LightChoice } from '../../lib/light'
+import { GuideLooks } from './GuideLooks'
+import { ThisApp } from './ThisApp'
+import { Row, Group, Toggle } from './parts'
+
+/** On a TV: how large everything is drawn (tv.html does the drawing and reads this choice) */
+function TvSize () {
+  const [size, setSize] = useSticky<string>('tv.size', 'auto', true)
+  useEffect(() => { tvScreen?.fit() }, [size])
+  const { width, height } = tvScreen!.screen()
+  return (
+    <Row
+      label="Size on this screen"
+      scope="device"
+      hint={`Automatic suits most TVs. This screen is ${width} × ${height}.`}
+    >
+      <select value={size} onChange={(e) => setSize(e.target.value)} aria-label="Size on this screen"
+        title="How large everything is drawn. Smaller fits more channels and posters on the screen.">
+        <option value="smallest">Smallest</option>
+        <option value="small">Small</option>
+        <option value="auto">Automatic</option>
+        <option value="large">Large</option>
+        <option value="largest">Largest</option>
+      </select>
+    </Row>
+  )
+}
+
+/** Computers: when the layout for a TV and a controller shows (a TV app always has it) */
+function CouchRow () {
+  const choice = useStore(couchStore, (s) => s.choice)
+  return (
+    <Row
+      label="TV layout"
+      scope="device"
+      hint="Larger and simpler, for a controller and a screen across the room. Automatic shows it when you pick up a controller, or also when you move around with the arrow keys, and puts it away when you move the mouse. The T key turns it on and off whenever you like."
+    >
+      <select value={choice} onChange={(e) => chooseCouch(e.target.value as CouchChoice)} aria-label="TV layout">
+        <option value="auto">Automatic: with a controller</option>
+        <option value="keys">Automatic: with a controller or the keyboard</option>
+        <option value="on">Always on</option>
+        <option value="off">Off</option>
+      </select>
+    </Row>
+  )
+}
+
+/** For cheap TV boxes and old phones: less to draw, less to keep (lib/light.ts) */
+function LightRow () {
+  const { on, choice } = useStore(lightStore, (s) => s)
+  return (
+    <Row
+      label="Simple graphics"
+      scope="device"
+      hint={'For a slow TV box or an old phone: nothing slides or fades, pictures are smaller, and less is kept in '
+        + `memory. Automatic turns it on only where it helps${choice === 'auto' ? `, and it is ${on ? 'on' : 'off'} here` : ''}.`}
+    >
+      <select value={choice} onChange={(e) => chooseLight(e.target.value as LightChoice)} aria-label="Simple graphics">
+        <option value="auto">Automatic</option>
+        <option value="on">On</option>
+        <option value="off">Off</option>
+      </select>
+    </Row>
+  )
+}
+
+export function GeneralSettings () {
+  const s = useSettings((x) => x)
+  return (
+    <>
+      <Group title="Appearance">
+        <Row label="Theme">
+          <div className="seg small">
+            <button className={s.theme !== 'light' ? 'on' : ''} onClick={() => updateSettings({ theme: 'dark' })}>
+              Dark
+            </button>
+            <button className={s.theme === 'light' ? 'on' : ''} onClick={() => updateSettings({ theme: 'light' })}>
+              Light
+            </button>
+          </div>
+        </Row>
+        {tvScreen && <TvSize />}
+        {!shell?.tv && <CouchRow />}
+        <LightRow />
+      </Group>
+      <Group title="What is shown">
+        <Row
+          label="Home page"
+          hint="What you were watching, your channels and what is on them, new episodes, what is coming up and today's games, on one page. Turned off, it isn't in the menu."
+        >
+          <Toggle label="Home page" checked={s.showHome} onChange={(v) => updateSettings({ showHome: v })} />
+        </Row>
+        <Row
+          label="Recommended"
+          hint="A group in Movies and in Series with what is popular and new this week, of the titles you have. It needs TMDB turned on (Posters & details)."
+        >
+          <Toggle label="Recommended" checked={s.showPicks} onChange={(v) => updateSettings({ showPicks: v })} />
+        </Row>
+        {s.showHome && (
+          <Row label="Recommended on Home" hint="The same titles as two rows on the Home page.">
+            <Toggle
+              label="Recommended on Home"
+              checked={s.homePicks}
+              onChange={(v) => updateSettings({ homePicks: v })}
+            />
+          </Row>
+        )}
+        <Row
+          label="Hide adult categories"
+          hint="Leaves out the groups a provider marks as adult, in Live TV, Movies and Series."
+        >
+          <Toggle
+            label="Hide adult categories"
+            checked={s.hideAdult}
+            onChange={(v) => updateSettings({ hideAdult: v })}
+          />
+        </Row>
+      </Group>
+      <Group title="TV guide">
+        <GuideLooks />
+      </Group>
+      <ThisApp />
+    </>
+  )
+}

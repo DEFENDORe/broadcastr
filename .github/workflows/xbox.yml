@@ -1,0 +1,115 @@
+# Builds the Xbox app (clients/xbox) into a package that can be installed on a console in
+# Developer Mode. An Xbox app can only be built on Windows, so this is also the way to check that
+# it compiles when working on a Mac or Linux. Runs when the app changes, by hand, and for a release
+# (release.yml). Once the app has a name in Microsoft's Partner Center (clients/xbox/README.md), it
+# also makes the package to submit to the Store: the xbox-store artifact.
+name: Xbox app
+on:
+  push:
+    branches: [main]
+    paths: ['clients/xbox/**', '.github/workflows/xbox.yml']
+  pull_request:
+    paths: ['clients/xbox/**', '.github/workflows/xbox.yml']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: microsoft/setup-msbuild@v3
+
+      # A package must be signed to install. This certificate is made here, lives for this one
+      # build and proves nothing: a console in Developer Mode accepts it, the Store would not.
+      # (Its password is not a secret: the certificate is thrown away with the build machine.)
+      - name: Make a throwaway signing certificate
+        shell: pwsh
+        working-directory: clients/xbox/Broadcastr
+        run: |
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=broadcastr" -KeyUsage DigitalSignature `
+            -FriendlyName "broadcastr test build" -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $password = ConvertTo-SecureString -String "test-build" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath test-build.pfx -Password $password | Out-Null
+
+      # A console only installs a package over an older one if its version is higher
+      - name: Number this build
+        shell: pwsh
+        working-directory: clients/xbox/Broadcastr
+        run: |
+          $text = Get-Content Package.appxmanifest -Raw
+          # (as many minutes since 2026 began: whichever workflow builds it, later is higher)
+          $minutes = [int][math]::Floor(((Get-Date).ToUniversalTime() - [datetime]'2026-01-01').TotalMinutes)
+          $version = "0.$([math]::Floor($minutes / 60000) + 2).$($minutes % 60000).0"
+          $numbered = $text -creplace 'Version="0\.1\.0\.0"', "Version=`"$version`""
+          if ($numbered -eq $text) { throw "The version in Package.appxmanifest was not found." }
+          Set-Content Package.appxmanifest $numbered -NoNewline
+
+      - name: Build the package
+        working-directory: clients/xbox/Broadcastr
+        run: >
+          msbuild Broadcastr.csproj /restore /m
+          /p:Configuration=Release /p:Platform=x64
+          /p:AppxBundle=Always /p:AppxBundlePlatforms=x64
+          /p:UapAppxPackageBuildMode=SideloadOnly
+          /p:GenerateAppxPackageOnBuild=true
+          /p:AppxPackageDir=..\..\..\package\
+          /p:AppxPackageSigningEnabled=true
+          /p:PackageCertificateKeyFile=test-build.pfx
+          /p:PackageCertificatePassword=test-build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: broadcastr-xbox
+          path: package/**
+          if-no-files-found: error
+
+      # For the Store: under the name and publisher Partner Center gave the app, and unsigned, as the Store signs it
+      # itself. Its version may not begin with 0, so it is broadcastr's own with 1 added in front (0.1.0 is 1.1.0.0).
+      - name: Put the Store's name on it
+        id: store
+        shell: pwsh
+        working-directory: clients/xbox/Broadcastr
+        env:
+          NAME: ${{ vars.XBOX_IDENTITY_NAME }}
+          PUBLISHER: ${{ vars.XBOX_PUBLISHER }}
+          PUBLISHER_NAME: ${{ vars.XBOX_PUBLISHER_NAME }}
+        run: |
+          if (-not ($env:NAME -and $env:PUBLISHER -and $env:PUBLISHER_NAME)) {
+            Write-Output "::notice::No Store package: the app has no Partner Center identity yet (clients/xbox/README.md)."
+            exit 0
+          }
+          $v = (Get-Content ../../../package.json -Raw | ConvertFrom-Json).version.Split('.')
+          $file = (Resolve-Path Package.appxmanifest).Path
+          $m = [xml](Get-Content $file -Raw)
+          $m.Package.Identity.Name = $env:NAME
+          $m.Package.Identity.Publisher = $env:PUBLISHER
+          $m.Package.Identity.Version = "$([int]$v[0] + 1).$($v[1]).$($v[2]).0"
+          $m.Package.Properties.PublisherDisplayName = $env:PUBLISHER_NAME
+          $m.Save($file)
+          "ready=yes" >> $env:GITHUB_OUTPUT
+
+      - name: Build the Store package
+        if: steps.store.outputs.ready == 'yes'
+        working-directory: clients/xbox/Broadcastr
+        run: >
+          msbuild Broadcastr.csproj /restore /m /t:Rebuild
+          /p:Configuration=Release /p:Platform=x64
+          /p:AppxBundle=Always /p:AppxBundlePlatforms=x64
+          /p:UapAppxPackageBuildMode=StoreUpload
+          /p:GenerateAppxPackageOnBuild=true
+          /p:AppxPackageDir=..\..\..\store\
+          /p:AppxPackageSigningEnabled=false
+
+      - uses: actions/upload-artifact@v7
+        if: steps.store.outputs.ready == 'yes'
+        with:
+          name: xbox-store
+          path: |
+            store/*.msixupload
+            store/*.appxupload
+          if-no-files-found: error

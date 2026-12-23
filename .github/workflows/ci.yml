@@ -1,0 +1,53 @@
+# Checks every change: types, style, the build and the tests. The tests are timed against real streams, so they
+# run in four parts, each on a machine of its own and one file at a time.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      # The ffmpeg broadcastr ships, so the tests play files the way every install does
+      - run: node scripts/ffmpeg.mjs
+      - run: echo "$PWD/vendor/ffmpeg" >> "$GITHUB_PATH"
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run build
+      - run: >
+          node --test --test-concurrency=1 --test-shard=${{ matrix.part }}/4
+          packages/server/test/*.test.mjs packages/web/test/*.test.mjs

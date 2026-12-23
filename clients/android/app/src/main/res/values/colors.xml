@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web client's colours (packages/web/src/styles.css) -->
+<resources>
+  <color name="background">#0b0d12</color>
+  <color name="panel">#161a22</color>
+  <color name="line">#2a303c</color>
+  <color name="text">#e8ebf1</color>
+  <color name="muted">#9aa3b2</color>
+  <color name="accent">#4f9cff</color>
+  <color name="error">#ff7a85</color>
+</resources>

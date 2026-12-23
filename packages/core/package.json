@@ -1,0 +1,10 @@
+{
+  "name": "@broadcastr/core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "Code shared by the broadcastr server and web client: playlist/guide parsers, content filter, channel matching.",
+  "type": "module",
+  "exports": { "./*": "./src/*.ts" },
+  "dependencies": { "saxes": "6.0.0" }
+}

@@ -1,0 +1,139 @@
+// Settings: how things play.
+
+import { useSettings, useIsAdmin } from '../../app/state'
+import { updateSettings } from '../../app/actions'
+import { LANGUAGES } from '@broadcastr/core/lib/tracks'
+import { settingsSection } from '../../app/nav'
+import { Icon } from '../../ui/Icon'
+import { useEvenness, canEven, chooseEvenness, EVENNESS, type Evenness } from '../../player/evenSound'
+import { Group, Row } from './parts'
+
+function EvenRow () {
+  const even = useEvenness()
+  return (
+    <Row
+      label="Even volume"
+      scope="device"
+      hint="On: adverts no louder than the programme, and quiet channels brought up. Night: voices up and loud scenes down as well, for low volumes. Plays in stereo. Also in the player's options."
+    >
+      <select value={even} onChange={(e) => chooseEvenness(e.target.value as Evenness)} aria-label="Even volume">
+        {EVENNESS.map(([e, label]) => <option key={e} value={e}>{label}</option>)}
+      </select>
+    </Row>
+  )
+}
+
+export function PlaybackSettings () {
+  const s = useSettings((x) => x)
+  const admin = useIsAdmin()
+  return (
+    <>
+      <Group title="Player">
+        <Row
+          label="Streaming quality"
+          hint="Lower qualities are converted by the server (handy on mobile data or a slow connection). Original passes the stream through untouched."
+        >
+          <select
+            value={s.streamQuality}
+            onChange={(e) => updateSettings({ streamQuality: e.target.value as typeof s.streamQuality })}
+          >
+            <option value="original">Original</option>
+            <option value="1080p">1080p</option>
+            <option value="720p">720p (saves data)</option>
+            <option value="480p">480p (mobile data)</option>
+          </select>
+        </Row>
+        {canEven() && <EvenRow />}
+        <Row
+          label="Intros and recaps"
+          hint="Where they are comes from your Plex, Jellyfin or Emby server, or from the chapters in your own files. Credits always ask first, and go on to the next episode."
+        >
+          <select
+            value={s.skipIntros}
+            onChange={(e) => updateSettings({ skipIntros: e.target.value as typeof s.skipIntros })}
+          >
+            <option value="button">Show a button to skip</option>
+            <option value="auto">Skip by themselves</option>
+            <option value="off">Leave them alone</option>
+          </select>
+        </Row>
+      </Group>
+      <Group title="Language">
+        <Row
+          label="Preferred language"
+          hint="A movie or a show that comes in several languages is listed in this one first, and subtitles are in it."
+        >
+          <select
+            value={s.lang}
+            onChange={(e) => updateSettings({ lang: e.target.value })}
+            aria-label="Preferred language"
+          >
+            <option value="">This device’s language</option>
+            {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          </select>
+        </Row>
+        <Row
+          label="Sound language"
+          hint="A movie or an episode with several sound tracks starts in this one, when it has it."
+        >
+          <select
+            value={s.audioLang}
+            onChange={(e) => updateSettings({ audioLang: e.target.value })}
+            aria-label="Sound language"
+          >
+            <option value="">As the file has it</option>
+            {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          </select>
+        </Row>
+        <Row
+          label="Subtitles"
+          hint="For movies and episodes that come with subtitles. “Only for other languages” shows them when the sound isn’t in your language. They can always be turned on or off in the player."
+        >
+          <select
+            value={s.subtitles}
+            onChange={(e) => updateSettings({ subtitles: e.target.value as typeof s.subtitles })}
+            aria-label="Subtitles"
+          >
+            <option value="off">Off</option>
+            <option value="foreign">Only for other languages</option>
+            <option value="on">Always</option>
+          </select>
+        </Row>
+        {s.subtitles !== 'off' && (
+          <Row
+            label="Subtitle language"
+            hint={s.subtitles === 'foreign'
+              ? 'The language you read. A file has to say which language its sound is in, or it is taken for yours.'
+              : undefined}
+          >
+            <select
+              value={s.subLang}
+              onChange={(e) => updateSettings({ subLang: e.target.value })}
+              aria-label="Subtitle language"
+            >
+              <option value="">Same as preferred language</option>
+              {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          </Row>
+        )}
+      </Group>
+      <Group title="Elsewhere">
+        <Row label="Default stream" hint="Which one plays of a channel, movie or show that comes in several.">
+          <button className="btn ghost small" onClick={() => settingsSection.set('channels')}>
+            Channels<Icon name="right" size={15} />
+          </button>
+        </Row>
+        {admin && (
+          <Row
+            label="Rewind buffer, recording padding, converting"
+            hint="Set for the whole server, so for everybody."
+          >
+            <button className="btn ghost small" onClick={() => settingsSection.set('server')}>
+              Streaming &amp; recording<Icon name="right" size={15} />
+            </button>
+          </Row>
+        )}
+      </Group>
+    </>
+  )
+}

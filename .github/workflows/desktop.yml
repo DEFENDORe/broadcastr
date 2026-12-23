@@ -1,0 +1,74 @@
+# Builds the desktop app's installers on each system. Used by release.yml; by hand to try a build.
+name: Desktop app
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-latest, arch: x64 }        # AppImage and .deb
+          - { name: windows, os: windows-latest, arch: x64 }     # installer
+          - { name: mac, os: macos-latest, arch: 'arm64,x64' }   # DMGs for Apple silicon and Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Signed only where there is a certificate (docs/development.md says how to add one). These are handed over
+      # only when set: an empty one is taken for a certificate that can't be read.
+      - name: Build the installers
+        shell: bash
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_API_KEY: ${{ secrets.MAC_API_KEY }}
+          MAC_API_KEY_ID: ${{ secrets.MAC_API_KEY_ID }}
+          MAC_API_ISSUER: ${{ secrets.MAC_API_ISSUER }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CERTIFICATE" ]; then
+            export CSC_LINK="$MAC_CERTIFICATE" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
+            unset CSC_IDENTITY_AUTO_DISCOVERY
+            if [ -n "$MAC_API_KEY" ]; then
+              printf '%s' "$MAC_API_KEY" > "$RUNNER_TEMP/notarize.p8"
+              export APPLE_API_KEY="$RUNNER_TEMP/notarize.p8" APPLE_API_KEY_ID="$MAC_API_KEY_ID"
+              export APPLE_API_ISSUER="$MAC_API_ISSUER"
+            fi
+          fi
+          npm run dist -w @broadcastr/desktop -- --arch ${{ matrix.arch }}
+      # Built is not the same as working: each app is started, and its server has to answer with the ffmpeg it came with
+      - name: Start the app
+        shell: bash
+        run: |
+          cd packages/desktop/release
+          case "$RUNNER_OS" in
+            macOS) ./mac-arm64/Broadcastr.app/Contents/MacOS/Broadcastr --hidden & ;;
+            Windows) ./win-unpacked/Broadcastr.exe --hidden & ;;
+            Linux) xvfb-run -a ./linux-unpacked/broadcastr --no-sandbox --hidden & ;;
+          esac
+          for i in $(seq 60); do
+            sleep 1
+            answer=$(curl -s http://127.0.0.1:7700/api/status || true)
+            case "$answer" in *'"app":"broadcastr"'*'"ffmpeg":true'*) echo "It runs (after $i s)."; exit 0 ;; esac
+          done
+          echo "::error::The app did not start. Its server said: ${answer:-nothing}"
+          exit 1
+      # The .yml and .blockmap files are what the app reads to update itself
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-desktop-${{ matrix.name }}
+          path: |
+            packages/desktop/release/Broadcastr-*
+            packages/desktop/release/latest*.yml
+          if-no-files-found: error

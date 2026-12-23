@@ -1,0 +1,92 @@
+// The hooks every page uses: the time, data that is fetched again when it changed, what is remembered.
+
+import { useCallback, useEffect, useState, useSyncExternalStore, useRef, type RefObject } from 'react'
+import { epg } from '../guide/epg'
+import { appStore } from '../app/state'
+import { useStore } from './store'
+
+/** Current time, updated every `ms` (shared clock per interval). */
+const clocks = new Map<number, { now: number, subs: Set<() => void>, timer?: ReturnType<typeof setInterval> }>()
+export function useNow (ms = 30_000) {
+  let c = clocks.get(ms)
+  if (!c) { c = { now: Date.now(), subs: new Set() }; clocks.set(ms, c) }
+  // A clock with nobody watching is stopped: whoever comes next must not get the time it stopped at
+  if (!c.timer) c.now = Date.now()
+  const clock = c
+  return useSyncExternalStore((fn) => {
+    clock.subs.add(fn)
+    if (!clock.timer) clock.timer = setInterval(() => { clock.now = Date.now(); clock.subs.forEach((s) => s()) }, ms)
+    return () => {
+      clock.subs.delete(fn)
+      if (!clock.subs.size && clock.timer) { clearInterval(clock.timer); clock.timer = undefined }
+    }
+  }, () => clock.now)
+}
+
+export const useEpgVersion = () => useSyncExternalStore((fn) => epg.subscribe(fn), () => epg.version)
+
+/** Version counter for imported tables; changes when the import worker writes data. */
+export const useDataVersion = (...tables: string[]) =>
+  useStore(appStore, (s) => tables.map((t) => s.versions[t] || 0).join('.'))
+
+export function useElementSize (ref: RefObject<HTMLElement | null>) {
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => {
+      const r = e.contentRect
+      setSize((s) => (s.width === r.width && s.height === r.height ? s : { width: r.width, height: r.height }))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [ref])
+  return size
+}
+
+/** Async data with cancellation; re-runs when deps change. Keeps previous data while loading. */
+export function useAsync<T> (fn: () => Promise<T>, deps: unknown[], initial: T): [T, boolean] {
+  const [state, setState] = useState<{ data: T, loading: boolean }>({ data: initial, loading: true })
+  const seq = useRef(0)
+  useEffect(() => {
+    const id = ++seq.current
+    setState((s) => ({ ...s, loading: true }))
+    fn().then((data) => { if (id === seq.current) setState({ data, loading: false }) })
+      .catch((e) => { console.error(e); if (id === seq.current) setState((s) => ({ ...s, loading: false })) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps)
+  return [state.data, state.loading]
+}
+
+export const useMediaQuery = (q: string) => useSyncExternalStore(
+  (fn) => {
+    const m = matchMedia(q)
+    m.addEventListener('change', fn)
+    return () => m.removeEventListener('change', fn)
+  },
+  () => matchMedia(q).matches,
+)
+
+/**
+ * useState that survives leaving the page and coming back. `local` keeps it across app restarts
+ * (choices like sort order); otherwise it lasts for the session (search text, today's picks).
+ */
+export function useSticky<T> (key: string, initial: T, local = false): [T, (v: T | ((prev: T) => T)) => void] {
+  const store = () => { try { return local ? localStorage : sessionStorage } catch { return null } }
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = store()?.getItem('bcr.' + key)
+      return raw == null ? initial : JSON.parse(raw) as T
+    } catch {
+      return initial
+    }
+  })
+  const set = useCallback((n: T | ((prev: T) => T)) => {
+    setV((prev) => {
+      const next = typeof n === 'function' ? (n as (p: T) => T)(prev) : n
+      try { store()?.setItem('bcr.' + key, JSON.stringify(next)) } catch { /* storage off or full */ }
+      return next
+    })
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  return [v, set]
+}

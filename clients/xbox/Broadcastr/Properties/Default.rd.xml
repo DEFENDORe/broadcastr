@@ -1,0 +1,6 @@
+<!-- Tells the .NET Native compiler (release builds) what to keep for reflection: the usual default. -->
+<Directives xmlns="http://schemas.microsoft.com/netfx/2013/01/metadata">
+  <Application>
+    <Assembly Name="*Application*" Dynamic="Required All" />
+  </Application>
+</Directives>

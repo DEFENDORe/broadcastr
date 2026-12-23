@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!--
+  broadcastr on a TV: the same web client, drawn at a size that reads from across the room.
+  A TV app opens this page instead of index.html.
+
+  The web client runs in a frame that is given a smaller window than the screen (by default 720
+  high, whatever the screen's resolution) and is then enlarged to cover all of it. Inside, the
+  client's own layout rules see an ordinary window of that size, so nothing in it has to know
+  about TVs. Text and pictures are drawn at the screen's full resolution, not stretched.
+
+  The setting is in Settings > General ("Size on this screen"); it is kept on this device.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <title>%APP_NAME%</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d12; }
+    iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
+  </style>
+</head>
+<body>
+  <iframe id="client" title="%APP_NAME%" allow="autoplay; fullscreen; gamepad; picture-in-picture; encrypted-media"></iframe>
+  <script>
+    // How high the client's window is for each size: the lower it is, the larger everything looks
+    const HEIGHTS = { smallest: 1080, small: 900, auto: 720, large: 640, largest: 580 }
+    const frame = document.getElementById('client')
+
+    function chosen () {
+      try { return HEIGHTS[JSON.parse(localStorage.getItem('bcr.tv.size'))] || HEIGHTS.auto } catch { return HEIGHTS.auto }
+    }
+    function fit () {
+      const width = window.innerWidth, height = window.innerHeight
+      if (!width || !height) return
+      // A screen narrower than 16:9 is fitted by its width, so the client never drops to its phone layout
+      const target = chosen()
+      const scale = Math.min(height / target, width / (target * 16 / 9))
+      frame.style.width = Math.ceil(width / scale) + 'px'
+      frame.style.height = Math.ceil(height / scale) + 'px'
+      frame.style.transform = 'scale(' + scale + ')'
+    }
+    // Keys go to whichever page has the focus: always the client, never this one
+    function handOver () { try { frame.contentWindow.focus() } catch { /* not loaded yet */ } }
+
+    // What the client's settings use (src/shell/shell.ts)
+    window.broadcastrTv = { fit, screen: () => ({ width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio) }) }
+    window.addEventListener('resize', fit)
+    window.addEventListener('focus', handOver)
+    frame.addEventListener('load', handOver)
+    fit()
+    frame.src = './'
+  </script>
+</body>
+</html>

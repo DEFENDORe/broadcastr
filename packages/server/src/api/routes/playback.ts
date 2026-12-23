@@ -1,0 +1,218 @@
+// Playing things: what Play answers with (the plan), what a player says went wrong, and the files and streams of films,
+// episodes and what is passed on from a provider.
+
+import { randomBytes } from 'node:crypto'
+import type { ClientCaps, PlayPlan } from '@broadcastr/core/play'
+import { HttpError } from '../../http/router'
+import { Players } from '../../stream/players'
+import type { VodKind } from '../../stream/vod'
+import { archiveUrl, kindOf } from '../../stream/urls'
+import type { Api } from './context'
+import { endLane, liveHls } from './hls'
+import { archived, recorded, vodItem } from './items'
+
+const DEFAULT_CAPS: ClientCaps = { video: ['h264'], audio: ['aac', 'mp3'], containers: ['mp4'], mse: true, ts: true }
+
+/** How many problems each person's players have told of in the current minute */
+const problemsTold = new Map<string, { minute: number, n: number }>()
+
+export function playbackRoutes (api: Api) {
+  const { r, app, s, me, viewer, client, checkParental } = api
+  const players = new Players(s.tuners)
+  r.post('/api/play', async (ctx) => {
+    const b = await ctx.body<{
+      kind: 'live' | 'movie' | 'episode' | 'catchup' | 'recording'
+      id: string
+      caps?: ClientCaps
+      quality?: string
+      audio?: number
+      force?: 'direct' | 'remux' | 'transcode'
+      start?: number
+      stop?: number
+      from?: number
+      replaces?: { tuner: string, viewer: string }
+      auto?: boolean
+      lane?: string
+      turn?: number
+    }>()
+    const u = me(ctx)
+    // Switching channels: let go of the one this player was on first (on a one-connection account it's needed)
+    const who = `${u.id}|${String(b.lane || randomBytes(6).toString('hex')).slice(0, 40)}`
+    const wish = players.wants(who, Number(b.turn) || Date.now(), b.kind === 'live' ? b.id : undefined)
+    ctx.res.on('close', () => { if (!ctx.res.writableFinished) players.gone(who, wish) })
+    if (b.replaces) s.tuners.leave(b.replaces.tuner, b.replaces.viewer, b.kind === 'live' ? b.id : undefined)
+    // Whatever this player was streaming before ends now (it may need the provider connection)
+    if (b.lane) endLane(s, u.id, b.lane)
+    if (b.id && app.isBlocked(u.id, b.id)) {
+      if (b.auto) throw new HttpError(403, 'An admin stopped this. Press play to start it again.', 'stopped')
+      app.unblock(u.id, b.id)
+    }
+    const caps = b.caps ?? DEFAULT_CAPS
+    const prefs = s.userdata.prefs(u.id)
+    checkParental(ctx, b.kind, b.id)
+    // Whoever keeps in step with this device is about to follow it: what they hold elsewhere is not in its way
+    s.tuners.goAlong(s.remotes.following(ctx.device), b.kind === 'live' ? b.id : undefined)
+    let plan: PlayPlan
+    if (b.kind !== 'movie' && b.kind !== 'episode') s.vod.goAlong(s.remotes.following(ctx.device))
+    if (b.kind === 'live') {
+      const ch = s.queries.channel(b.id)
+      if (!ch) throw new HttpError(404, 'That channel is no longer available.')
+      const quality = b.quality ?? prefs.streamQuality
+      const profile = quality && quality !== 'original' ? quality : 'original'
+      const t = await s.tuners.open(ch, profile, { label: `${u.name}: ${ch.name}`, signal: wish.signal })
+        .catch((e) => { wish.check(); throw e })
+      wish.check()
+      if (caps.hls) {
+        // iPhone: the tuner's stream as HLS (Safari plays it natively)
+        const sess = liveHls(api, ctx, ch, t, profile, b.lane)
+        plan = {
+          type: 'hls',
+          url: `/api/hls/${sess.id}/index.m3u8?st=${app.auth.streamToken(u.id)}`,
+          live: true,
+          tuner: t.id,
+        }
+      } else {
+        const v = randomBytes(6).toString('hex')
+        t.addViewer(v, { userId: u.id, userName: u.name, client: client(ctx), device: ctx.device })
+        wish.got(t.id, v)
+        plan = {
+          type: 'tuner',
+          tuner: t.statusInfo(),
+          viewer: v,
+          streamUrl: `/api/live/${encodeURIComponent(ch.id)}?st=${app.auth.streamToken(u.id)}`,
+          stills: `/api/tuners/${t.id}/still`,
+        }
+      }
+    } else if (b.kind === 'movie' || b.kind === 'episode') {
+      const it = s.vod.item(b.kind, b.id)
+      s.vod.goAlong(s.remotes.following(ctx.device), it)
+      const prog = s.userdata.progress(u.id, b.id)
+      const resume = prog && prog.position > 10 && prog.position < prog.duration - 30 ? prog.position : undefined
+      plan = await s.vod.plan(it, caps, {
+        quality: b.quality ?? prefs.streamQuality,
+        audio: b.audio,
+        gone: wish.signal,
+        device: ctx.device,
+        // (subtitles are in the preferred language unless another was chosen for them)
+        wishes: {
+          audioLang: prefs.audioLang,
+          subtitles: prefs.subtitles,
+          subLang: prefs.subLang || viewer(ctx).prefs.lang || 'en',
+        },
+        force: b.force,
+        resume,
+      })
+    } else if (b.kind === 'catchup') {
+      const ch = s.queries.channel(b.id)
+      if (!ch) throw new HttpError(404, 'That channel is no longer available.')
+      const url = archiveUrl(s.queries.withArchive(ch), app.source(ch.sourceId), b.from ?? b.start!, b.stop!)
+      const stream = s.vod.proxy.url(url, ch.sourceId, true) + `&lane=${encodeURIComponent(b.lane ?? '')}`
+      const hls = stream.replace('/api/proxy?', '/api/proxy/hls/index.m3u8?')
+      const converted = b.force !== 'transcode' ? undefined : await s.vod.converted(
+        archived(ch, url, (b.stop! - b.start!) / 1000), caps, true,
+        `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(ch.id)}&mode=transcode`
+      )
+      plan = converted ? (caps.hls ? { type: 'hls', url: hls + '&mode=transcode' } : converted)
+        : kindOf(url) === 'hls' ? { type: 'hls', url: s.vod.proxy.url(url, ch.sourceId) }
+          : caps.hls ? { type: 'hls', url: hls }
+            : { type: 'ts', url: stream }
+    } else {
+      const rec = s.recorder.get(b.id)
+      if (!rec) throw new HttpError(404, 'Recording not found')
+      const inProgress = s.recorder.isActive(rec.id)
+      const it = recorded(s, rec)
+      const { duration = 0 } = it
+      const hls = `/api/recordings/${rec.id}/hls/index.m3u8`
+      const stills = `/api/recordings/${rec.id}/still`
+      const converted = await s.vod.converted(
+        it, caps, b.force === 'transcode',
+        `${caps.hls ? hls : `/api/recordings/${rec.id}/stream`}?mode=transcode`
+      )
+      plan = converted ? { ...converted, inProgress, stills } as PlayPlan : caps.hls
+        ? {
+          type: 'stream',
+          url: `${hls}?mode=remux`,
+          offset: 0,
+          duration,
+          mode: 'remux',
+          reason: '',
+          hls: true,
+          inProgress,
+        }
+        : {
+          type: 'recording',
+          url: `/api/recordings/${rec.id}/file`,
+          size: s.recorder.size(rec),
+          duration,
+          inProgress,
+          started: rec.started,
+          stills,
+        }
+    }
+    return ctx.json(plan)
+  })
+
+  /** The page of a film or episode is open: what is in its file is found out already, so Play needn't wait for it */
+  r.post('/api/play/ahead', async (ctx) => {
+    const page = new AbortController()
+    ctx.res.on('close', () => page.abort())
+    const { kind, id } = await ctx.body<{ kind?: string, id?: string }>()
+    if ((kind !== 'movie' && kind !== 'episode') || typeof id !== 'string') throw new HttpError(400, 'Look into what?')
+    checkParental(ctx, kind, id)
+    return ctx.json({ ready: await s.vod.lookAhead(s.vod.item(kind, id), page.signal) })
+  })
+
+  /**
+   * A player saying what went wrong where it is. It deals with it itself; this is for the log (the
+   * server can't see a TV stand still), and it answers with what the server knows about the cause.
+   */
+  r.post('/api/play/problem', async (ctx) => {
+    const b = await ctx.body<{
+      what?: string
+      detail?: string
+      kind?: string
+      id?: string
+      at?: number
+      how?: string
+    }>()
+    const u = me(ctx)
+    const text = (x: unknown, n: number) =>
+      String(x ?? '').replace(/https?:\/\/\S+/g, '<address>').replace(/[\x00-\x1f]+/g, ' ').slice(0, n)
+    const id = String(b.id ?? '')
+    let title = ''
+    try {
+      title = b.kind === 'page' ? 'the app'
+        : b.kind === 'live' || b.kind === 'catchup' ? s.queries.channel(id)?.name ?? ''
+        : b.kind === 'recording' ? s.recorder.get(id)?.title ?? ''
+        : s.vod.item(b.kind as VodKind, id).title
+    } catch { /* gone meanwhile */ }
+    s.devices.problem(ctx.device, title, `${text(b.what, 60)}${b.detail ? ': ' + text(b.detail, 100) : ''}`)
+    // (a player in a bad way must not fill the log)
+    const minute = Math.floor(Date.now() / 60_000)
+    const told = problemsTold.get(u.id)
+    const n = told?.minute === minute ? told.n + 1 : 1
+    problemsTold.set(u.id, { minute, n })
+    if (n <= 20) {
+      app.log(
+        'warn',
+        `player (${u.name}, ${client(ctx)}): ${title || 'something'} ${text(b.what, 60)}${b.detail ? ': ' + text(b.detail, 200) : ''} [${text(b.kind, 12)}${b.how ? ', ' + text(b.how, 20) : ''}, at ${Math.round(Number(b.at) || 0)} s]`
+      )
+    }
+    if (b.kind === 'movie' || b.kind === 'episode') s.vod.doubt(id)
+    return ctx.json(s.vod.problem(u.id, id) ?? {})
+  })
+
+  r.get('/api/vod/:kind/:id/file', (ctx) => s.vod.serveFile(ctx, vodItem(api, ctx)))
+  r.get('/api/vod/:kind/:id/stream', (ctx) => s.vod.serveStream(ctx, vodItem(api, ctx)))
+  r.get('/api/vod/:kind/:id/skips', async (ctx) => ctx.json(await s.vod.skips(vodItem(api, ctx))))
+  // Where a stream asked for at `t` will really start (copied video starts on a keyframe)
+  r.get('/api/vod/:kind/:id/seekpoint', async (ctx) => {
+    const t = Math.max(0, Number(ctx.query.get('t')) || 0)
+    const mode = ctx.query.get('mode') === 'transcode' ? 'transcode' : 'remux'
+    const sp = await s.vod.seekPoint(vodItem(api, ctx), t, mode)
+    return ctx.json({ t: sp ? sp.at : t })
+  })
+  r.get('/api/vod/:kind/:id/subs/:n', (ctx) => s.vod.serveSubs(ctx, vodItem(api, ctx), parseInt(ctx.params.n, 10)))
+  r.get('/api/vod/:kind/:id/media', async (ctx) => ctx.json(await s.vod.media(vodItem(api, ctx)) ?? null))
+  r.get('/api/proxy', (ctx) => s.vod.proxy.serve(ctx))
+}

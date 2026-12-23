@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- broadcastr's website: one page, put on GitHub Pages by .github/workflows/pages.yml. It asks nobody else for
+     anything. The downloads are those of the newest release; their names are set in packages/desktop/electron-builder.yml
+     and .github/workflows/. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broadcastr: your own TV server</title>
+<meta name="description" content="A free, open source TV server for your home. Live TV from your IPTV provider, recordings, and your own movies and shows, on every screen.">
+<meta property="og:title" content="Broadcastr: your own TV server">
+<meta property="og:description" content="Live TV from your IPTV provider, recordings, and your own movies and shows, on every screen at home.">
+<meta property="og:image" content="https://defendore.github.io/broadcastr/img/share.jpg">
+<meta property="og:url" content="https://defendore.github.io/broadcastr/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="download.js" defer></script>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">Broadcastr</a>
+  <nav>
+    <a href="#download">Download</a>
+    <a href="https://github.com/DEFENDORe/broadcastr/blob/main/docs/getting-started.md">Docs</a>
+    <a href="https://github.com/DEFENDORe/broadcastr">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <h1>Your TV, served from home.</h1>
+    <p>Broadcastr puts live TV from your IPTV provider, your recordings and your own movies in one place, and plays them on every screen in the house.</p>
+    <p class="actions">
+      <a class="button" id="main-download" href="#download">Download</a>
+      <a class="quiet" href="https://github.com/DEFENDORe/broadcastr">Free and open source</a>
+    </p>
+  </section>
+  <div class="wrap shot">
+    <img src="img/guide.jpg" width="2200" height="1376" alt="The TV guide: channels down the side, what is on across the evening, and the channel that is playing above it.">
+  </div>
+
+  <section class="wrap pair">
+    <div>
+      <h2>Two people watch. One stream is used.</h2>
+      <p>Most providers count how many streams you open. Broadcastr opens each channel once and shares it with everyone watching and everything recording it. Each person still pauses and rewinds on their own.</p>
+    </div>
+    <figure class="wires" role="img" aria-label="One connection from the provider reaches the server, which feeds a TV, a phone and a recording.">
+      <svg viewBox="0 0 520 300" aria-hidden="true">
+        <g class="line"><path d="M112 150H212"/><path d="M308 150C360 150 350 54 402 54"/><path d="M308 150H402"/><path d="M308 150C360 150 350 246 402 246"/></g>
+        <g class="node"><rect x="8" y="122" width="104" height="56" rx="12"/><rect class="on" x="212" y="114" width="96" height="72" rx="16"/><rect x="402" y="26" width="110" height="56" rx="12"/><rect x="402" y="122" width="110" height="56" rx="12"/><rect x="402" y="218" width="110" height="56" rx="12"/></g>
+        <g class="word"><text x="60" y="155">Provider</text><text x="260" y="155">Server</text><text x="457" y="59">TV</text><text x="457" y="155">Phone</text><text x="457" y="251">Recording</text></g>
+      </svg>
+    </figure>
+  </section>
+
+  <section class="wrap pair flip">
+    <div>
+      <h2>Made for the couch</h2>
+      <p>Pick up a remote or a game controller and the layout changes to suit. Your phone works as the remote too: browse there, play it on the TV, and keep typing off the TV's keyboard.</p>
+      <p>There are early apps for Android TV and Xbox. Any other screen with a browser works as it is.</p>
+    </div>
+    <img src="img/tv-home.jpg" width="1800" height="1012" loading="lazy" alt="The home page on a TV: films to continue, and what is on the favorite channels now.">
+  </section>
+
+  <section class="wrap pair phone">
+    <div>
+      <h2>Record it, or go back for it</h2>
+      <p>Record one programme or a whole series. Missed something? If your provider keeps an archive, Broadcastr plays it from there, and saves a recording that went wrong from there too.</p>
+      <h2>Your own library beside it</h2>
+      <p>Add folders of movies and shows, or connect Plex, Jellyfin or Emby. When a screen can't play a file, the server converts it on the way.</p>
+    </div>
+    <div class="screens">
+      <img src="img/movies.jpg" width="1800" height="1124" loading="lazy" alt="The movie library: a wall of posters.">
+      <img class="hand" src="img/phone-guide.jpg" width="780" height="1688" loading="lazy" alt="The TV guide on a phone.">
+    </div>
+  </section>
+
+  <section class="wrap" id="download">
+    <h2>Download</h2>
+    <p class="lead">The desktop app is the server. Install it on the computer that will do the work, then open it from your other devices.</p>
+    <ul class="downloads">
+      <li data-os="windows"><h3>Windows</h3><a class="button" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-windows-x64-setup.exe">Installer</a><p>Windows warns that it doesn't know the app. Choose More info, then Run anyway.</p></li>
+      <li data-os="mac"><h3>Mac</h3><a class="button" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-mac-arm64.dmg">Apple silicon</a><a class="button second" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-mac-x64.dmg">Intel</a><p>Open it once, then allow it under System Settings, Privacy &amp; Security, Open Anyway.</p></li>
+      <li data-os="linux"><h3>Linux</h3><a class="button" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-linux.AppImage">AppImage</a><a class="button second" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-linux.deb">.deb</a><p>For 64-bit Intel and AMD computers.</p></li>
+      <li data-os="android"><h3>Android TV</h3><a class="button" href="https://github.com/DEFENDORe/broadcastr/releases/latest/download/Broadcastr-androidtv.apk">APK</a><p>Early. It connects to a server you already run. <a href="https://github.com/DEFENDORe/broadcastr/blob/main/clients/android/README.md">How to install it</a></p></li>
+    </ul>
+    <p class="also">Also: <a href="https://github.com/DEFENDORe/broadcastr/blob/main/docs/install.md#docker">Docker</a>, <a href="https://github.com/DEFENDORe/broadcastr/blob/main/clients/xbox/README.md">Xbox in Developer Mode</a>, and <a href="https://github.com/DEFENDORe/broadcastr/releases">every version with its checksums</a>.</p>
+  </section>
+
+  <section class="wrap asked">
+    <h2>Good to know</h2>
+    <dl>
+      <dt>Does it come with channels?</dt>
+      <dd>No. Broadcastr plays what you already have: a provider's login, a playlist, or your own files. It doesn't sell, include or link to any channels. Use only sources you have the right to watch.</dd>
+      <dt>What does it send about me?</dt>
+      <dd>There is no account and no tracking. Your logins and history stay on your computer. It asks GitHub once a day whether there is a new version, and you can turn that off. Artwork, scores and guides come from the services named in the docs.</dd>
+      <dt>Can I watch away from home?</dt>
+      <dd>Yes, through a VPN or a reverse proxy with HTTPS that you set up. It is made for a home network and isn't meant to be put on the internet as it is.</dd>
+    </dl>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Made by Dan Ferguson and contributors. Free software under the <a href="https://github.com/DEFENDORe/broadcastr/blob/main/LICENSE">GNU GPL, version 3 or later</a>.</p>
+  <p>Channels and films in the pictures are invented.</p>
+</footer>
+</body>
+</html>

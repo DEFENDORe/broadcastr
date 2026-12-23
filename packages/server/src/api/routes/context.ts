@@ -1,0 +1,143 @@
+// What every group of routes is handed: the router, the app, the services, and the small helpers
+// they share (who is asking, are they allowed, is this the server's own computer).
+
+import type { Channel, Recording } from '@broadcastr/core/types'
+import type { SystemStats } from '../../net/system'
+import { ADULT } from '@broadcastr/core/lib/contentFilter'
+import type { Parental } from '../../data/parental'
+import type { Joins } from '../../data/joins'
+import type { MyGroups } from '../../data/myGroups'
+import type { App } from '../../app'
+import { Router, HttpError, type Ctx } from '../../http/router'
+import { sessionCookie } from '../../http/auth'
+import type { Catalog } from '../../data/catalog'
+import type { Queries } from '../../data/queries'
+import type { UserData } from '../../data/userdata'
+import type { Meta } from '../../data/meta'
+import type { Sports } from '../../data/sports'
+import type { Tuners } from '../../stream/tuners'
+import { type HlsSessions } from '../../stream/hls'
+import type { Vod } from '../../stream/vod'
+import type { Recorder } from '../../record/recorder'
+import type { Scheduler } from '../../record/scheduler'
+import type { MediaLibrary } from '../../library/library'
+import type { MediaServers } from '../../library/servers'
+import type { Outputs } from '../outputs'
+import type { Devices } from '../../data/devices'
+import type { Remotes } from '../../data/remotes'
+import type { Backups } from '../../backup/backups'
+import type { Updates } from '../../data/updates'
+import type { Notifier } from '../../data/notify'
+import type { NewEpisodes } from '../../data/newEpisodes'
+import type { Images } from '../../http/images'
+import { isLoopback } from '../../net/fetch'
+
+/** Headers a reverse proxy adds to what it passes on */
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded', 'via']
+/** The Host header of a request made to this computer as itself */
+const OWN_NAME = /^(([\w-]+\.)*localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i
+
+export interface Services {
+  catalog: Catalog
+  queries: Queries
+  userdata: UserData
+  meta: Meta
+  sports: Sports
+  tuners: Tuners
+  vod: Vod
+  recorder: Recorder
+  system: SystemStats
+  scheduler: Scheduler
+  library: MediaLibrary
+  servers: MediaServers
+  parental: Parental
+  joins: Joins
+  myGroups: MyGroups
+  outputs: Outputs
+  images: Images
+  hls: HlsSessions
+  devices: Devices
+  remotes: Remotes
+  backups: Backups
+  notifier: Notifier
+  newEpisodes: NewEpisodes
+  updates: Updates
+}
+
+/** The channel a recording was made from, as it was then (one from before that was kept: as much as is known) */
+const channelOf = (r: Recording): Channel => ({
+  id: r.channelId, name: r.channelName, sourceId: r.sourceId ?? r.channelId.split(':')[0], group: r.group ?? '',
+})
+
+export function makeApi (app: App, s: Services) {
+  const r = new Router()
+  const me = (ctx: Ctx) => ctx.user!
+  const isAdmin = (ctx: Ctx) => ctx.user?.role === 'admin'
+  /**
+   * Who is asking, with what they chose. Somebody who chose no language has their device's: the first one its
+   * browser asks pages in. (Another app says none, and gets English.)
+   */
+  const viewer = (ctx: Ctx) => {
+    const v = s.userdata.viewer(me(ctx))
+    if (v.prefs.lang) return v
+    const lang = /^[a-z]{2}\b/i.exec(String(ctx.req.headers['accept-language'] ?? ''))?.[0].toLowerCase()
+    return lang ? { ...v, prefs: { ...v.prefs, lang } } : v
+  }
+  /** Who an unlock (the parental PIN) belongs to: this sign-in */
+  const unlockKey = (ctx: Ctx) => ctx.token ?? `user:${ctx.user?.id ?? ctx.ip}`
+  const secure = (ctx: Ctx) =>
+    ctx.req.headers['x-forwarded-proto'] === 'https' || (ctx.req.socket as { encrypted?: boolean }).encrypted === true
+  const setSession = (ctx: Ctx, token: string) => ctx.res.setHeader('set-cookie', sessionCookie(token, secure(ctx)))
+  const client = (ctx: Ctx) => String(ctx.req.headers['x-client'] || ctx.req.headers['user-agent'] || '').slice(0, 200)
+  /**
+   * Is this request from the server's own computer? (The desktop app's window, or a browser on the
+   * same machine.) Anything that came through a reverse proxy counts as another device: it carries
+   * a header proxies add, or asks for the server by its public name rather than as this computer.
+   * (The name check also stops a web page elsewhere from reaching in through a DNS trick.)
+   */
+  const viaProxy = (ctx: Ctx) => PROXY_HEADERS.some((h) => ctx.req.headers[h])
+  const local = (ctx: Ctx) =>
+    ctx.owner || (isLoopback(ctx.ip) && !viaProxy(ctx) && OWN_NAME.test(ctx.req.headers.host ?? ''))
+
+  /** Locked channels and categories need the PIN; kids profiles can't play what's hidden from them */
+  const checkParental = (ctx: Ctx, kind: string, id: string) => {
+    const p = s.parental
+    const v = viewer(ctx)
+    const key = unlockKey(ctx)
+    const notForKids = () => new HttpError(403, "This isn't available on a kids profile.", 'kids')
+    if (kind === 'live' || kind === 'catchup') {
+      const ch = s.queries.channel(id)
+      if (!ch) return
+      if (v.kids && ADULT.test(ch.group)) throw notForKids()
+      p.requireUnlocked(p.channelLocked(ch), key, ch.name)
+    } else if (kind === 'movie') {
+      const m = s.queries.movie(id)
+      if (!m) return
+      if (!s.queries.kidsOk(v, m)) throw notForKids()
+      p.requireUnlocked(p.vodLocked('movie', m), key, m.name)
+    } else if (kind === 'episode') {
+      const e = s.queries.episode(id)
+      const x = e && s.queries.series(e.seriesKey)
+      if (!x) return
+      if (!s.queries.kidsOk(v, x)) throw notForKids()
+      p.requireUnlocked(p.vodLocked('series', x), key, x.name)
+    } else if (kind === 'recording') {
+      const rec = s.recorder.get(id)
+      // (the channel may be gone by now: a lock on it holds for what was recorded there all the same)
+      const ch = rec?.channelId ? s.queries.channel(rec.channelId) ?? channelOf(rec) : undefined
+      if (ch) {
+        if (v.kids && ADULT.test(ch.group)) throw notForKids()
+        p.requireUnlocked(p.channelLocked(ch), key, rec!.title)
+      }
+    }
+  }
+  /** What somebody recorded or booked is theirs: anybody else but an admin leaves it alone */
+  const theirOwn = (ctx: Ctx, owner: string | undefined, what: string) => {
+    if (owner && owner !== me(ctx).id && !isAdmin(ctx)) {
+      throw new HttpError(403, `Only the person who set this up (or an admin) can ${what}.`)
+    }
+  }
+  return { r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, secure, setSession, client, local, checkParental }
+}
+
+export type Api = ReturnType<typeof makeApi>

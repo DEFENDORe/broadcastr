@@ -1,0 +1,99 @@
+// Posters, TMDB details and matching, the image proxy, sports.
+
+import { HttpError } from '../../http/router'
+import type { Api } from './context'
+
+export function artRoutes ({ r, app, s, me, viewer }: Api) {
+  r.get('/api/art/:kind/:id', async (ctx) => {
+    const kind = ctx.params.kind === 'series' ? 'series' : 'movie'
+    const item = kind === 'movie' ? s.queries.movie(ctx.params.id) : s.queries.series(ctx.params.id)
+    if (!item) throw new HttpError(404, 'Not found')
+    return ctx.json(await s.meta.enrich(kind, item))
+  })
+  r.post('/api/art/posters', async (ctx) => {
+    const b = await ctx.body<{ kind: 'movie' | 'series', ids: string[] }>()
+    return ctx.json(await s.meta.posters(b.kind, b.ids ?? []))
+  })
+  r.get('/api/details/:kind/:id', async (ctx) => {
+    const kind = ctx.params.kind === 'series' ? 'series' : 'movie'
+    const item = kind === 'movie' ? s.queries.movie(ctx.params.id) : s.queries.series(ctx.params.id)
+    if (!item) throw new HttpError(404, 'Not found')
+    return ctx.json(await s.meta.details(kind, item, ctx.query.get('region') || 'US'))
+  })
+  r.get('/api/tmdb/season', async (ctx) =>
+    ctx.json(await s.meta.seasonInfo(
+      ctx.query.get('series') ?? '',
+      Number(ctx.query.get('tmdb')), Number(ctx.query.get('season'))
+    )))
+  r.get('/api/tmdb/person/:id', async (ctx) => ctx.json(await s.meta.person(Number(ctx.params.id))))
+  r.post('/api/tmdb/inlibrary', async (ctx) =>
+    ctx.json(s.meta.inLibrary((await ctx.body<{ recs: any[] }>()).recs ?? [], new Set(s.catalog.enabledIds()))))
+  r.get('/api/tmdb/status', (ctx) => ctx.json({ on: s.meta.on, ...s.meta.stats }))
+  // Fixing the TMDB match of a title from your own folders (Plex, Jellyfin and Emby keep their own)
+  r.get('/api/meta/search', async (ctx) => {
+    const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
+    const q = (ctx.query.get('q') ?? '').trim()
+    if (!q) return ctx.json([])
+    try {
+      return ctx.json(await s.meta.search(kind, q, ctx.query.get('year') || undefined))
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+  }, 'admin')
+  r.post('/api/meta/match', async (ctx) => {
+    const b = await ctx.body<{ kind: 'movie' | 'series', id: string, tmdbId: number | null }>()
+    const kind = b.kind === 'series' ? 'series' : 'movie'
+    const item = kind === 'movie' ? s.queries.movie(b.id) : s.queries.series(b.id)
+    if (!item) throw new HttpError(404, 'Not found')
+    if (!item.sourceId.startsWith('lib:')) {
+      throw new HttpError(400, 'Only Local titles can be matched here. Plex, Jellyfin and Emby keep their own details.')
+    }
+    return ctx.json(await s.meta.setMatch(kind, item, b.tmdbId ? Number(b.tmdbId) : null))
+  }, 'admin')
+  r.post(
+    '/api/tmdb/clear',
+    (ctx) => {
+      s.meta.clearCache()
+      app.changed(['art'])
+      return ctx.json({ ok: true })
+    },
+    'admin'
+  )
+  r.get('/api/img', (ctx) => s.images.serve(ctx))
+  r.get('/api/srvimg', async (ctx) => {
+    const [i, p, sig] = [ctx.query.get('i') ?? '', ctx.query.get('p') ?? '', ctx.query.get('s') ?? '']
+    s.servers.checkImage(i, p, sig)
+    return s.images.sendFrom(ctx, `${i}|${p}`, () => s.servers.openImage(i, p, sig))
+  })
+  r.get('/api/libimg', (ctx) =>
+    s.images.sendLocal(ctx, s.library.resolveImage(ctx.query.get('p') ?? '', ctx.query.get('s') ?? '')))
+
+  r.get('/api/sports', async (ctx) => {
+    const p = s.userdata.prefs(me(ctx).id)
+    if (!p.sportsScores || !p.sportsLeagues.length) {
+      return ctx.json({
+        games: [],
+        tomorrow: [],
+        yesterday: [],
+        channels: [],
+        watch: [],
+        progGame: [],
+        tag: '',
+        updated: Date.now(),
+        error: null,
+      })
+    }
+    // (`have`: the where-to-watch part the page has already; it is sent again only when it is another)
+    const have = (ctx.query.get('have') ?? '').slice(0, 40) || undefined
+    return ctx.json(await s.sports.get(viewer(ctx), p.sportsLeagues, Number(ctx.query.get('tz')) || 0, have))
+  })
+  // One game's score by period, who scored, team numbers and players (?id=<league>:<event>)
+  r.get('/api/sports/game', async (ctx) => {
+    if (!s.userdata.prefs(me(ctx).id).sportsScores) throw new HttpError(404, 'Live scores are turned off.')
+    const stats = await s.sports.stats(ctx.query.get('id') ?? '').catch(() => {
+      throw new HttpError(502, "ESPN didn't answer. Try again in a moment.")
+    })
+    if (!stats) throw new HttpError(404, 'There are no details for this game yet.')
+    return ctx.json(stats)
+  })
+}

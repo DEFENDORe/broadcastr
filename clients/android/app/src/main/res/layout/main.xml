@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one screen: the web client (made in MainActivity, so a TV without a working WebView can
+     still be told so), and over it the app's own "where is your server?" and "connecting" panels -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@color/background">
+
+  <FrameLayout
+    android:id="@+id/page"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent" />
+
+  <!-- Connecting: shown while an address is checked -->
+  <LinearLayout
+    android:id="@+id/busy"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <ProgressBar
+      android:layout_width="56dp"
+      android:layout_height="56dp"
+      android:indeterminateTint="@color/accent" />
+
+    <TextView
+      android:id="@+id/busy_text"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="24dp"
+      android:textColor="@color/muted"
+      android:textSize="20sp" />
+  </LinearLayout>
+
+  <!-- Where is your server? (48dp from every edge: a TV may crop the edges of the picture) -->
+  <ScrollView
+    android:id="@+id/connect"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:fillViewport="true"
+    android:visibility="gone">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center"
+      android:orientation="vertical"
+      android:padding="48dp">
+
+      <ImageView
+        android:layout_width="72dp"
+        android:layout_height="72dp"
+        android:contentDescription="@null"
+        android:src="@mipmap/ic_launcher" />
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="@string/where"
+        android:textColor="@color/text"
+        android:textSize="32sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:maxWidth="760dp"
+        android:text="@string/intro"
+        android:textColor="@color/muted"
+        android:textSize="18sp" />
+
+      <!-- The servers that answered: a button each -->
+      <LinearLayout
+        android:id="@+id/found"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:gravity="center"
+        android:orientation="vertical" />
+
+      <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <EditText
+          android:id="@+id/address"
+          android:layout_width="380dp"
+          android:layout_height="56dp"
+          android:autofillHints=""
+          android:background="@drawable/field"
+          android:hint="@string/address_hint"
+          android:imeOptions="actionGo|flagNoExtractUi"
+          android:inputType="textUri"
+          android:paddingStart="20dp"
+          android:paddingEnd="20dp"
+          android:singleLine="true"
+          android:textColor="@color/text"
+          android:textColorHint="@color/muted"
+          android:textSize="20sp" />
+
+        <Button
+          android:id="@+id/go"
+          style="@style/Broadcastr.Button"
+          android:layout_width="wrap_content"
+          android:layout_height="56dp"
+          android:layout_marginStart="16dp"
+          android:text="@string/connect" />
+      </LinearLayout>
+
+      <Button
+        android:id="@+id/again"
+        style="@style/Broadcastr.Button"
+        android:layout_width="wrap_content"
+        android:layout_height="56dp"
+        android:layout_marginTop="16dp"
+        android:text="@string/look_again" />
+    </LinearLayout>
+  </ScrollView>
+</FrameLayout>
