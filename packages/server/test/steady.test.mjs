@@ -416,3 +416,22 @@ test('a channel that is off air right after another was closed: said before the 
   assert.ok(seconds > 15 && seconds < 26, `after ${seconds} s`)
   assert.ok(times >= 5, `asked again ${times} times, as it might have been the last stream that was still counted`)
 })
+
+test('no answer at all is told apart from a channel that is gone: the player waits for the network', async () => {
+  const { HttpTsInput } = await unit('stream/inputs.ts')
+  const why = (port) => new Promise((resolve) => {
+    new HttpTsInput(`http://127.0.0.1:${port}/one.ts`).start({
+      connected () {}, data () {}, waiting () {}, reconnecting () {}, fatal: (error, code) => resolve({ error, code }),
+    })
+  })
+  const gone = createServer((req, res) => { res.statusCode = 404; res.end() })
+  await new Promise((r) => gone.listen(0, '127.0.0.1', r))
+  const nobody = createServer()
+  await new Promise((r) => nobody.listen(0, '127.0.0.1', r))
+  const { port } = nobody.address()
+  await new Promise((r) => nobody.close(r))
+  const [is404, away] = await Promise.all([why(gone.address().port), why(port)])
+  gone.close()
+  assert.equal(is404.code, undefined, is404.error)
+  assert.equal(away.code, 'unreachable', away.error)
+})

@@ -22,6 +22,7 @@ export interface TunerStatus {
   status: 'connecting' | 'live' | 'reconnecting' | 'error' | 'closing'
   error?: string
   /** 'connection_limit' when the provider refused one more stream */
+  /** Why, where that matters to the player: 'unreachable' is the network or the provider's server, not the channel */
   errorCode?: string
   /** Not there yet because the provider says all its streams are in use: it is being asked again */
   waiting?: boolean

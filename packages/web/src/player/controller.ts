@@ -29,7 +29,7 @@ import { BehindLive } from './behindLive'
 import { hasMse, nativeHlsOnly } from './engines'
 import { convertFirst, rememberConvertFirst } from './convertFirst'
 import { archiveJump, NEARLY_NOW } from './reach'
-import { Breaks, ENOUGH, filmFrom, programmeFrom } from './carryOn'
+import { askAfter, Breaks, ENOUGH, filmFrom, programmeFrom } from './carryOn'
 import { archiveLoader } from './archiveLoader'
 import { refusedInWords } from './refused'
 import { keepPicture, forgetPicture } from './lastPicture'
@@ -81,9 +81,6 @@ const START_WAIT = 30_000
 
 /** Live TV plays this far behind the newest the server has (ms), and a skip goes no nearer */
 const LIVE_BACK = 5000
-
-/** What stopped is asked for again after this long (ms), each time longer */
-const RETRY_AFTER = [500, 3000, 8000, 15_000, 30_000, 60_000]
 
 const absolute = (u: string) => new URL(u, location.href).href
 const withToken = (u: string) => {
@@ -224,6 +221,7 @@ class PlayerController {
       this.forced = opts.force === 'direct' ? undefined : opts.force
       this.retries = 0
       this.fullWaits = 0
+      this.away = false
       this.breaks.reset()
       this.reported.clear()
       this.recoveries = []
@@ -331,7 +329,7 @@ class PlayerController {
       // Locked, and the PIN wasn't entered: that is an answer, not a version that doesn't work
       if (err.code === 'locked') { set({ status: 'error', error: errMsg(e), busy: [] }); return }
       // (the server not answering passes; that something is gone or not allowed doesn't)
-      this.fail(errMsg(e), errMsg(e), !err.status || err.status >= 500)
+      this.fail(errMsg(e), errMsg(e), !err.status || err.status >= 500, err.code === 'offline')
     }
   }
 
@@ -354,9 +352,11 @@ class PlayerController {
       ) {
         return
       }
-      this.fail(item.kind === 'live'
+      const why = item.kind === 'live'
         ? `The channel didn't start within ${ms / 1000} seconds. The provider may be slow or the channel offline.`
-        : `Nothing has arrived from the server for ${ms / 1000} seconds. The file may be unavailable at the provider, or the server may need ffmpeg to convert it (see Settings → Streaming & recording).`)
+        : `Nothing has arrived from the server for ${ms / 1000} seconds. The file may be unavailable at the provider, or the server may need ffmpeg to convert it (see Settings → Streaming & recording).`
+      // (while nothing answers, this is only the first to have had enough of waiting)
+      this.fail(why, why, true, this.away)
     }, ms)
   }
 
@@ -440,7 +440,11 @@ class PlayerController {
         src.on('connected', () => { if (this.remote === src) set({ reconnecting: 0 }) })
         src.on('fatal', (msg: string, code?: string) => {
           if (this.remote !== src) return
-          if (code !== 'connection_limit') { this.fail(msg); return }
+          if (code !== 'connection_limit') {
+            // (back after an outage, the provider may go on counting the stream that broke off)
+            this.fail(msg, msg, true, code === 'unreachable' || (this.away && code === 'provider_full'))
+            return
+          }
           if (this.playedLately() && this.again()) return
           // Provider full: show what's already playing (joining one needs no extra connection)
           clearTimeout(this.loadTimer)
@@ -527,13 +531,12 @@ class PlayerController {
           () => enough() || src.isClosed || src.status === 'error', token, 40_000, () => src.waiting
         )
         if (token !== this.token) return
-        // shown by the 'fatal' handler, with what's playing
-        if (src.status === 'error' && src.errorCode === 'connection_limit') return
-        if (src.isClosed && src.status !== 'error') {
+        // (seen to by the 'fatal' handler: said here as well, every failure used up two goes)
+        if (src.status === 'error') return
+        if (src.isClosed) {
           if (get().status === 'loading') this.fail(src.error || 'The stream ended before it started.')
           return
         }
-        if (src.status === 'error') throw new Error(src.error || 'The stream could not be opened.')
         this.startLive(src)
         return
       }
@@ -641,7 +644,8 @@ class PlayerController {
         if (token !== this.token || get().status !== 'loading') return
         if (err.status === 410 && err.code !== 'tuner_gone') {
           clearTimeout(this.loadTimer)
-          if (err.code === 'stopped') this.stoppedByAdmin(errMsg(e)); else this.fail(errMsg(e))
+          if (err.code === 'stopped') this.stoppedByAdmin(errMsg(e))
+          else this.fail(errMsg(e), errMsg(e), true, err.code === 'unreachable')
           return
         }
       }
@@ -1691,7 +1695,20 @@ class PlayerController {
   /** What is on was playing a moment ago (or paused since), from the beginning or after an earlier mishap */
   private playedLately () {
     // (nor is the time held against it that it waited for a provider who was full)
-    return sameThing(this.lastGood.item, get().item) && (this.fullWaits > 0 || Date.now() - this.lastGood.at < 120_000)
+    return sameThing(this.lastGood.item, get().item)
+      && (this.fullWaits > 0 || askAfter(0, Date.now() - this.lastGood.at, false) !== undefined)
+  }
+
+  /** Nothing answered the last time a channel was asked for: not the channel's fault (askAfter) */
+  private away = false
+  /** A channel that was on is asked for until the network is back, unless another provider may have it */
+  private waitsForNetwork (it: PlayItem | null): boolean {
+    const last = this.lastGood.item
+    if (!this.away || it?.kind !== 'live' || last?.kind !== 'live') return false
+    const streams = last.channel.variants ?? []
+    if (!sameThing(last, it) && !streams.some((v) => v.id === it.channel.id)) return false
+    if (streams.some((v) => v.sourceId !== it.channel.sourceId && !this.variantTried.has(v.id))) return false
+    return askAfter(this.retries, Date.now() - this.lastGood.at, true) !== undefined
   }
 
   /**
@@ -1701,10 +1718,11 @@ class PlayerController {
    */
   private again (n?: number): boolean {
     const it = get().item
-    if (!it || this.retries >= RETRY_AFTER.length || (n ?? 0) > ENOUGH) return false
+    const after = askAfter(this.retries, 0, this.waitsForNetwork(it))
+    if (!it || after === undefined || (n ?? 0) > ENOUGH) return false
     const at = this.currentSeconds()
     this.wasAt = at === undefined ? undefined : { at, when: Date.now() }
-    const wait = n === undefined ? RETRY_AFTER[this.retries] : 300
+    const wait = n === undefined ? after : 300
     this.retries++
     const broken = !!this.video.error
     this.resetMedia()
@@ -1739,9 +1757,13 @@ class PlayerController {
     }
   }
 
-  /** `passing`: it may be over in a moment, so something that was playing is worth asking for again */
-  private fail (message: string, detail = message, passing = true) {
+  /**
+   * `passing`: it may be over in a moment, so something that was playing is worth asking for again. `away`: nothing
+   * answered at all.
+   */
+  private fail (message: string, detail = message, passing = true, away = false) {
     const it = get().item
+    this.away = away
     // The smaller picture was our idea, and the server can't make it now: the full one, jerky or not
     if (it && this.eased) {
       this.report('no smaller picture', detail)
@@ -1762,7 +1784,7 @@ class PlayerController {
     }
     // What was playing a moment ago is worth another go, and another after a longer wait: a provider that
     // hung up, or a network that went, is usually back within a minute. Nobody should have to press anything.
-    if (passing && played && this.again()) return
+    if (passing && (played || this.waitsForNetwork(it)) && this.again()) return
     if (it?.kind === 'live' && (it.channel.variants?.length ?? 0) > 1) {
       this.variantTried.add(it.channel.id)
       const next = it.channel.variants!.find((v) => !this.variantTried.has(v.id))

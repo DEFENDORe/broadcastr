@@ -1,7 +1,7 @@
 // Where a tuner's data comes from: the provider's MPEG-TS over http, anything else through ffmpeg, or another
 // tuner's buffer converted to a lower quality.
 
-import { PROVIDER, upstream } from '../net/fetch'
+import { PROVIDER, UpstreamError, upstream } from '../net/fetch'
 import { REST_MS, isLimitStatus, limitBackoff } from '../net/limiter'
 import type { ServerSettings } from '../config'
 import { spawnFfmpeg, lastError, brokeOff, kill, type FfProc } from './ffmpeg'
@@ -71,6 +71,8 @@ export class HttpTsInput implements Input {
     let limited = 0
     let limitedSince = 0
     let refused = 0
+    /** The last go got no answer at all: that is the network, or the provider's server, not the channel */
+    let away = false
     /** What has come, in bytes, of what is a channel */
     let total = 0
     /** The longest pause it has made, and when it was last hung up on for one longer than that */
@@ -89,6 +91,7 @@ export class HttpTsInput implements Input {
     while (!this.stopped) {
       try {
         const res = await upstream(this.url, { signal: this.ctrl.signal, timeout: 15_000, who: PROVIDER })
+        away = false
         if (!res.ok) {
           res.body?.cancel().catch(() => undefined)
           throw Object.assign(new Error(`Stream returned HTTP ${res.status}`), { status: res.status })
@@ -156,6 +159,7 @@ export class HttpTsInput implements Input {
         if (this.stopped) return
       } catch (e) {
         if (this.stopped || (e as Error).name === 'AbortError') return
+        away = e instanceof UpstreamError
         const status = (e as { status?: number }).status
         if (isLimitStatus(status)) {
           learn()
@@ -202,14 +206,21 @@ export class HttpTsInput implements Input {
           )
           return
         }
-        if (enough()) { h.fatal((e as Error).message || 'Could not connect to the stream.'); return }
+        if (enough()) {
+          h.fatal((e as Error).message || 'Could not connect to the stream.', away ? 'unreachable' : undefined)
+          return
+        }
       }
       if (enough()) {
         h.fatal('Your provider answered, but sent no video for this channel. It may be offline.')
         return
       }
       retries++
-      if (retries > 12) { h.fatal('The stream keeps dropping. Gave up after 12 reconnects.'); return }
+      if (retries > 12) {
+        if (away) h.fatal("Couldn't reach your provider.", 'unreachable')
+        else h.fatal('The stream keeps dropping. Gave up after 12 reconnects.')
+        return
+      }
       h.reconnecting(retries)
       // One that was playing is asked again as soon as a provider may be (see REST_MS): viewers have a few
       // seconds in hand, no more
