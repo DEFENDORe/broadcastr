@@ -9,6 +9,7 @@ import { isCalm, seenSlow } from '../lib/light'
 import { SlowScreen } from '../lib/slowScreen'
 import { partOfWay } from './ease'
 import { toast } from '../app/state'
+import { tellPage } from '../app/tells'
 
 interface Trip {
   left: number
@@ -64,6 +65,7 @@ function step (now: number) {
   }
   frame = trips.size ? requestAnimationFrame(step) : 0
   if (!frame && screen.end() && seenSlow()) {
+    tellPage('is slow at drawing', 'simple graphics are on from now on')
     toast('This device is slow at drawing, so animations are off now. You can change that in Settings → General.')
   }
 }

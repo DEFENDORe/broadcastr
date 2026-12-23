@@ -24,6 +24,7 @@ import type { MediaLibrary } from '../../library/library'
 import type { MediaServers } from '../../library/servers'
 import type { Outputs } from '../outputs'
 import type { Devices } from '../../data/devices'
+import type { PlayLog } from '../../data/playLog'
 import type { Remotes } from '../../data/remotes'
 import type { Backups } from '../../backup/backups'
 import type { Updates } from '../../data/updates'
@@ -44,6 +45,7 @@ export interface Services {
   meta: Meta
   sports: Sports
   tuners: Tuners
+  playLog: PlayLog
   vod: Vod
   recorder: Recorder
   system: SystemStats

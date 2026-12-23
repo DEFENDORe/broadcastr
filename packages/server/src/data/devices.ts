@@ -38,6 +38,9 @@ interface About {
   /** What it can show and play beyond what every browser can: "HEVC", "Dolby" */
   can?: string[]
   ip?: string
+  /** Its browser and that one's version: an Android TV app's is as old as the TV's system */
+  browser?: string
+  cores?: number
   problems?: { at: number, title: string, what: string }[]
 }
 interface Row {
@@ -187,7 +190,9 @@ export class Devices {
   }
 
   /** What the page knows about the device and the server can't see */
-  describe (id: string | undefined, b: { screen?: unknown, model?: unknown, can?: unknown, touch?: unknown }) {
+  describe (id: string | undefined, b: {
+    screen?: unknown, model?: unknown, can?: unknown, touch?: unknown, cores?: unknown, light?: unknown
+  }, agent = '') {
     const k = id ? this.find(id) : undefined
     if (!k) return
     const can = Array.isArray(b.can) ? b.can.slice(0, 12).map((x) => clean(x, 20)).filter(Boolean) : undefined
@@ -197,7 +202,18 @@ export class Devices {
       k.about.os = 'iPad'
       k.about.kind = 'tablet'
     }
+    k.about.browser = /(?:Chrome|CriOS|Firefox|FxiOS|Version)\/[\d.]+/.exec(agent)?.[0].replace('Version', 'Safari')
+    k.about.cores = Math.min(Math.max(0, Math.round(Number(b.cores) || 0)), 1024) || undefined
     k.dirty = true
+    this.app.log('info', `app opened: ${this.about(id!)}${b.light ? ', with simple graphics' : ''}`)
+  }
+
+  /** What it is, for finding a fault: nothing about whose it is */
+  about (id: string) {
+    const a = this.find(id)?.about
+    if (!a) return 'a device that has gone'
+    const what = [a.model, a.app, a.version, a.os !== a.app && a.os].filter(Boolean).join(' ')
+    return [what, a.browser, a.screen, a.cores && `${a.cores} cores`].filter(Boolean).join(', ')
   }
 
   /** What it is called and what it is, in short */

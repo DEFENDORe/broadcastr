@@ -1,7 +1,7 @@
 // The server's shared state: database, settings, events, and the services built on them.
 // Services get the App and talk to each other through it.
 
-import { mkdirSync, existsSync, statSync, renameSync, appendFileSync } from 'node:fs'
+import { mkdirSync, existsSync, statSync, renameSync, appendFileSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type { Source } from '@broadcastr/core/types'
 import type { Db } from './db/sqlite'
@@ -18,6 +18,8 @@ export const VERSION = '0.1.0'
 
 /** The log starts a new file beyond this (bytes); one old one is kept */
 const LONGEST_LOG = 5 * 1024 * 1024
+/** The last line of a server that was stopped as it should be: without it, it crashed or the computer went off */
+export const STOPPED = 'broadcastr stopped'
 
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string) => void
 
@@ -81,9 +83,13 @@ export class App {
     // Every message also goes to an in-memory list (Activity → Server log) and logs/server.log
     this.logFile = join(this.paths.data, 'logs', 'server.log')
     let logged = 0
+    let broke = false
     try {
       mkdirSync(dirname(this.logFile), { recursive: true })
       if (existsSync(this.logFile)) logged = statSync(this.logFile).size
+      const before = logged ? readFileSync(this.logFile, 'utf8') : ''
+      // (one from before this was written down says nothing about it)
+      broke = before.includes(STOPPED) && before.lastIndexOf(STOPPED) < before.lastIndexOf(' listening on ')
     } catch { /* logging must never stop the server */ }
     this.log = (level, msg) => {
       const entry = { t: Date.now(), level, msg }
@@ -98,6 +104,7 @@ export class App {
       } catch { /* ignore */ }
       out(level, msg)
     }
+    if (broke) this.log('warn', 'the server was not stopped the last time: it crashed, or the computer was switched off')
     const { db, notice } = openDatabase(this.paths, this.log)
     this.db = db
     this.notice = notice

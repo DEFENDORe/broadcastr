@@ -39,6 +39,17 @@ export function LogViewer () {
         <h3>Server log</h3>
         <div className="row" style={{ margin: 0 }}>
           {canUseFiles && (
+            <a
+              className="btn small"
+              href="/api/admin/report"
+              download
+              title="The log and how the server is doing, without names, addresses and titles: for a bug report"
+            >
+              <Icon name="download" size={14} />
+              Problem report
+            </a>
+          )}
+          {canUseFiles && (
             <a className="btn ghost small" href="/api/admin/logs/download" download>
               <Icon name="download" size={14} />
               Download log
@@ -56,6 +67,12 @@ export function LogViewer () {
           )}
         </div>
       </div>
+      {canUseFiles && (
+        <p className="muted small">
+          For a bug report, use the problem report: names, addresses and what was watched are taken out of it. It can
+          miss some, so read it before you share it. The log itself has all of them.
+        </p>
+      )}
       {open && (
         <div className="log-viewer">
           <div className="log-tools">

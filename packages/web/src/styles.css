@@ -3214,3 +3214,8 @@ html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(
 .pc-loading { position: relative; }
 .pc-words { position: absolute; top: 100%; left: 50%; width: max-content; max-width: 78vw; max-width: 80cqw; margin-top: 6px; transform: translateX(-50%); color: #fff; font-size: 15px; font-size: clamp(11px, 2cqw, 22px); line-height: 1.4; text-align: center; text-shadow: 0 1px 6px #000c; }
 .zap .pc-words { margin-top: 18px; }
+
+/* How playing went (views/activity/PlaysTable.tsx) */
+.plays-table { overflow-x: auto; }
+.plays-table :is(th, td) { white-space: nowrap; }
+.plays-table .bad { color: var(--warn); font-weight: 600; }

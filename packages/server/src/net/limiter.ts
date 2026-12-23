@@ -63,8 +63,9 @@ interface Waiter {
   resolve: (s: Slot) => void
   reject: (e: Error) => void
   timer: ReturnType<typeof setTimeout>
+  since: number
 }
-interface Held { label: string, kind: SlotKind, login: number }
+interface Held { label: string, kind: SlotKind, login: number, since: number }
 
 /** Providers count a closed connection a little longer; a freed slot is held back briefly.
  *  Some need longer than others: when one refuses a connection opened right after another closed,
@@ -94,6 +95,8 @@ const CHANNEL_AGAIN = [1500, 2500, 4000, 10_000, 20_000, 30_000]
 const PICKED_MS = 10_000
 /** How a provider was sending lately is how it sends, for this long */
 const LAG_KEPT_MS = 600_000
+/** Waiting longer than this for one of the streams is worth a line in the log (ms) */
+const LONG_WAIT_MS = 3000
 /** "Right after another closed": within this long of a connection to the source ending */
 const RECENT_MS = 15_000
 
@@ -148,6 +151,10 @@ export class ConnectionLimiter {
     for (const h of held) if (h.login === login) n++
     return n
   }
+
+  /** The connections open on a source, and since when: one that nobody plays any more shows by its age */
+  held (sourceId: string): readonly Held[] { return [...(this.open.get(sourceId) ?? [])] }
+  waitingFor (sourceId: string) { return this.waiting.filter((w) => w.sourceId === sourceId).length }
 
   users (sourceId: string) { return [...(this.open.get(sourceId) ?? [])].map((k) => k.label) }
 
@@ -346,7 +353,7 @@ export class ConnectionLimiter {
   }
 
   private take (sourceId: string, login: number, label: string, kind: SlotKind = 'other'): Slot {
-    const key: Held = { label, kind, login }
+    const key: Held = { label, kind, login, since: Date.now() }
     const set = this.open.get(sourceId) ?? new Set()
     set.add(key)
     this.open.set(sourceId, set)
@@ -399,6 +406,8 @@ export class ConnectionLimiter {
       if (login === undefined) { before.add(w.sourceId); continue }
       this.waiting.splice(i--, 1)
       clearTimeout(w.timer)
+      const waited = Date.now() - w.since
+      if (waited > LONG_WAIT_MS) this.onNote(w.sourceId, `had no stream free for ${w.label} for ${(waited / 1000).toFixed(1)} s`)
       w.resolve(this.take(w.sourceId, login, w.label, w.kind))
     }
     // Someone held up only by a pause (which may have grown since they started waiting) is
@@ -453,11 +462,14 @@ export class ConnectionLimiter {
         label,
         kind,
         soon,
+        since: Date.now(),
         resolve,
         reject,
         timer: setTimeout(() => {
           const i = this.waiting.indexOf(w)
           if (i >= 0) this.waiting.splice(i, 1)
+          const by = this.held(sourceId).map((h) => `${h.label}, for ${Math.round((Date.now() - h.since) / 1000)} s`)
+          this.onNote(sourceId, `had no stream for ${label}. In use by: ${by.join('; ') || 'nobody here any more'}`)
           reject(this.limitError(sourceId, limit))
         }, opts.recording ? (opts.timeout ?? 30_000) : Math.min(opts.timeout ?? 6000, 6000)),
       }

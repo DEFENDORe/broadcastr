@@ -12,7 +12,7 @@ import { gzipSync } from 'node:zlib'
 import { join, normalize, resolve, extname, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
-import { App, VERSION } from './app'
+import { App, STOPPED, VERSION } from './app'
 import { DEFAULT_PORT, type ServerOptions, type ServerSettings } from './config'
 import { makeCtx, sendError, HttpError, setHttpErrorLog, pipeFile } from './http/router'
 import { Catalog } from './data/catalog'
@@ -39,6 +39,7 @@ import { Skips } from './stream/skips'
 import { Notifier } from './data/notify'
 import { Updates } from './data/updates'
 import { Devices } from './data/devices'
+import { PlayLog } from './data/playLog'
 import { Remotes } from './data/remotes'
 import { Backups } from './backup/backups'
 import { HlsSessions } from './stream/hls'
@@ -100,6 +101,11 @@ function defaultWebDir () {
 
 export async function startServer (opts: ServerOptions = {}): Promise<RunningServer> {
   const app = new App(opts)
+  // A fault nobody caught belongs in the log people can look at, not only in the terminal. (The program that started
+  // this server decides whether to go on: main.ts, the desktop app's server-host.ts.)
+  const unexpected = (e: unknown) => app.log('error', `unexpected: ${e instanceof Error ? e.stack ?? e.message : e}`)
+  process.on('uncaughtExceptionMonitor', unexpected)
+  process.on('unhandledRejection', unexpected)
   setFfLog((level, msg) => app.log(level, msg))
   setHttpErrorLog((msg) => app.log('error', 'request failed: ' + msg))
   const findFfmpeg = () => {
@@ -218,6 +224,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     if (tmdbOn(st) && (!tmdbOn(before) || tmdbKey(st) !== tmdbKey(before))) queueAllLibraries()
   })
   const devices = new Devices(app)
+  const playLog = new PlayLog(app)
   devices.watching = () => [
     ...tuners.onDevices(),
     ...[...vod.sessions.values()].filter((x) => x.open > 0).map((x) => ({
@@ -243,7 +250,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const updates = new Updates(app)
   const router = routes(app, {
     catalog, queries, userdata, meta, sports, tuners, vod, recorder, scheduler, library, servers,
-    images, outputs, parental, joins, myGroups, hls, system, devices, remotes, backups, notifier, updates, newEpisodes,
+    images, outputs, parental, joins, myGroups, hls, system, devices, playLog, remotes,
+    backups, notifier, updates, newEpisodes,
   })
 
   const webDir = resolve(opts.webDir || defaultWebDir())
@@ -314,7 +322,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const server = http.createServer((req, res) => {
     // Nothing a request does may take the server down (a malformed address used to)
     handle(req, res).catch((e) => {
-      app.log('error', `request failed: ${req.method} ${req.url}: ${e instanceof Error ? e.message : e}`)
+      app.log('error', `request failed: ${req.method} ${req.url?.split('?')[0]}: ${e instanceof Error ? e.message : e}`)
       try {
         if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' })
         res.end('Bad request')
@@ -439,6 +447,9 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   }
 
   const close = async () => {
+    app.log('info', STOPPED)
+    process.off('uncaughtExceptionMonitor', unexpected)
+    process.off('unhandledRejection', unexpected)
     discovery(false)
     outputs.hdhr.discovery(false, 0)
     updates.close()

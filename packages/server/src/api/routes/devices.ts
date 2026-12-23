@@ -9,7 +9,7 @@ export function deviceRoutes ({ r, app, s, me, isAdmin }: Api) {
   r.get('/api/devices', (ctx) => ctx.json(s.devices.list(who(ctx), ctx.device)))
   // The page telling what the server can't see: its screen, and what it can play
   r.post('/api/devices/me', async (ctx) => {
-    s.devices.describe(ctx.device, await ctx.body())
+    s.devices.describe(ctx.device, await ctx.body(), String(ctx.req.headers['user-agent'] ?? ''))
     return ctx.json({ ok: true })
   })
   r.patch('/api/devices/:id', async (ctx) => {

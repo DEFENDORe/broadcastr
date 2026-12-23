@@ -2,6 +2,7 @@
 
 import { clientCaps } from '../player/caps'
 import { shell, tvScreen } from '../shell/shell'
+import { isLight } from '../lib/light'
 
 const NAMES: Record<string, string> = {
   hevc: 'HEVC',
@@ -23,6 +24,8 @@ export function describeDevice () {
     screen: `${width} × ${height}`,
     model: shell?.model,
     touch: navigator.maxTouchPoints,
+    cores: navigator.hardwareConcurrency,
+    light: isLight(),
     can: [...caps.video, ...caps.audio].map((c) => NAMES[c]).filter(Boolean),
   }
 }

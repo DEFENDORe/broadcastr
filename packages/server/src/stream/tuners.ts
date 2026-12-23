@@ -209,7 +209,10 @@ export class Tuners {
         const sl = this.slots.get(tt.id)
         if (sl) { sl.release(); this.slots.delete(tt.id) }
         this.app.events.send({ type: 'tuners' })
-        this.app.log('info', `tuner closed: ${tt.label}${tt.error ? ' — ' + tt.error : ''}`)
+        const s = Math.round((Date.now() - tt.started) / 1000)
+        const came = tt.firstDataAt ? `first data after ${((tt.firstDataAt - tt.started) / 1000).toFixed(1)} s` : 'nothing came'
+        const again = tt.reconnects ? `, ${tt.reconnects} reconnects` : ''
+        this.app.log('info', `tuner closed: ${tt.label} after ${s} s (${came}${again})${tt.error ? ' — ' + tt.error : ''}`)
       },
     }
     let t: Tuner

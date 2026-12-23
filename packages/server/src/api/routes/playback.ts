@@ -1,6 +1,7 @@
 // Playing things: what Play answers with (the plan), what a player says went wrong, and the files and streams of films,
 // episodes and what is passed on from a provider.
 
+import { noteWords, readNote } from '../../data/playLog'
 import { randomBytes } from 'node:crypto'
 import type { ClientCaps, PlayPlan } from '@broadcastr/core/play'
 import { HttpError } from '../../http/router'
@@ -162,6 +163,37 @@ export function playbackRoutes (api: Api) {
     return ctx.json({ ready: await s.vod.lookAhead(s.vod.item(kind, id), page.signal) })
   })
 
+  const text = (x: unknown, n: number) =>
+    String(x ?? '').replace(/https?:\/\/\S+/g, '<address>').replace(/[\x00-\x1f]+/g, ' ').slice(0, n)
+  const titleOf = (kind: string | undefined, id: string) => {
+    try {
+      return kind === 'live' || kind === 'catchup' ? s.queries.channel(id)?.name ?? ''
+        : kind === 'recording' ? s.recorder.get(id)?.title ?? ''
+        : s.vod.item(kind as VodKind, id).title
+    } catch { return '' /* gone meanwhile */ }
+  }
+
+  /** A player saying how what it played went (web/src/player/diary.ts): for the log, and for counting */
+  r.post('/api/play/diary', async (ctx) => {
+    const b = await ctx.body<Record<string, unknown>>()
+    const note = readNote(b, text)
+    if (!note) throw new HttpError(400, 'What was played?')
+    // (somebody who runs through the channels, or a page gone wrong, must not fill the log)
+    const minute = Math.floor(Date.now() / 60_000)
+    const key = `diary ${ctx.device}`
+    const n = problemsTold.get(key)?.minute === minute ? problemsTold.get(key)!.n + 1 : 1
+    problemsTold.set(key, { minute, n })
+    if (n > 40) return ctx.json({ ok: false })
+    s.playLog.add({ ...note, device: ctx.device })
+    const words = noteWords(note)
+    if (words) {
+      const on = (ctx.device && s.devices.brief(ctx.device)?.name) || 'a device'
+      const bad = note.what === 'stuck' || !!note.error || (note.what === 'ended' && note.start === undefined)
+      app.log(bad ? 'warn' : 'info', `played on ${on}: ${titleOf(note.kind, text(b.id, 200)) || 'something'}: ${words}`)
+    }
+    return ctx.json({ ok: true })
+  })
+
   /**
    * A player saying what went wrong where it is. It deals with it itself; this is for the log (the
    * server can't see a TV stand still), and it answers with what the server knows about the cause.
@@ -176,16 +208,8 @@ export function playbackRoutes (api: Api) {
       how?: string
     }>()
     const u = me(ctx)
-    const text = (x: unknown, n: number) =>
-      String(x ?? '').replace(/https?:\/\/\S+/g, '<address>').replace(/[\x00-\x1f]+/g, ' ').slice(0, n)
     const id = String(b.id ?? '')
-    let title = ''
-    try {
-      title = b.kind === 'page' ? 'the app'
-        : b.kind === 'live' || b.kind === 'catchup' ? s.queries.channel(id)?.name ?? ''
-        : b.kind === 'recording' ? s.recorder.get(id)?.title ?? ''
-        : s.vod.item(b.kind as VodKind, id).title
-    } catch { /* gone meanwhile */ }
+    const title = b.kind === 'page' ? 'the app' : titleOf(b.kind, id)
     s.devices.problem(ctx.device, title, `${text(b.what, 60)}${b.detail ? ': ' + text(b.detail, 100) : ''}`)
     // (a player in a bad way must not fill the log)
     const minute = Math.floor(Date.now() / 60_000)

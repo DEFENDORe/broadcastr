@@ -36,5 +36,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: For playback, the lines from Activity → Right now around the time it happened.
+      description: Activity → Logs → Problem report, in a browser or the desktop app. Names, addresses and titles are taken out of it, but it can miss some, so read it first. You can also drag the file in here.
       render: text

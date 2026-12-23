@@ -3,6 +3,8 @@
 import os from 'node:os'
 import { existsSync as fileExists, createReadStream as readStream, statSync as fileStat } from 'node:fs'
 import { VERSION } from '../../app'
+import { sumUp } from '../../data/playLog'
+import { problemReport } from '../../data/report'
 import { keyIncluded } from '../../data/tmdbKey'
 import { HttpError } from '../../http/router'
 import { chipReads } from '../../stream/chip'
@@ -146,6 +148,19 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
       rs.pipe(ctx.res, { end: false })
     }
     next()
+  }, 'admin')
+  // How playing went lately, for each device; and a report to hand on, with what is private taken out of it
+  r.get('/api/admin/playback', (ctx) => ctx.json(sumUp(s.playLog.last(7)).map((p) => ({
+    ...p, device: (p.device && s.devices.brief(p.device)?.name) || 'A device that has gone',
+  }))), 'admin')
+  r.get('/api/admin/report', (ctx) => {
+    const text = problemReport(app, { ...s, limiter: app.limiter })
+    ctx.res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-disposition': `attachment; filename="broadcastr-report-${new Date().toISOString().slice(0, 10)}.txt"`,
+      'cache-control': 'no-store',
+    })
+    ctx.res.end(text)
   }, 'admin')
   // Activity → Server: how the computer is doing. ?since=<time> returns only newer samples.
   r.get('/api/admin/system', (ctx) => {

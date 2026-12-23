@@ -24,6 +24,7 @@ import { fmtTime } from '@broadcastr/core/lib/util'
 import { NowPanel } from './activity/NowPanel'
 import { RecentJobs } from './activity/FfmpegJobs'
 import { LogViewer } from './activity/LogViewer'
+import { PlaysTable } from './activity/PlaysTable'
 import { ServerTab, Vitals } from './activity/ServerTab'
 import { DevicesTab } from './activity/DevicesTab'
 
@@ -111,7 +112,7 @@ export function ActivityView () {
         {shown === 'devices' && <DevicesTab />}
         {shown === 'server' && <ServerTab />}
         {shown === 'history' && <History />}
-        {shown === 'logs' && <><LogViewer /><RecentJobs /></>}
+        {shown === 'logs' && <><PlaysTable /><LogViewer /><RecentJobs /></>}
       </div>
     </div>
   )
