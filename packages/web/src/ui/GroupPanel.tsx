@@ -4,7 +4,6 @@
 import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSticky } from '../lib/hooks'
-import { useIsAdmin } from '../app/state'
 import { ALL_OF } from '@broadcastr/core/prefs'
 import { Icon } from './Icon'
 import { LOCKED_TIP } from './tips'
@@ -30,19 +29,13 @@ export interface GroupEntry {
   hidden?: boolean
   /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
   sub?: boolean
-  /** Not a group but something to do in the list ("Edit groups…") */
-  action?: boolean
 }
 
-/**
- * The list as somebody is to see it: what there is to do in it (the way to the Guide Manager) is an admin's, and a
- * heading with nothing under it is left out
- */
-function listedFor (groups: GroupEntry[], admin: boolean): GroupEntry[] {
-  const kept = admin ? groups : groups.filter((g) => !g.action)
-  return kept.filter((g, i) => {
+/** The list as somebody is to see it: a heading with nothing under it is left out */
+function listed (groups: GroupEntry[]): GroupEntry[] {
+  return groups.filter((g, i) => {
     if (!g.heading) return true
-    const next = kept.slice(i + 1).find((x) => !(x.heading && x.sub && !g.sub))
+    const next = groups.slice(i + 1).find((x) => !(x.heading && x.sub && !g.sub))
     return !!next && !next.heading
   })
 }
@@ -68,24 +61,21 @@ interface Props {
   sought?: number
   /** … and the group that was looked for, which becomes the selected one a moment later */
   soughtKey?: string | null
-  /** One of the things to do in the list was chosen */
-  onAction?: (key: string) => void
   /** The list is on its way: nothing is said of there being none */
   loading?: boolean
 }
 
 export const GroupPanel = memo(function GroupPanel (
-  { groups: all, selected, onSelect, title, open, onClose, sought = 0, soughtKey, onAction, loading }: Props
+  { groups: all, selected, onSelect, title, open, onClose, sought = 0, soughtKey, loading }: Props
 ) {
-  const admin = useIsAdmin()
-  const groups = useMemo(() => listedFor(all, admin), [all, admin])
+  const groups = useMemo(() => listed(all), [all])
   const [q, setQ] = useState('')
   // The headings whose groups are folded away: kept on the device, for each list by itself
   const [folded, setFolded] = useSticky<string[]>(`groups.folded.${title}`, [], true)
   const fold = (key: string) => setFolded((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key]))
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
-    if (s) return groups.filter((g) => !g.heading && !g.action && g.name.toLowerCase().includes(s))
+    if (s) return groups.filter((g) => !g.heading && g.name.toLowerCase().includes(s))
     const out: GroupEntry[] = []
     // (a heading under another goes with it, and folds what is its own)
     let shut = false
@@ -131,7 +121,7 @@ export const GroupPanel = memo(function GroupPanel (
     const at = document.activeElement
     const inList = !!parent.current?.contains(at)
     if (!inList && !quick) { enterPage('groups'); return }
-    const real = filtered.filter((g) => !g.heading && !g.action)
+    const real = filtered.filter((g) => !g.heading)
     const from = (inList && !quick && (at as HTMLElement).dataset.navId) || selected
     const next = stepTo(real, real.findIndex((g) => g.key === from), by)
     if (!next) return
@@ -230,21 +220,6 @@ export const GroupPanel = memo(function GroupPanel (
                 >
                   <span className="group-heading-name">{g.name}</span>
                   <Icon name={shut ? 'right' : 'down'} size={14} />
-                </button>
-              )
-            }
-            if (g.action) {
-              return (
-                <button
-                  key={g.key}
-                  className="group-item group-action"
-                  data-nav
-                  data-nav-id={g.key}
-                  style={{ transform: `translateY(${vi.start}px)`, height: vi.size }}
-                  onClick={() => onAction?.(g.key)}
-                >
-                  {g.icon && <Icon name={g.icon} size={16} />}
-                  <span className="group-name">{g.name}</span>
                 </button>
               )
             }

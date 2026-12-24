@@ -1294,10 +1294,11 @@ test('a list of titles has each copy by its id alone, and plots only when asked 
 
 test('groups of your own: made, filled, listed under a heading of theirs, renamed, backed up, removed', async () => {
   const groups = (kind) => api('GET', '/api/groups?kind=' + kind)
-  // There is always the way to make one, under the heading
+  // Their heading is there, and nothing in the list but groups (they are made in Settings → Guide Manager)
   let live = await groups('live')
   let at = live.findIndex((g) => g.key === 'h:my')
-  assert.deepEqual([live[at].name, live[at + 1].name, live[at + 1].action], ['Custom groups', 'Guide Manager…', true])
+  assert.equal(live[at].name, 'Custom groups')
+  assert.ok(!live.some((g) => g.key === 'my:manage'))
   const channels = await api('GET', '/api/channels?group=all')
   const [a, b] = [channels[2], channels[0]]
   const { id } = await api('POST', '/api/mygroups', { kind: 'live', name: '  Late   night ', items: [a.id] })
@@ -1305,8 +1306,8 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   live = await groups('live')
   at = live.findIndex((g) => g.key === 'h:my')
   assert.deepEqual(
-    live.slice(at + 1, at + 3).map((g) => [g.key, g.name, g.count, g.action]),
-    [['my:' + id, 'Late night', 2, undefined], ['my:manage', 'Guide Manager…', undefined, true]],
+    [live[at + 1].key, live[at + 1].name, live[at + 1].count],
+    ['my:' + id, 'Late night', 2],
     'what is no longer there is not counted'
   )
   // It lists what was put in it, in that order, and says which groups a channel is in

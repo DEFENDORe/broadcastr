@@ -208,8 +208,6 @@ test('lists in an order of one’s own: the channels of a group, Favourites, and
   const keys = (await groups()).map((x) => x.key)
   await call('/api/order', { list: 'groups:live', ids: [...keys].reverse() })
   assert.deepEqual((await groups()).map((x) => x.name), [...had].reverse())
-  // (the list has the way to it, which other apps are not offered as a category)
-  assert.ok((await call('/api/groups?kind=live')).some((x) => x.action && x.key === 'my:manage'))
 
   // Back to the provider's: a list by itself, or all the lists of channels at once
   await call('/api/order', { list: 'groups:live', ids: [] })

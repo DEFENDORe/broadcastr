@@ -2888,8 +2888,6 @@ button.group-heading { justify-content: space-between; align-items: flex-end; ga
 button.group-heading .icon { flex: none; opacity: .65; margin-bottom: -1px; }
 button.group-heading:hover { color: var(--text); }
 .group-heading-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.group-action { color: var(--muted); font-style: normal; }
-.group-action .group-name { opacity: .9; }
 :is(html.keys, html.gamepad) .group-heading:focus { background: var(--lit); color: var(--text); }
 
 /* ---- Your own groups: the dialogs ---- */
@@ -3317,4 +3315,103 @@ html.couch .group-heading.sub { padding-left: 32px; }
 @media (max-width: 700px) {
   .gmg-list .arr-row { flex-wrap: wrap; }
   .gmg-list .arr-name { flex-basis: calc(100% - 40px); }
+}
+
+/* A line of a list that is put in order has a handle for the mouse (views/groups/dragLine.ts). Not for a
+   finger, whose drag scrolls the list, nor in the TV layout: both have the buttons. */
+.arr-grip { display: none; flex: none; width: 22px; height: 28px; align-items: center; justify-content: center; color: var(--muted); cursor: grab; border-radius: 6px; }
+.arr-grip:hover { color: var(--text); background: var(--panel2); }
+@media (hover: hover) and (pointer: fine) { .arr-grip { display: flex; } }
+html.couch .arr-grip { display: none; }
+.arr-row.dragged { background: var(--panel2); box-shadow: 0 0 0 1px var(--accent) inset; border-radius: 8px; position: relative; z-index: 1; }
+.arr-row.dragged .arr-grip { color: var(--accent); }
+html.dragging-line, html.dragging-line * { cursor: grabbing !important; user-select: none !important; }
+.arr-hint { display: none; }
+@media (hover: hover) and (pointer: fine) { html:not(.couch) .arr-hint { display: inline; } }
+
+/* What TMDB knows of a programme that is on TV (views/programme/OnTv.tsx): a poster beside what the guide says,
+   a line of facts, who is in it. None of it takes the focus. */
+.ontv-poster { display: block; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--panel2); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.ontv-facts { color: var(--text); font-size: 13px; font-weight: 600; margin: 2px 0 6px; }
+.ontv-with { color: var(--muted); font-size: 13px; margin: 6px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ontv-more { margin-top: 12px; }
+.ontv-cast { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+.ontv-person { width: 68px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; font-size: 11px; line-height: 1.25; }
+.ontv-person b { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ontv-person small { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.ontv-photo { width: 52px; height: 52px; border-radius: 50%; overflow: hidden; background: var(--panel2); display: grid; place-items: center; font-weight: 700; color: var(--muted); font-size: 15px; }
+.ontv-photo img { width: 100%; height: 100%; object-fit: cover; }
+.ontv-credit { margin: 8px 0 0; font-size: 10.5px; line-height: 1.35; opacity: .8; }
+.ontv-credit img { width: 62px; height: auto; }
+/* (beside the hero's text: the text keeps its lines, the poster the height there is) */
+.hero-info.with-poster { position: relative; padding-left: 112px; }
+.hero-info.with-poster > .hero-poster { position: absolute; left: 0; top: 0; width: 98px; }
+.hero > .hero-info.with-poster { min-height: 150px; }
+@media (max-height: 760px), (max-width: 900px) {
+  .hero-info.with-poster { padding-left: 0; min-height: 0; }
+  .hero-info.with-poster > .hero-poster { display: none; }
+}
+html.couch .hero-info.with-poster { padding-left: 124px; }
+html.couch .hero-info.with-poster > .hero-poster { width: 108px; top: 50%; transform: translateY(-50%); }
+html.couch .ontv-facts { font-size: 15px; }
+html.couch .ontv-with { font-size: 14px; }
+.pmenu-head.with-poster { position: relative; }
+.pmenu-head.with-poster > .pmenu-poster { float: right; width: 78px; margin: 26px 0 8px 12px; }
+.pmenu-head .ontv-facts { font-size: 12.5px; margin: 6px 0 0; }
+.pmenu-head .ontv-more { clear: both; }
+.sheet-head.with-poster > .sheet-poster { float: right; width: 120px; margin: 0 0 10px 22px; }
+.sheet-head .ontv-facts { font-size: 15px; margin: 8px 0 0; }
+.sheet-head .ontv-more { clear: both; }
+html.couch .ontv-cast { overflow: hidden; }
+html.couch .ontv-person { width: 84px; font-size: 13px; }
+html.couch .ontv-photo { width: 64px; height: 64px; }
+.sheet-head .tmdb-notice span, .sheet-head p.ontv-credit { font-size: 11px; -webkit-line-clamp: unset; display: flex; }
+.sheet-head.with-poster > .sheet-poster { margin-top: 24px; }
+/* (on a small screen the sheet keeps its room for what can be done) */
+@media (max-height: 640px) { .sheet-head .ontv-cast { display: none; } .sheet-head.with-poster > .sheet-poster { width: 84px; } }
+
+/* The colour of a programme the guide's left edge cuts through stays in view with its title: there the bar is
+   drawn on the text that sticks to that edge, not on the box whose own left side has scrolled away. */
+.g-prog.cut[class*='genre-']::before { content: none; }
+.g-prog.cut[class*='genre-'] > .g-prog-in::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--gc); opacity: .85; }
+
+/* A programme with TMDB's details at the top of Live TV: the poster as tall as the panel, a wide picture faded
+   behind the text, the facts as small marks and the cast as faces with names. */
+.ontv-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-weight: 600; }
+.ontv-vote { display: inline-flex; align-items: center; gap: 4px; }
+.ontv-vote .icon { color: #f5c518; }
+.ontv-cert { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--text) 45%, transparent); border-radius: 4px; font-size: .88em; line-height: 1.5; }
+.ontv-genre { padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); font-weight: 500; font-size: .92em; }
+.ontv-people { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; max-height: 32px; overflow: hidden; }
+.ontv-people > span { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 3px; border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ontv-people img, .ontv-people i { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex: none; background: var(--panel2); display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); }
+.ontv-backdrop { position: absolute; top: 0; right: 0; bottom: 0; width: min(78%, 900px); border-radius: 12px; z-index: -1; background-size: cover; background-position: center 22%; opacity: .3; pointer-events: none; -webkit-mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent, #000 45%); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent, #000 45%); mask-composite: intersect; }
+[data-theme="light"] .ontv-backdrop { opacity: .2; }
+html.light .ontv-backdrop { display: none; }
+.hero > .hero-info { position: relative; isolation: isolate; }
+.hero-info.with-poster { --ph: min(calc(var(--hero-h, clamp(210px, 36vh, 400px)) - 28px), 330px); padding-left: calc(var(--ph) * 2 / 3 + 20px); min-height: 0; }
+.hero > .hero-info.with-poster { min-height: 0; }
+.hero-info.with-poster > .hero-poster { position: absolute; left: 0; top: 0; width: calc(var(--ph) * 2 / 3); height: auto; max-height: 100%; border-radius: 10px; }
+.hero-info .ontv-facts { font-size: 13.5px; margin: 0 0 10px; }
+.hero-info.with-poster .hero-desc, .hero-info .ontv-backdrop ~ .hero-desc { color: color-mix(in srgb, var(--text) 78%, transparent); }
+@media (max-height: 760px), (max-width: 900px) {
+  .hero-info.with-poster { padding-left: calc(var(--ph) * 2 / 3 + 16px); }
+  .hero-info.with-poster > .hero-poster { display: block; }
+  .hero-info .ontv-facts { margin-bottom: 4px; font-size: 12.5px; }
+  .hero-info .ontv-people { display: none; }
+}
+@media (max-width: 900px) {
+  .hero-info.with-poster { padding-left: 0; }
+  .hero-info.with-poster > .hero-poster, .hero-info .ontv-backdrop { display: none; }
+}
+html.couch .hero-info.with-poster { --ph: 188px; padding-left: calc(var(--ph) * 2 / 3 + 22px); }
+html.couch .hero.no-player .hero-info.with-poster { --ph: 144px; }
+html.couch .hero-info.with-poster > .hero-poster { width: calc(var(--ph) * 2 / 3); top: 0; transform: none; }
+html.couch .hero-info .ontv-facts { font-size: 14.5px; margin-bottom: 6px; }
+html.couch .hero-info .ontv-people { display: none; }
+.pmenu-head .ontv-facts, .sheet-head .ontv-facts { font-weight: 600; }
+/* (a narrow window leaves the text little room beside the picture: a smaller poster, and no kinds) */
+@media (max-width: 1250px) {
+  html:not(.couch) .hero-info.with-poster { --ph: 150px; padding-left: calc(var(--ph) * 2 / 3 + 14px); }
+  html:not(.couch) .hero-info .ontv-genre { display: none; }
 }

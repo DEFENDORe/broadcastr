@@ -21,6 +21,14 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
     if (!item) throw new HttpError(404, 'Not found')
     return ctx.json(await s.meta.details(kind, item, ctx.query.get('region') || 'US'))
   })
+  // What TMDB knows of a programme that is on TV (data/onTv.ts): asked when somebody looks at one
+  r.get('/api/tmdb/programme', async (ctx) => {
+    const title = (ctx.query.get('title') ?? '').trim().slice(0, 200)
+    const minutes = Math.max(0, Math.min(24 * 60, Number(ctx.query.get('minutes')) || 0))
+    if (!title) return ctx.json(null)
+    const region = (ctx.query.get('region') || 'US').slice(0, 2)
+    return ctx.json(await s.onTv.about(title, minutes, region, new Set(s.catalog.enabledIds())))
+  })
   r.get('/api/tmdb/season', async (ctx) =>
     ctx.json(await s.meta.seasonInfo(
       ctx.query.get('series') ?? '',

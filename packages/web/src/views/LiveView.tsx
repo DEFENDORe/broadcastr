@@ -8,7 +8,7 @@ import { useAsync, useDataVersion, useEpgVersion, useNow, useMediaQuery, useStic
 import { useApp, useSettings, toast } from '../app/state'
 import { Guide, type GuideHandle } from '../guide/Guide'
 import type { Block } from '../guide/blocks'
-import { openSettings } from '../app/nav'
+import { openDialog } from '../app/nav'
 import { listIs } from '../player/listGroup'
 import { GuideSkeleton } from '../ui/Skeleton'
 import { GroupPanel } from '../ui/GroupPanel'
@@ -28,6 +28,7 @@ import { backend } from '../backend'
 import { useStore } from '../lib/store'
 import { openProgrammeMenu } from './programme/ProgrammeMenu'
 import { ProgrammeActions, GameBadge } from './programme/ProgrammeActions'
+import { OnTvBackdrop, OnTvFacts, OnTvPeople, OnTvPoster, useOnTv } from './programme/OnTv'
 import { openProgramme } from './programme/store'
 import { scheduleIndex } from '../app/scheduler'
 import { useSports } from '../sports/store'
@@ -302,7 +303,6 @@ export function LiveView () {
         sought={reveal.n}
         soughtKey={reveal.groupKey}
         loading={groupsComing && !groups.length}
-        onAction={() => openSettings('channels')}
       />
       <section className="live-main" data-nav-section="main">
         <div className={'hero' + (couch && !tvPlaying ? ' no-player' : '')}>
@@ -339,6 +339,16 @@ export function LiveView () {
             {groupName} <span className="muted">{channels.length.toLocaleString()}</span>
           </h2>
           {couch && tvPlaying ? <Browsing sel={selected} playing={marked} /> : <span className="grow" />}
+          {/* (favourites are a profile's own, so their order is set here and not in the Guide Manager) */}
+          {favIds && favIds.length > 1 && !couch && (
+            <button
+              className="btn ghost small" title="Put your favorites in order"
+              onClick={() => openDialog({ kind: 'arrange', list: 'fav', name: 'Favorites' })}
+            >
+              <Icon name="sort" size={16} />
+              {compact ? '' : 'Arrange'}
+            </button>
+          )}
           {/* (the TV layout only has it while there is sport, or while it is on: it is the way to turn it off) */}
           {sportsOn && (!couch || sportsCount > 0 || sportsOnly) && (
           <button
@@ -494,11 +504,20 @@ function ProgrammeInfo ({ sel, lineup, favIds, tag }: {
       </div>
     )
   }
-  const { ch, block } = sel
+  return <ProgrammeAbout ch={sel.ch} block={sel.block} lineup={lineup} favIds={favIds} tag={tag} now={now} />
+}
+
+function ProgrammeAbout ({ ch, block, lineup, favIds, tag, now }: {
+  ch: Channel, block: Block | null, lineup: Channel[], favIds: string[] | null, tag?: string, now: number
+}) {
   const p = block?.p
   const live = block ? block.start <= now && block.stop > now : false
+  // (a film or a show TMDB knows has its poster beside what the guide says of it)
+  const about = useOnTv(p)
   return (
-    <div className="hero-info" data-nav-group="programme">
+    <div className={'hero-info' + (about?.poster ? ' with-poster' : '')} data-nav-group="programme">
+      <OnTvBackdrop about={about} />
+      <OnTvPoster about={about} className="hero-poster" />
       <div className="hero-ch">
         <Logo src={ch.logo} name={ch.name} />
         <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
@@ -512,7 +531,9 @@ function ProgrammeInfo ({ sel, lineup, favIds, tag }: {
           {' '}<GameBadge epgKey={ch.epgKey} start={p.start} />
         </div>
       )}
-      {p?.desc && <p className="hero-desc">{p.desc}</p>}
+      <OnTvFacts about={about} />
+      {(p?.desc || about?.overview) && <p className="hero-desc">{p?.desc || about?.overview}</p>}
+      <OnTvPeople about={about} />
       <ProgrammeActions ch={ch} block={block} lineup={lineup} favIds={favIds} />
     </div>
   )

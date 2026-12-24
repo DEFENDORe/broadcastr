@@ -97,6 +97,25 @@ export interface Details {
   logo?: string
 }
 
+/** What TMDB knows of a programme that is on TV (data/onTv.ts): enough for its card, not a title's whole page */
+export interface OnTv {
+  tmdbId: number
+  kind: 'movie' | 'series'
+  title: string
+  year?: string
+  poster?: string
+  backdrop?: string
+  tagline?: string
+  overview?: string
+  genres: string[]
+  runtime?: number
+  certification?: string
+  vote?: number
+  cast: CastMember[]
+  /** The same title among the movies or series here, if there is one */
+  here?: string
+}
+
 export interface Person {
   id: number
   name: string

@@ -30,7 +30,7 @@ export class Lists {
     // it is in, and what plays is the same channel
     const have = new Set(list.map((c) => c.id))
     for (const g of this.s.queries.groupsFor(viewer, 'live', true)) {
-      if (!g.key.startsWith(MY_GROUP) || g.action || g.heading) continue
+      if (!g.key.startsWith(MY_GROUP) || g.heading) continue
       for (const c of open(await this.s.queries.channelsFor(viewer, g.key))) {
         if (have.has(c.id)) line(c, g.name)
       }

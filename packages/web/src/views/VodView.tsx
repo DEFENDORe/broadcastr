@@ -11,7 +11,7 @@ import { ContinueGrid } from '../ui/ContinueRow'
 import { TitleGrid, LayoutSwitch, type Layout } from './vod/TitleGrid'
 import { backend } from '../backend'
 import { useStore } from '../lib/store'
-import { useNav, openSettings } from '../app/nav'
+import { useNav } from '../app/nav'
 import type { ContinueItem } from '@broadcastr/core/prefs'
 import { matchStore } from './vod/MatchDialog'
 import { MovieDetail } from './vod/MovieDetail'
@@ -91,7 +91,6 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
         selected={activeKey}
         open={groupsOpen}
         onClose={() => setGroupsOpen(false)}
-        onAction={() => openSettings('channels')}
         loading={categoriesComing && !categories.length}
         onSelect={(k) => {
           setGroupKey(k)

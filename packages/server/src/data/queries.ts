@@ -483,9 +483,7 @@ export class Queries {
     const mine = this.inOrder('groups:' + kind, this.myGroups(kind).map((g) => ({ ...g, id: MY_GROUP + g.id })))
     out.push(
       { key: 'h:my', name: 'Custom groups', heading: true },
-      ...mine.map((g): GroupEntry => ({ key: g.id, name: g.name, count: g.count, icon: 'folder' })),
-      // (the way to where all of this is set up, which the pages show to admins)
-      { key: MY_GROUP + 'manage', name: 'Guide Manager…', icon: 'edit', action: true }
+      ...mine.map((g): GroupEntry => ({ key: g.id, name: g.name, count: g.count, icon: 'folder' }))
     )
     if (own.length) out.push({ key: 'h:own', name: 'Your library', heading: true }, ...own.map(entry))
     const rest = all.filter((g) => !own.includes(g))

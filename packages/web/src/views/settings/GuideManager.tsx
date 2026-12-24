@@ -14,7 +14,7 @@ import { backend } from '../../backend'
 import { Icon } from '../../ui/Icon'
 import { ask } from '../../ui/ask'
 import type { GroupEntry } from '../../ui/GroupPanel'
-import { Moves, useArranged, type Line } from '../groups/Arrange'
+import { Grip, Moves, useArranged, type Line } from '../groups/Arrange'
 import { EachChannel } from './ChannelsManager'
 import { Group, Row, Toggle } from './parts'
 import { useServerSettings } from './ServerPanel'
@@ -90,7 +90,7 @@ function groupLines (groups: GroupEntry[]): GroupLine[] {
   for (const g of groups) {
     if (g.heading) { part = g.key; partName = g.name; continue }
     const custom = g.key.startsWith(MY_GROUP)
-    if (g.action || !(custom || isCategoryKey(g.key))) continue
+    if (!(custom || isCategoryKey(g.key))) continue
     out.push({ id: g.key, name: g.name, count: g.count, hidden: g.hidden, custom, part, partName })
   }
   return out
@@ -108,7 +108,7 @@ function Groups () {
   const [ordered] = useAsync(() => backend.ordered().catch(() => [] as string[]), [version], [] as string[])
   const given = useMemo(() => groupLines(groups), [groups])
   const key = `groups:${kind}`
-  const { lines, box, span, move, reset } = useArranged(key, given)
+  const { lines, box, span, move, reset, grab, dragged } = useArranged(key, given)
   const left = lines.filter((l) => l.hidden).length
   const back = async () => {
     if (await ask('Put the groups back in your provider’s order?', 'Provider’s order')) reset()
@@ -153,7 +153,11 @@ function Groups () {
           return (
             <div key={l.id} className="arr-part">
               {i === from && <h3 className="vd-head">{l.partName}</h3>}
-              <div className={'arr-row' + (l.hidden ? ' off' : '')} data-line={l.id}>
+              <div
+                className={'arr-row' + (l.hidden ? ' off' : '') + (l.id === dragged ? ' dragged' : '')}
+                data-line={l.id}
+              >
+                <Grip id={l.id} grab={grab} />
                 <span className="arr-place">{i - from + 1}</span>
                 <span className="arr-name">
                   {l.name}

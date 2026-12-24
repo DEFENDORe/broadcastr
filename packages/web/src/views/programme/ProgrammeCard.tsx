@@ -6,7 +6,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Channel } from '@broadcastr/core/types'
 import { errMsg } from '@broadcastr/core/lib/util'
-import { openDialog } from '../../app/nav'
+import { openDialog, openTitle } from '../../app/nav'
 import { versionIds } from '../../player/channelGuide'
 import { toast, useApp, useIsAdmin } from '../../app/state'
 import type { Block } from '../../guide/blocks'
@@ -14,6 +14,7 @@ import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
 import { PlayingTag } from '../../ui/PlayingMark'
 import { GameBadge } from './ProgrammeActions'
+import { OnTvCast, OnTvFacts, OnTvPoster, useOnTv } from './OnTv'
 import { programmeStore } from './store'
 import { lockTip, moveFavourite, toggleLock, useProgramme, whenIs } from './useProgramme'
 
@@ -83,10 +84,13 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
   const act = (fn: () => unknown) => () => { onDone(); void go(fn) }
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
+  // (the whole card has what TMDB knows of a film or a show; the short one is a menu, and stays one)
+  const about = useOnTv(whole ? p : null)
 
   return (
     <>
-      <header className="pmenu-head">
+      <header className={'pmenu-head' + (about?.poster ? ' with-poster' : '')}>
+        <OnTvPoster about={about} className="pmenu-poster" />
         <div className="pmenu-ch">
           <Logo src={ch.logo} name={ch.name} />
           <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
@@ -104,9 +108,19 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
         )}
         {through !== null && p && <div className="pmenu-bar"><div style={{ width: through + '%' }} /></div>}
         {whole && <GameBadge epgKey={ch.epgKey} start={p?.start} />}
-        {p?.desc && <p className="pmenu-desc">{p.desc}</p>}
+        <OnTvFacts about={about} />
+        {(p?.desc || about?.overview) && <p className="pmenu-desc">{p?.desc || about?.overview}</p>}
+        <OnTvCast about={about} />
       </header>
       <div className="pmenu-items" role="menu">
+        {about?.here && (
+          <Item
+            icon="library"
+            name={about.kind === 'movie' ? 'In your movies' : 'In your series'}
+            tip={`${about.title} is among your ${about.kind === 'movie' ? 'movies' : 'series'}: open its page`}
+            run={() => { onDone(); openTitle(about.kind, about.here!) }}
+          />
+        )}
         {here && (
           <Item icon="fullscreen" name="Full screen" tip="Show the picture full screen (F)" run={act(a.showPicture)} />
         )}

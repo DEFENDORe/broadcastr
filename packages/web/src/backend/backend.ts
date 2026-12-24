@@ -12,7 +12,7 @@ import {
   DEFAULT_PREFS, type GroupEntry, type ContinueItem, type UserPrefs, type MyGroup, type MyGroupItems,
 } from '@broadcastr/core/prefs'
 import type { Art } from '@broadcastr/core/lib/artInfo'
-import type { Details, Person, EpisodeInfo, Rec } from '@broadcastr/core/lib/tmdb'
+import type { Details, Person, EpisodeInfo, OnTv, Rec } from '@broadcastr/core/lib/tmdb'
 import type { OnNow, ProgrammeHit, SportsData, SportsScores, TmdbStatus } from './types'
 import { api, get, getKept, post, patch, del, q, enc, setAuthLost } from './http'
 import { appStore, settingsStore, bump, toast, type Settings } from '../app/state'
@@ -382,6 +382,11 @@ export class Backend {
   details (kind: 'movie' | 'series', item: Movie | Series) {
     return get<Details
       | null>(`/api/details/${kind}/${ID(item.id)}?${q({ region: (navigator.language.split('-')[1] || 'US').toUpperCase() })}`)
+  }
+  /** What TMDB knows of a programme that is on TV, if it plainly is a film or a show of its */
+  onTv (title: string, minutes: number) {
+    const region = (navigator.language.split('-')[1] || 'US').toUpperCase()
+    return get<OnTv | null>(`/api/tmdb/programme?${q({ title, minutes, region })}`)
   }
   seasonInfo (seriesId: string, tmdbId: number, season: number) {
     return get<Record<number, EpisodeInfo>>(`/api/tmdb/season?${q({ series: seriesId, tmdb: tmdbId, season })}`)

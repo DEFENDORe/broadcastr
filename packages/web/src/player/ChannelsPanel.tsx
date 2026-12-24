@@ -41,7 +41,7 @@ export function ChannelsPanel ({ close }: { close: () => void }) {
   const version = useDataVersion('groups', 'channels', 'favorites')
   const [listed] = useAsync(() => groupsFor('live'), [version], [])
   // (without the names of the sources they are under, or "Edit groups…": those are no groups to step to)
-  const groups = useMemo(() => listed.filter((g) => !g.heading && !g.action), [listed])
+  const groups = useMemo(() => listed.filter((g) => !g.heading), [listed])
   const [key, setKey] = useState<string | null>(null)
   // (which group it opens on is settled once: picking a channel closes it)
   useEffect(() => {

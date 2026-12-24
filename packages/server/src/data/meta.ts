@@ -339,22 +339,49 @@ export class Meta {
       }
       if (!this.on || !art?.tmdbId) return cached ? { ...cached, id: item.id } : null
       try {
-        const append = kind === 'movie'
-          ? 'credits,videos,reviews,release_dates,recommendations,images,external_ids'
-          : 'aggregate_credits,videos,reviews,content_ratings,recommendations,images,external_ids'
-        const raw = await this.slot(
-          () => this.tmdb<any>(`/${type}/${art.tmdbId}`, {
-            append_to_response: append,
-            include_image_language: 'en,null',
-          }),
-          true
-        )
-        const d = parseDetails(item.id, kind, raw, this.img, region)
-        this.cachePut(key, d)
+        const d = await this.fetchDetails(item.id, kind, art.tmdbId, region)
         this.rememberCert(item.id, d.certification)
         return d
       } catch { return cached ? { ...cached, id: item.id } : null }
     })
+  }
+
+  private async fetchDetails (id: string, kind: 'movie' | 'series', tmdbId: number, region: string) {
+    const type = kind === 'movie' ? 'movie' : 'tv'
+    const append = kind === 'movie'
+      ? 'credits,videos,reviews,release_dates,recommendations,images,external_ids'
+      : 'aggregate_credits,videos,reviews,content_ratings,recommendations,images,external_ids'
+    const raw = await this.slot(
+      () => this.tmdb<any>(`/${type}/${tmdbId}`, { // eslint-disable-line @typescript-eslint/no-explicit-any
+        append_to_response: append,
+        include_image_language: 'en,null',
+      }),
+      true
+    )
+    const d = parseDetails(id, kind, raw, this.img, region)
+    this.cachePut(`details:${type}:${tmdbId}`, d)
+    return d
+  }
+
+  /**
+   * The details of a title TMDB has, whether or not it is among the movies and series here (a programme on TV).
+   * They are the ones a copy of it here has, kept in the same place.
+   */
+  byTmdb (kind: 'movie' | 'series', tmdbId: number, region = 'US'): Promise<Details | null> {
+    const key = `details:${kind === 'movie' ? 'movie' : 'tv'}:${tmdbId}`
+    return this.once(key, async () => {
+      const cached = this.cacheGet<Details>(key)
+      if (cached && (Date.now() - cached.at < 30 * DAY || !this.on)) return cached
+      if (!this.on) return null
+      try {
+        return await this.fetchDetails(`tmdb:${kind}:${tmdbId}`, kind, tmdbId, region)
+      } catch { return cached ?? null }
+    })
+  }
+
+  /** One search of TMDB for somebody who is looking at the answer: before the posters fetched in the background */
+  ask<T> (path: string, params: Record<string, string>): Promise<T> {
+    return this.slot(() => this.tmdb<T>(path, params), true)
   }
 
   /** Library items that already have TMDB data, by normalised title (and year): reused for playlist copies */

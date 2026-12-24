@@ -94,8 +94,6 @@ export interface GroupEntry {
   hidden?: boolean
   /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
   sub?: boolean
-  /** Not a group but something to do in the list ("Edit groups…"): it opens something */
-  action?: boolean
 }
 
 /** Start of the key of "All from this provider": the source's id follows */

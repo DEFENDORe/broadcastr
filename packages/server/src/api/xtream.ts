@@ -153,7 +153,7 @@ export class XtreamApi {
   private categories ({ ctx, viewer }: Request, kind: ItemKind) {
     // (the groups an admin made come first, as in the group lists: they are categories like any other here)
     const groups = this.s.queries.groupsFor(viewer, kind, true).filter((g) =>
-      !g.locked && !g.heading && !g.action && (isCategoryKey(g.key) || g.key.startsWith(MY_GROUP)))
+      !g.locked && !g.heading && (isCategoryKey(g.key) || g.key.startsWith(MY_GROUP)))
     return ctx.json(groups.map((g) => ({
       category_id: String(this.category(g.key)),
       category_name: g.sourceName ? `${g.name} (${g.sourceName})` : g.name,

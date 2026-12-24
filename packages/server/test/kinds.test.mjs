@@ -136,6 +136,7 @@ const side = (homeAway, t, score) => ({ homeAway, score, team: {
   id: t.id, displayName: t.name, shortDisplayName: t.short, name: t.nickname, location: t.location, abbreviation: t.abbr,
 } })
 const searched = []
+const details = []
 const boards = []
 let web, server, dir, cookie = ''
 const call = async (method, path, body) => {
@@ -172,7 +173,17 @@ before(async () => {
       const q = url.searchParams.get('query')
       searched.push(q)
       res.end(JSON.stringify({ results: q === 'Unheard Of Tales'
-        ? [{ media_type: 'tv', name: 'Unheard of Tales', genre_ids: [99], vote_count: 3 }] : [] }))
+        ? [{ media_type: 'tv', name: 'Unheard of Tales', genre_ids: [99], vote_count: 3 }]
+        : q === 'The Long Night'
+          ? [{ media_type: 'movie', id: 77, title: 'The Long Night', poster_path: '/long.jpg', release_date: '2019-03-01' }]
+          : [] }))
+    } else if (url.pathname === '/3/movie/77') {
+      details.push(url.pathname)
+      res.end(JSON.stringify({
+        id: 77, title: 'The Long Night', overview: 'It gets late.', release_date: '2019-03-01', vote_average: 7.4,
+        genres: [{ id: 18, name: 'Drama' }],
+        credits: { cast: [{ id: 1, name: 'Ada Example', character: 'Night', profile_path: '/ada.jpg' }, { id: 2, name: 'Ben Sample' }] },
+      }))
     } else if (url.pathname.endsWith('/scoreboard')) {
       const day = url.searchParams.get('dates')
       boards.push(day)
@@ -259,4 +270,26 @@ test('favourite teams: a league’s teams to pick from, kept with the profile, a
   // A club is one in every competition; two leagues of another sport count their teams each for itself
   assert.equal(teamKey('soccer/eng.1', '9'), teamKey('soccer/uefa.champions', '9'))
   assert.notEqual(teamKey('football/nfl', '9'), teamKey('football/college-football', '9'))
+})
+
+test('a programme somebody looks at: TMDB says what film it is, once, and nothing when in doubt', async () => {
+  const ask = (title, minutes) =>
+    call('GET', `/api/tmdb/programme?title=${encodeURIComponent(title)}&minutes=${minutes}`)
+  const film = await ask('The Long Night (2019)', 110)
+  assert.deepEqual(
+    [film.kind, film.tmdbId, film.title, film.year, film.overview, film.genres, film.vote],
+    ['movie', 77, 'The Long Night', '2019', 'It gets late.', ['Drama'], 7.4]
+  )
+  assert.ok(film.poster.endsWith('/long.jpg'))
+  assert.deepEqual(film.cast.map((c) => [c.name, c.character]), [['Ada Example', 'Night'], ['Ben Sample', undefined]])
+  assert.equal(film.here, undefined, 'it is not among the movies here')
+  // Looked at again, by whoever: what was kept answers
+  const n = [searched.length, details.length]
+  assert.equal((await ask('New: The Long Night', 120)).tmdbId, 77)
+  assert.deepEqual([searched.length, details.length], n)
+  // Half an hour of that name is not the film, and what TMDB doesn't know is nothing
+  assert.equal(await ask('The Long Night', 30), null)
+  assert.equal(await ask('Nobody Knows This', 90), null)
+  assert.equal(await ask('Paid Programming', 90), null)
+  assert.equal(await ask('', 90), null)
 })

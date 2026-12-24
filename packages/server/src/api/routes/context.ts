@@ -17,6 +17,7 @@ import type { Catalog } from '../../data/catalog'
 import type { Queries } from '../../data/queries'
 import type { UserData } from '../../data/userdata'
 import type { Meta } from '../../data/meta'
+import type { ProgrammesOnTv } from '../../data/onTv'
 import type { Sports } from '../../data/sports'
 import type { Tuners } from '../../stream/tuners'
 import { type HlsSessions } from '../../stream/hls'
@@ -49,6 +50,7 @@ export interface Services {
   queries: Queries
   userdata: UserData
   meta: Meta
+  onTv: ProgrammesOnTv
   sports: Sports
   tuners: Tuners
   playLog: PlayLog

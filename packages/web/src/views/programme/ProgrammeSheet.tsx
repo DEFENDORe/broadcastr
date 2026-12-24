@@ -8,7 +8,7 @@ import type { Block } from '../../guide/blocks'
 import { get, del } from '../../backend/http'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { bump, toast, useApp, useIsAdmin } from '../../app/state'
-import { closeDialog, openDialog } from '../../app/nav'
+import { closeDialog, openDialog, openTitle } from '../../app/nav'
 import { versionIds } from '../../player/channelGuide'
 import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
@@ -16,6 +16,7 @@ import { PlayingTag } from '../../ui/PlayingMark'
 import { ask } from '../../ui/ask'
 import { errMsg, fmtTime } from '@broadcastr/core/lib/util'
 import { GameBadge } from './ProgrammeActions'
+import { OnTvCast, OnTvFacts, OnTvPoster, useOnTv } from './OnTv'
 import { moveFavourite, ruleFor, toggleLock, useProgramme, whenIs } from './useProgramme'
 import { PadKey } from '../../ui/ButtonHints'
 import { CloseX } from '../../ui/CloseX'
@@ -82,13 +83,15 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
   }
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
+  const about = useOnTv(p)
   const shift = (by: -1 | 1) => moveFavourite(favIds!, ch.id, by)
 
   return (
     <div className="dialog-backdrop sheet-back" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
       <div className="sheet" role="dialog" aria-label={p?.title ?? ch.name} data-nav-scope>
         <CloseX onClose={closeDialog} />
-        <header className="sheet-head">
+        <header className={'sheet-head' + (about?.poster ? ' with-poster' : '')}>
+          <OnTvPoster about={about} className="sheet-poster" />
           <div className="sheet-ch">
             <Logo src={ch.logo} name={ch.name} />
             <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
@@ -104,7 +107,9 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
           {through !== null && p && <div className="sheet-bar"><div style={{ width: through + '%' }} /></div>}
           <GameBadge epgKey={ch.epgKey} start={p?.start} />
           {p?.sub && <div className="sheet-sub">{p.sub}</div>}
-          {p?.desc && <p>{p.desc}</p>}
+          <OnTvFacts about={about} />
+          {(p?.desc || about?.overview) && <p>{p?.desc || about?.overview}</p>}
+          <OnTvCast about={about} />
         </header>
         <div className="sheet-body" ref={lines} data-nav-lines>
           <Lines title="This programme">
@@ -124,6 +129,14 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
                 icon={behind || a.playing ? 'live' : 'play'}
                 name={behind || a.playing ? 'Go live' : 'Watch'}
                 run={a.watch}
+              />
+            )}
+            {about?.here && (
+              <Line
+                icon="library"
+                name={about.kind === 'movie' ? 'In your movies' : 'In your series'}
+                hint="Open its page"
+                run={() => openTitle(about.kind, about.here!)}
               />
             )}
             {archive && (live || past) && !a.fromArchive && (

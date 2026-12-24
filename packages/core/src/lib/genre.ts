@@ -97,7 +97,11 @@ export function agreed (votes: Map<Kind, number>): Kind | undefined {
 
 /** One of TMDB's answers to a search, of which only this is looked at */
 export interface TmdbHit {
+  id?: number
   media_type?: string
+  poster_path?: string | null
+  release_date?: string
+  first_air_date?: string
   title?: string
   name?: string
   original_title?: string
@@ -107,8 +111,11 @@ export interface TmdbHit {
 }
 const ANIMATION = 16, DOCUMENTARY = 99, FAMILY = 10751, FOR_KIDS = 10762, TV_NEWS = 10763
 
-/** What TMDB's answers to a title from a guide say it is. A wrong colour is worse than none: when in doubt, nothing. */
-export function kindOfTmdb (hits: TmdbHit[], title: string, minutes: number): Kind | undefined {
+/**
+ * Which of TMDB's answers to a title from a guide is that programme. A wrong one is worse than none: when in
+ * doubt, nothing.
+ */
+export function hitOfTmdb (hits: TmdbHit[], title: string, minutes: number): TmdbHit | undefined {
   const key = kindKey(title)
   const some = hits.filter((h) =>
     h && (h.media_type === 'tv' || (h.media_type === 'movie' && longEnough('movie', minutes))))
@@ -120,8 +127,13 @@ export function kindOfTmdb (hits: TmdbHit[], title: string, minutes: number): Ki
   const wanted = minutes >= 75 ? 'movie' : 'tv'
   // A title in another language is found by its translation, and comes back under its English name: the first
   // answer is it, if the title is long enough for there to be no doubt
-  const hit = same.find((h) => h.media_type === wanted) ?? same[0]
+  return same.find((h) => h.media_type === wanted) ?? same[0]
     ?? (some[0] === hits[0] && key.includes(' ') && key.length >= 12 ? some[0] : undefined)
+}
+
+/** What TMDB's answers to a title from a guide say it is (the colour it has in the guide) */
+export function kindOfTmdb (hits: TmdbHit[], title: string, minutes: number): Kind | undefined {
+  const hit = hitOfTmdb(hits, title, minutes)
   if (!hit) return undefined
   const g = new Set(Array.isArray(hit.genre_ids) ? hit.genre_ids : [])
   if (hit.media_type === 'movie') return g.has(DOCUMENTARY) ? 'docs' : 'movie'

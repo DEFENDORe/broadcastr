@@ -1,7 +1,8 @@
 // Putting a list in order: the lines of the Guide Manager's groups, and the channels of one group in a dialog.
 // Each line has its buttons (up, down, to the top), so it works alike with a mouse, a finger, a keyboard, a
-// controller and a remote. The order is the server's, for everybody and for other apps; what was never placed
-// comes after, in the provider's order.
+// controller and a remote; a mouse can also drag a line by its handle (`dragLine.ts`). The order is the
+// server's, for everybody and for other apps (a profile's favourites are its own); what was never placed comes
+// after, in the provider's order.
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { errMsg } from '@broadcastr/core/lib/util'
@@ -14,6 +15,7 @@ import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
 import { CloseX } from '../../ui/CloseX'
 import { ask } from '../../ui/ask'
+import { dragLine } from './dragLine'
 
 export interface Line {
   id: string
@@ -30,11 +32,14 @@ export interface Line {
  */
 export function useArranged<T extends Line> (key: string, given: T[]) {
   const [mine, setMine] = useState<{ key: string, ids: string[] } | null>(null)
+  // (a line that is being dragged: where it is meanwhile, which is only kept when it is let go)
+  const [drag, setDrag] = useState<{ id: string, ids: string[] } | null>(null)
   const lines = useMemo(() => {
-    if (mine?.key !== key) return given
-    const place = new Map(mine.ids.map((id, i) => [id, i]))
+    const ids = drag?.ids ?? (mine?.key === key ? mine.ids : null)
+    if (!ids) return given
+    const place = new Map(ids.map((id, i) => [id, i]))
     return [...given].sort((a, b) => (place.get(a.id) ?? 1e9) - (place.get(b.id) ?? 1e9))
-  }, [given, mine, key])
+  }, [given, mine, key, drag])
   const box = useRef<HTMLDivElement>(null)
   const moved = useRef<{ id: string, button: string } | null>(null)
   useLayoutEffect(() => {
@@ -68,7 +73,32 @@ export function useArranged<T extends Line> (key: string, given: T[]) {
     setMine(null)
     backend.setOrder(key, []).catch((e) => toast(errMsg(e), 'error'))
   }
-  return { lines, box, span, move, reset }
+  /** A press on a line's handle: the mouse takes the line along until it is let go (Esc puts it back) */
+  const grab = (e: React.PointerEvent, id: string) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !box.current) return
+    e.preventDefault()
+    setDrag({ id, ids: lines.map((l) => l.id) })
+    dragLine(
+      box.current, id, e.clientY, new Map(lines.map((l) => [l.id, l.part])),
+      (ids) => setDrag({ id, ids }),
+      (ids) => {
+        setDrag(null)
+        if (!ids) return
+        setMine({ key, ids })
+        backend.setOrder(key, ids).catch((err) => toast(errMsg(err), 'error'))
+      }
+    )
+  }
+  return { lines, box, span, move, reset, grab, dragged: drag?.id }
+}
+
+/** The handle a mouse drags a line by (not there for a finger or in the TV layout: the styles see to that) */
+export function Grip ({ id, grab }: { id: string, grab: (e: React.PointerEvent, id: string) => void }) {
+  return (
+    <span className="arr-grip" title="Drag to another place" aria-hidden onPointerDown={(e) => grab(e, id)}>
+      <Icon name="grip" size={16} />
+    </span>
+  )
 }
 
 /** The buttons that move a line: up, down, and to the top of its part */
@@ -107,7 +137,7 @@ export function ArrangeDialog ({ list, name }: { list: string, name: string }) {
   const given = useMemo(
     () => channels.map((c) => ({ id: c.id, name: c.name, logo: c.logo, part: '' })), [channels]
   )
-  const { lines, box, span, move, reset } = useArranged(list, given)
+  const { lines, box, span, move, reset, grab, dragged } = useArranged(list, given)
   const back = async () => {
     if (await ask('Put these channels back in your provider’s order?', 'Provider’s order')) reset()
   }
@@ -117,14 +147,18 @@ export function ArrangeDialog ({ list, name }: { list: string, name: string }) {
         <CloseX onClose={closeDialog} />
         <h2>Channels in {name}</h2>
         <p className="muted small">
-          The order they are listed in, for everybody and for other apps. A channel your provider adds later comes
-          after those you placed.
+          {list === 'fav'
+            ? 'The order your favorites are listed in, for this profile.'
+            : 'The order they are listed in, for everybody and for other apps. A channel your provider adds later ' +
+              'comes after those you placed.'}
+          <span className="arr-hint"> Drag a line by its handle, or use its buttons.</span>
         </p>
         <div className="arr-list" ref={box}>
           {lines.map((l, i) => {
             const { from, to } = span(i)
             return (
-              <div key={l.id} className="arr-row" data-line={l.id}>
+              <div key={l.id} className={'arr-row' + (l.id === dragged ? ' dragged' : '')} data-line={l.id}>
+                <Grip id={l.id} grab={grab} />
                 <span className="arr-place">{i + 1}</span>
                 <Logo src={l.logo} name={l.name} />
                 <span className="arr-name">{l.name}</span>

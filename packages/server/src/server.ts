@@ -24,6 +24,7 @@ import { Lineup } from './data/lineup'
 import { setTidy } from './db/rows'
 import { GuideShifts } from './data/guideShift'
 import { Kinds } from './data/kinds'
+import { ProgrammesOnTv } from './data/onTv'
 import { MyGroups } from './data/myGroups'
 import { Picks } from './data/picks'
 import { NewEpisodes } from './data/newEpisodes'
@@ -222,6 +223,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   queries.picked = (kind) => picks.here(kind, new Set(catalog.enabledIds()))
   const myGroups = new MyGroups(app)
   const kinds = new Kinds(app, meta)
+  const onTv = new ProgrammesOnTv(meta)
   catalog.afterEpg.add(() => kinds.soon())
   kinds.soon(3 * 60_000)
   const sports = new Sports(app, queries)
@@ -304,7 +306,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     && !Object.keys(catalog.imports).length && !library.scanning.size && !servers.syncing.size
   const updates = new Updates(app)
   const router = routes(app, {
-    catalog, queries, userdata, meta, sports, tuners, vod, recorder, scheduler, library, servers,
+    catalog, queries, userdata, meta, onTv, sports, tuners, vod, recorder, scheduler, library, servers,
     images, outputs, parental, joins, looks, lineup, shifts, myGroups, hls, system, devices, playLog, remotes,
     backups, notifier, updates, newEpisodes,
   })
