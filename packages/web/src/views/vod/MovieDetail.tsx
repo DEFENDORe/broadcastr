@@ -18,14 +18,12 @@ import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
 import { SeenButton, markSeen } from './Seen'
-import { FileLine, useFiles } from './files'
 
 export function MovieDetail ({ id }: { id: string }) {
   const [tries, setTries] = useState(0)
   const [opened, asking] = useAsync(() => backend.movie(id), [id, tries], undefined as Movie | undefined)
   const versions = useVersions('movie', opened)
   const { lead, picked: movie, setPick } = usePicked(id, opened, versions)
-  const files = useFiles('movie', movie)
   const progVersion = useDataVersion('progress')
   const [prog] = useAsync(
     () => movie ? backend.progress(movie.id) : Promise.resolve(undefined),
@@ -124,7 +122,6 @@ export function MovieDetail ({ id }: { id: string }) {
         />
         <MatchButton kind="movie" item={lead} copies={versions} matched={!!(art?.tmdbId || d)} />
       </div>
-      <FileLine files={files} />
       <Versions kind="movie" item={movie} list={versions} onPick={setPick} />
       <Facts art={art} d={d} />
       <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />

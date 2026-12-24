@@ -11,7 +11,7 @@ import { toast, useApp, useIsAdmin } from '../app/state'
 import { codecName, channelName, rateName, CODEC_LABEL, type AudioFixInfo, type MediaDetails } from './mediaInfo'
 import { player } from './controller'
 import { backend } from '../backend'
-import { askStreams, streamsOf } from './streams'
+import { askStreams, streamsOf, archiveStreamsOf } from './streams'
 import { usePlayer, itemTitle } from './state'
 import { useSleepLabel, sleepStore, endOption, sleepOff, sleepAtEnd, sleepIn } from './sleep'
 import { useEvenness, canEven, EVENNESS, chooseEvenness } from './evenSound'
@@ -70,10 +70,14 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
   const item = p.item!
   const kind = item.kind
   const variants = usePlayer(streamsOf)
+  const kept = usePlayer(archiveStreamsOf)
+  const keptNow = item.kind === 'catchup' ? item.via ?? kept.find((v) => v.keepsFirst)?.id : undefined
   const sources = useApp((s) => s.sources)
   // (two called the same, from two providers: whose it is tells them apart)
-  const from = (v: Channel) => variants.some((x) => x.name === v.name && x.sourceId !== v.sourceId)
+  const from = (v: Channel) => [...variants, ...kept].some((x) => x.name === v.name && x.sourceId !== v.sourceId)
     ? sources.find((x) => x.id === v.sourceId)?.name : undefined
+  // (a channel somebody renamed is called that in every stream: there what its provider calls each tells them apart)
+  const called = (v: Channel, of: Channel[]) => (of.every((x) => x.name === v.name) ? v.given ?? v.name : v.name)
   const canQuality = (kind === 'live' || kind === 'movie' || kind === 'episode')
   const qLabel = QUALITIES.find(([q]) => q === p.quality)?.[1] ?? p.quality
   const back = <button className="sp-back" onClick={() => setPanel('settings')}>
@@ -120,6 +124,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           {variants.length > 1
             && item.kind === 'live'
             && row('Stream', item.channel.name, 'version')}
+          {kept.length > 1 && row('Stream', called(kept.find((v) => v.id === keptNow) ?? kept[0], kept), 'version')}
           {kind === 'live' && p.timeshift && row('Record', '', 'record')}
           {canEven() && row('Even volume', EVENNESS.find(([e]) => e === even)![1], 'even')}
           {together.with && row(`In step with ${together.with.name}`, inStepWords(together), 'together')}
@@ -237,7 +242,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
               onClick={() => { close(); if (v.id !== item.channel.id) player.playVariant(v) }}
             >
               <Icon name="check" size={16} className="sp-check" />
-              <span className="grow sp-name">{v.name}</span>
+              <span className="grow sp-name">{called(v, variants)}</span>
               {from(v) && <span className="sp-hint">{from(v)}</span>}
             </button>
           ))}
@@ -258,6 +263,25 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
               <span className="grow">Make this the default stream</span>
             </button>
           )}
+        </>
+      )}
+      {panel === 'version' && kind === 'catchup' && (
+        <>{panelBackOrHead(setPanel, 'Stream')}
+          {kept.map((v) => (
+            <button
+              key={v.id}
+              data-nav-default={v.id === keptNow || undefined}
+              className={'sp-opt' + (v.id === keptNow ? ' on' : '')}
+              title={`Play this programme from ${v.name}’s archive, from where it is now`}
+              onClick={() => { close(); player.playArchiveFrom(v) }}
+            >
+              <Icon name="check" size={16} className="sp-check" />
+              <span className="grow sp-name">{called(v, kept)}</span>
+              <span className="sp-hint">
+                {[from(v), `${v.keeps} day${v.keeps === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+              </span>
+            </button>
+          ))}
         </>
       )}
       {panel === 'record' && (

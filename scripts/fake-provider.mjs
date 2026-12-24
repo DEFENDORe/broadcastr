@@ -12,6 +12,7 @@
 //                                  [--adult]        one more movie, in a category named as adult content
 //                                  [--logos]        channels get logos: dark, white, coloured, black-and-white, boxed
 // [--archive-rate 200] catch-up is sent at this many kB a second (else as fast as it goes)
+// [--archive-sd] News 24 SD keeps an archive as News 24 HD does, of one day
 // [--burst 12]      a channel begins with this many seconds at once, as many providers send it
 // [--keyframes 10]  seconds between the keyframes of a channel (else 2)
 // [--extra 400]     this many more channels
@@ -45,7 +46,8 @@ mkdirSync(DIR, { recursive: true })
 
 const CHANNELS = [
   { id: 101, name: 'News 24 HD', cat: 1, epg: 'news24.us', color: 'blue', audio: 'aac', archive: 3 },
-  { id: 102, name: 'News 24 SD', cat: 1, epg: 'news24.us', color: 'blue', audio: 'aac' },
+  // (--archive-sd: it keeps a day of archive too, so the channel has two streams to play catch-up from)
+  { id: 102, name: 'News 24 SD', cat: 1, epg: 'news24.us', color: 'blue', audio: 'aac', archive: process.argv.includes('--archive-sd') ? 1 : undefined },
   { id: 103, name: 'Movie Max (Dolby)', cat: 2, epg: 'moviemax.us', color: 'purple', audio: 'ac3' },
   { id: 104, name: 'Euro Sport MP2', cat: 3, epg: 'eurosport.uk', color: 'green', audio: 'mp2' },
   { id: 105, name: 'Kids Zone', cat: 2, epg: 'kidszone.us', color: 'orange', audio: 'aac' },

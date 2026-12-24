@@ -9,17 +9,18 @@ export class Lineup {
   constructor (private app: App) {}
   private get db () { return this.app.db }
 
-  private cache?: { v: string, hidden: Set<string>, first: Set<string>, groups: Set<string> }
+  private cache?: { v: string, hidden: Set<string>, first: Set<string>, archive: Set<string>, groups: Set<string> }
   private read () {
     const v = this.app.v('chanPrefs', 'groups')
     if (this.cache?.v === v) return this.cache
-    const rows = this.db.all<{ channel_id: string, hidden: number | null, first: number | null }>(
-      'SELECT channel_id, hidden, first FROM guide_channels'
-    )
+    const rows = this.db.all<{
+      channel_id: string, hidden: number | null, first: number | null, archive: number | null
+    }>('SELECT channel_id, hidden, first, archive FROM guide_channels')
     return (this.cache = {
       v,
       hidden: new Set(rows.filter((r) => r.hidden).map((r) => r.channel_id)),
       first: new Set(rows.filter((r) => r.first).map((r) => r.channel_id)),
+      archive: new Set(rows.filter((r) => r.archive).map((r) => r.channel_id)),
       groups: new Set(this.db.all<{ group_id: string }>('SELECT group_id FROM guide_hidden_groups')
         .map((r) => r.group_id)),
     })
@@ -29,6 +30,8 @@ export class Lineup {
   get hidden (): ReadonlySet<string> { return this.read().hidden }
   /** The versions chosen to play first, each among the versions of its channel */
   get first (): ReadonlySet<string> { return this.read().first }
+  /** The versions chosen to play what was shown from (catch-up), each among those of its channel that keep it */
+  get archive (): ReadonlySet<string> { return this.read().archive }
   /** A provider's groups that are left out, by their ids */
   get hiddenGroups (): ReadonlySet<string> { return this.read().groups }
 
@@ -36,24 +39,27 @@ export class Lineup {
     return this.db.all<{ channel_id: string, hidden: number | null, first: number | null }>(
       'SELECT channel_id, hidden, first FROM guide_channels'
     ).map((r) => ({ id: r.channel_id, hidden: !!r.hidden || undefined, first: !!r.first || undefined }))
+      .filter((r) => r.hidden || r.first)
   }
 
   /**
    * A channel, given as all its versions (HD, FHD …): hidden or shown together, as they are one row wherever
    * they are listed, and which of them plays first (null: the one the settings would pick).
    */
-  setChannels (ids: string[], patch: { hidden?: boolean, first?: string | null }) {
+  setChannels (ids: string[], patch: { hidden?: boolean, first?: string | null, archive?: string | null }) {
     this.db.tx(() => {
       for (const id of ids) {
-        const cur = this.db.get<{ hidden: number | null, first: number | null }>(
-          'SELECT hidden, first FROM guide_channels WHERE channel_id = ?', id
+        const cur = this.db.get<{ hidden: number | null, first: number | null, archive: number | null }>(
+          'SELECT hidden, first, archive FROM guide_channels WHERE channel_id = ?', id
         )
         const hidden = 'hidden' in patch ? (patch.hidden ? 1 : null) : cur?.hidden ?? null
         const first = 'first' in patch ? (id === patch.first ? 1 : null) : cur?.first ?? null
-        if (!hidden && !first) this.db.run('DELETE FROM guide_channels WHERE channel_id = ?', id)
+        const archive = 'archive' in patch ? (id === patch.archive ? 1 : null) : cur?.archive ?? null
+        if (!hidden && !first && !archive) this.db.run('DELETE FROM guide_channels WHERE channel_id = ?', id)
         else {
           this.db.run(
-            'INSERT OR REPLACE INTO guide_channels (channel_id, hidden, first) VALUES (?, ?, ?)', id, hidden, first
+            'INSERT OR REPLACE INTO guide_channels (channel_id, hidden, first, archive) VALUES (?, ?, ?, ?)',
+            id, hidden, first, archive
           )
         }
       }
@@ -100,10 +106,10 @@ export class Lineup {
 
   reset (what: 'hidden' | 'order' | 'version' | 'groups') {
     if (what === 'hidden') this.db.run('UPDATE guide_channels SET hidden = NULL')
-    else if (what === 'version') this.db.run('UPDATE guide_channels SET first = NULL')
+    else if (what === 'version') this.db.run('UPDATE guide_channels SET first = NULL, archive = NULL')
     else if (what === 'order') this.db.run('DELETE FROM guide_order')
     else this.db.run('DELETE FROM guide_hidden_groups')
-    this.db.run('DELETE FROM guide_channels WHERE hidden IS NULL AND first IS NULL')
+    this.db.run('DELETE FROM guide_channels WHERE hidden IS NULL AND first IS NULL AND archive IS NULL')
     this.app.changed(['chanPrefs', 'channels', 'groups', 'movies', 'series'])
   }
 }

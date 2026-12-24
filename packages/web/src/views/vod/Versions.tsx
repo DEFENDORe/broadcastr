@@ -177,7 +177,9 @@ export function Versions ({ kind, item, list, onPick }: {
                   {o.name && <span className="muted"> · {o.name}</span>}
                   {v.group && o.cls === 'iptv' && <span className="muted"> · {v.group}</span>}
                   {places[v.id] && (
-                    <span className="muted"> · <code className="vers-file">{nameOf(places[v.id])}</code></span>
+                    <span className="muted" title={places[v.id]}>
+                      {' · '}<code className="vers-file">{nameOf(places[v.id])}</code>
+                    </span>
                   )}
                 </span>
                 <span className="vers-q">

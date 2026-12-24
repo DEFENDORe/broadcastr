@@ -17,9 +17,20 @@ export function streamsOf (s: PlayerState): ChannelWithVariants[] {
   return list.length > 1 ? list : NONE
 }
 
+/**
+ * While a programme from the archive plays: the versions of its channel that keep one, when there is more than
+ * one to pick from. The one it plays from is `via`, or the one marked `keepsFirst`.
+ */
+export function archiveStreamsOf (s: PlayerState): ChannelWithVariants[] {
+  const ch = s.item?.kind === 'catchup' ? s.item.channel : undefined
+  if (!ch || !s.streams.some((v) => v.id === ch.id)) return NONE
+  const list = s.streams.filter((v) => v.keeps)
+  return list.length > 1 ? list : NONE
+}
+
 const playingId = () => {
   const { item } = playerStore.get()
-  return item?.kind === 'live' ? item.channel.id : undefined
+  return item?.kind === 'live' || item?.kind === 'catchup' ? item.channel.id : undefined
 }
 
 export async function askStreams () {

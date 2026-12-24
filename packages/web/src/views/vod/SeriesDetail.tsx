@@ -24,7 +24,7 @@ import { isWeakPoster } from '../../data/art'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
 import { SeenButton, SeenTick, markSeen } from './Seen'
-import { FileLine, nameOf, useFiles } from './files'
+import { nameOf, useFiles } from './files'
 
 export function SeriesDetail ({ id }: { id: string }) {
   const [tries, setTries] = useState(0)
@@ -180,7 +180,6 @@ export function SeriesDetail ({ id }: { id: string }) {
         />
         <MatchButton kind="series" item={lead} copies={versions} matched={!!(art?.tmdbId || d)} />
       </div>
-      <FileLine files={files} />
       <Versions kind="series" item={series} list={versions} onPick={(v) => { setPick(v); setSeason(null) }} />
       <Facts art={art} d={d} />
       <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />

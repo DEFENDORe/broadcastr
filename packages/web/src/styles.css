@@ -3467,3 +3467,17 @@ html.couch .hero-info .ontv-people { display: none; }
 .gd-row.dragged { background: var(--panel2); box-shadow: 0 0 0 1px var(--accent) inset; border-radius: 8px; position: relative; z-index: 1; }
 .gd-row.dragged .arr-grip { color: var(--accent); }
 .gd-line .arr-grip { margin-left: -4px; }
+
+/* A channel's streams: the one catch-up is played from (views/settings/VersionsDialog.tsx) */
+.vd-keeps.on { color: var(--accent); border-color: var(--accent); }
+
+/* A title's versions use the room there is: a row is never wider than the list (its file name gives way, with
+   "…", before what it is does), so the list has no scrollbar along its bottom */
+.vers { max-width: min(1180px, 100%); }
+.vers-list { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.vers-row { min-width: 0; }
+@media (min-width: 1100px) {
+  .vers-src { flex: 1 1 auto; }
+  .vers-q { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .vers-q > .vq { flex: none; }
+}

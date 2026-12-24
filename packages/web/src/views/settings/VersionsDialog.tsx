@@ -1,5 +1,6 @@
-// Settings → Channels: the streams of one channel (its versions: HD, FHD …). Which of them plays by default, and
-// for admins, joining the same channel under another name (or from another provider) to it, and taking one out.
+// Settings → IPTV Manager → Channels: the streams of one channel (its versions: HD, FHD …). Which of them plays by
+// default, which of those that keep an archive catch-up is played from, and for admins, joining the same channel
+// under another name (or from another provider) to it, and taking one out.
 
 import { useEffect, useState } from 'react'
 import type { ManagedChannel, ManagedChannels } from '@broadcastr/core/types'
@@ -20,8 +21,10 @@ const NOTHING: ManagedChannels = {
 type Version = NonNullable<ManagedChannel['versions']>[number]
 
 /** Where a version is listed, and its quality when its name is told apart by that */
-const about = (v: Version) =>
-  [v.label !== 'Default' && v.label !== v.name ? v.label : '', v.group, v.source].filter(Boolean).join(' · ')
+const about = (v: Version) => [
+  v.label !== 'Default' && v.label !== v.name ? v.label : '', v.group, v.source,
+  v.keeps ? `catch-up, ${v.keeps} day${v.keeps === 1 ? '' : 's'}` : '',
+].filter(Boolean).join(' · ')
 
 /** Other channels to join to this one: found by name, as the same channel is usually called something like it */
 function Others ({ c }: { c: ManagedChannel }) {
@@ -89,6 +92,9 @@ export function VersionsDialog ({ id }: { id: string }) {
     ?? [{ id: c.id, label: 'Default', name: c.name, group: c.group, source: c.source }]
   const change = (what: Promise<unknown>) => { what.catch((e) => toast(errMsg(e), 'error')) }
   const first = (v: string | null) => change(backend.setChannels(c.ids, { first: v }))
+  // Where several streams keep an archive: which of them a programme that was shown is played from
+  const keeping = versions.filter((v) => v.keeps)
+  const catchUp = (v: string | null) => change(backend.setChannels(c.ids, { archive: v }))
   // A channel somebody merged in leaves as it came, with every stream of its name. Of what is one by its names,
   // the one stream leaves, and is a channel of its own from then on
   const merged = c.joined && new Set(versions.map((x) => x.part)).size > 1
@@ -107,7 +113,9 @@ export function VersionsDialog ({ id }: { id: string }) {
         <h2>Streams of {c.name}</h2>
         <p className="muted small">
           {versions.length > 1
-            ? 'The one that plays when you pick this channel. The others stay one click away, and step in when it fails. Your choice is for your profile.'
+            ? 'The one that plays when this channel is picked, for everybody. The others stay one click away, and step in when it fails.'
+              + (keeping.length > 1 ? ' Several keep an archive: catch-up is played from one of them, which can be changed in the player too.'
+                : keeping.length === 1 ? ' Catch-up is played from the one that keeps an archive, whichever stream is on.' : '')
             : c.alone ? 'This stream was taken out of its channel, and is one of its own.' : 'This channel has one stream.'}
         </p>
         {admin && c.alone && c.home && (
@@ -146,6 +154,21 @@ export function VersionsDialog ({ id }: { id: string }) {
                 </span>
                 <span className="muted small">{about(v)}</span>
               </button>
+              {admin && keeping.length > 1 && v.keeps && (
+                <button
+                  className={'btn ghost small vd-keeps' + (c.archive === v.id ? ' on' : '')}
+                  data-nav
+                  aria-pressed={c.archive === v.id}
+                  onClick={() => catchUp(c.archive === v.id && c.archiveBy === 'hand' ? null : v.id)}
+                  title={c.archive !== v.id
+                    ? 'Play catch-up from this stream’s archive, for everybody'
+                    : c.archiveBy === 'hand'
+                      ? 'Catch-up is played from this stream, as somebody chose. Press to leave it to broadcastr again.'
+                      : 'Catch-up is played from this stream: it keeps the longest. Press to keep it that way.'}
+                >
+                  {c.archive !== v.id ? 'Use for catch-up' : c.archiveBy === 'hand' ? 'Catch-up ✓' : 'Catch-up (auto)'}
+                </button>
+              )}
               {admin && versions.length > 1 && (
                 <button
                   className="btn ghost small"

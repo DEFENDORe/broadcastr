@@ -409,6 +409,7 @@ class PlayerController {
         start: item.programme.start,
         stop: item.programme.stop,
         from: item.from,
+        via: item.via,
       })
     } else Object.assign(body, { kind: 'recording', id: item.recording.id })
     set({ recording: null })
@@ -1648,6 +1649,19 @@ class PlayerController {
       kind: 'live',
       channel: { ...v, variants, epgKey: v.epgKey ?? epgKey, archiveDays: v.archiveDays ?? archiveDays },
     }, { auto, here: true })
+  }
+
+  /**
+   * A programme from the archive, from another of the channel's versions that keep it: it goes on where it is.
+   * (Some providers keep a channel's HD and its FHD apart, and one of the two may be broken or shorter.)
+   */
+  playArchiveFrom (v: Channel) {
+    const s = get()
+    const it = s.item
+    if (it?.kind !== 'catchup' || it.via === v.id) return
+    const at = it.programme.start + Math.max(0, s.position) * 1000
+    const from = Math.min(Math.max(it.from, at), it.programme.stop - 1000)
+    void this.play({ ...it, via: v.id, from }, { here: true })
   }
 
   /** An admin stopped what's playing: stop for good (no reconnecting) and say so */

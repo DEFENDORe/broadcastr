@@ -51,9 +51,3 @@ function filesInWords (files: Record<string, string>): { label: string, text: st
   }
   return { label: 'Folder', text: `${shared.join('/') || 'the library’s own'} · ${all.length} files` }
 }
-
-export function FileLine ({ files }: { files: Record<string, string> }) {
-  const said = filesInWords(files)
-  if (!said) return null
-  return <p className="file-line" title="Where this is in your library">{said.label}: <code>{said.text}</code></p>
-}

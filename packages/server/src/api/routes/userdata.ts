@@ -107,13 +107,16 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     return ctx.json(s.looks.pictures(names.filter((n): n is string => !!n), row.logo))
   }, 'admin')
   r.post('/api/manage/channels', async (ctx) => {
-    const b = await ctx.body<{ ids?: unknown, hidden?: unknown, first?: unknown }>()
+    const b = await ctx.body<{ ids?: unknown, hidden?: unknown, first?: unknown, archive?: unknown }>()
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
     if (!ids.length) throw new HttpError(400, 'Which channel?')
     const first = b.first === null ? null : typeof b.first === 'string' && ids.includes(b.first) ? b.first : undefined
     s.lineup.setChannels(ids, {
       ...(typeof b.hidden === 'boolean' ? { hidden: b.hidden } : {}),
       ...(first !== undefined ? { first } : {}),
+      // (the version catch-up is played from: null for whichever keeps the longest)
+      ...(b.archive === null ? { archive: null }
+        : typeof b.archive === 'string' && ids.includes(b.archive) ? { archive: b.archive } : {}),
     })
     return ctx.json({ ok: true })
   }, 'admin')

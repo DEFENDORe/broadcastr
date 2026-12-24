@@ -311,7 +311,7 @@ export class Backend {
    * A channel, given as all its versions: hides or shows it, or says which version plays first (null: the one
    * the settings pick)
    */
-  async setChannels (ids: string[], patch: { hidden?: boolean, first?: string | null }) {
+  async setChannels (ids: string[], patch: { hidden?: boolean, first?: string | null, archive?: string | null }) {
     await post('/api/manage/channels', { ids, ...patch })
     bump(['chanPrefs', 'channels'])
   }

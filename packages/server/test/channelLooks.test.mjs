@@ -48,7 +48,8 @@ const PAGES = {
     ['US| KIDS', 'US| KIDS ONE HD', ''],
     ['UK| NEWS', 'UK| NEWS ONE', 'http://127.0.0.1/other.png'],
   ].map(([group, name, logo], i) =>
-    `#EXTINF:-1 group-title="${group}"${logo ? ` tvg-logo="${logo}"` : ''},${name}\nhttp://127.0.0.1:${FILES}/${i}.ts\n`)
+    // (the two streams of NEWS ONE both keep an archive, the SD one for longer)
+    `#EXTINF:-1 group-title="${group}"${logo ? ` tvg-logo="${logo}"` : ''}${i < 2 ? ` catchup="shift" catchup-days="${i ? 5 : 2}"` : ''},${name}\nhttp://127.0.0.1:${FILES}/${i}.ts\n`)
     .join(''),
   '/own.xml': `<tv>${guide('n1', 'News One', 'The news')}${guide('k1', 'Kids One', 'A cartoon')}</tv>`,
 }
@@ -321,4 +322,33 @@ test('the lineup is the server’s: an admin sets it up, everybody has it, and o
   for (const what of ['hidden', 'groups', 'order']) await call('/api/chanprefs/reset', { what })
   assert.deepEqual((await groups()).map((x) => x.name), ['US| NEWS', 'US| MIX', 'US| KIDS', 'UK| NEWS'])
   assert.ok((await names()).includes('US| ALPHA HD'))
+})
+
+test('a channel whose streams keep an archive: which of them catch-up is played from', async () => {
+  const every = await call('/api/channels?group=all')
+  const row = every.find((c) => c.variants && c.variants.some((v) => (v.given ?? v.name).endsWith('NEWS ONE SD')))
+  const streams = await call(`/api/channels/${encodeURIComponent(row.id)}/streams`)
+  const [hd, sd] = ['HD', 'SD'].map((q) => streams.find((v) => (v.given ?? v.name).endsWith('NEWS ONE ' + q)))
+  assert.deepEqual([hd.keeps, sd.keeps], [2, 5])
+  // What a play of the archive is fetched from, by the file its address names
+  const stop = NOW - HOUR
+  const from = async (id, via) => {
+    const plan = await call('/api/play', { kind: 'catchup', id, start: stop - HOUR, stop, via, caps: {} })
+    const u = new URL(plan.url, base).searchParams.get('u')
+    return Buffer.from(u, 'base64url').toString().match(/\/(\d)\.ts/)[1]
+  }
+  const managed = () => call(`/api/manage/channel?id=${encodeURIComponent(hd.id)}`)
+  // By itself: the stream that was asked for, as it keeps one
+  assert.deepEqual([await from(hd.id), await from(sd.id)], ['0', '1'])
+  assert.deepEqual([(await managed()).archiveBy, (await managed()).versions.map((v) => v.keeps)], ['auto', [2, 5]])
+  // A player that changed stream says which, and it is not taken at its word for a channel that isn't one of these
+  assert.equal(await from(hd.id, sd.id), '1')
+  assert.equal(await from(hd.id, every.find((c) => !c.variants).id), '0')
+  // An admin's choice is for every stream of the channel, until it is taken back
+  await call('/api/manage/channels', { ids: [hd.id, sd.id], archive: sd.id })
+  assert.deepEqual([await from(hd.id), await from(sd.id), await from(sd.id, hd.id)], ['1', '1', '0'])
+  assert.deepEqual([(await managed()).archive, (await managed()).archiveBy], [sd.id, 'hand'])
+  assert.ok((await call(`/api/channels/${encodeURIComponent(hd.id)}/streams`)).find((v) => v.id === sd.id).keepsFirst)
+  await call('/api/manage/channels', { ids: [hd.id, sd.id], archive: null })
+  assert.deepEqual([await from(hd.id), (await managed()).archiveBy], ['0', 'auto'])
 })

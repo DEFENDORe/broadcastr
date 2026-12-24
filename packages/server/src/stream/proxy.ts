@@ -7,6 +7,8 @@ import { HttpError, type Ctx } from '../http/router'
 import { PROVIDER, upstream } from '../net/fetch'
 import { isLimitStatus, limitBackoff, type Slot } from '../net/limiter'
 import { ArchiveRoom } from './archiveRoom'
+import { archiveEnded } from './archiveCounted'
+import { countedOn } from '../import/xtream'
 import { superseded } from './players'
 import { pipeTsFixed, pipeWeb } from './send'
 
@@ -241,7 +243,21 @@ export class StreamProxy {
       if (v && !fix) out[h] = v
     }
     ctx.res.writeHead(res.status, out)
-    if (fix) return pipeTsFixed(res.body, ctx.res, this.app.settings.audioFix, ctrl.signal, 'catch-up')
+    if (fix) {
+      // (some providers count a programme for minutes after it ended: the log is told how long, and of what)
+      const since = Date.now()
+      ctrl.signal.addEventListener('abort', () => {
+        const source = this.app.source(src)
+        void archiveEnded(`${src}|${login}`, {
+          counted: () => countedOn(source, login),
+          inUse: () => limiter.inUse(src, login),
+          log: (line) => this.app.log('info', line),
+          asked: askedOf(url),
+          open: Date.now() - since,
+        })
+      }, { once: true })
+      return pipeTsFixed(res.body, ctx.res, this.app.settings.audioFix, ctrl.signal, 'catch-up')
+    }
     await pipeWeb(res.body, ctx.res, () => undefined, ctrl.signal, !!out['content-length'])
   }
 

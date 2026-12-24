@@ -264,6 +264,8 @@ export class Queries {
           if (!this.joins.alone(c)) for (const v of c.variants ?? [c]) homes.set(versionKey(v), c)
         }
       }
+      const kept = this.readArchives().own
+      const chosen = this.lineup.archive
       return rows.map((c): ManagedChannel => {
         const versions = c.variants ?? [c]
         const alone = versions.length === 1 && this.joins.alone(c)
@@ -297,9 +299,14 @@ export class Queries {
               group: v.group,
               source: names?.get(v.sourceId),
               ...(joined ? { part: parts.indexOf(versionKey(v)) } : {}),
+              ...(kept.has(v.id) ? { keeps: archiveDays(v) } : {}),
             }))
             : undefined,
           first: ids.find((id) => first.has(id)),
+          // (catch-up: which version it is played from, and whether somebody chose that)
+          ...(ids.filter((id) => kept.has(id)).length > 1
+            ? { archive: this.withArchive(c).id, archiveBy: ids.some((id) => chosen.has(id)) ? 'hand' : 'auto' }
+            : {}),
           ...(joined ? { joined } : {}),
           ...(alone ? { alone } : {}),
           ...(home ? { home: { ids: (home.variants ?? [home]).map((v) => v.id), name: home.name } } : {}),
@@ -586,30 +593,53 @@ export class Queries {
     const list = this.channelsByIds(ids).filter((c) => c.id === ch.id || (on.includes(c.sourceId)
       && (p.showHidden || !hidden.has(c.id)) && !((p.hideAdult || viewer.kids) && ADULT.test(c.group))))
     const [row] = mergeVariants(this.withGuide(list), p.qualityPref, this.firstSet(), this.joins.key)
-    return row.variants ?? [ch]
+    // (which of them keep what was shown, and the one that is played from unless another is asked for)
+    const from = this.withArchive(ch).id
+    return (row.variants ?? [ch]).map((v) => {
+      const days = this.readArchives().own.has(v.id) ? archiveDays(v) : 0
+      return days ? copyRow(v, { keeps: days, ...(v.id === from ? { keepsFirst: true } : {}) }) : v
+    })
   }
 
-  /** Who has an archive, and of those the version with the longest, by what the versions of a channel have in common */
-  private archives = { v: '', own: new Set<string>(), of: new Map<string, Channel>() }
-  /**
-   * The version of a channel to ask for what it has shown: often only one of them (HD, FHD…) has an archive, and
-   * it is offered for all of them (offerArchive). The channel itself if it has one, or none has.
-   */
-  withArchive (ch: Channel): Channel {
+  /** Who has an archive, and of what the versions of a channel have in common: all that have one, the longest first */
+  private archives = { v: '', own: new Set<string>(), of: new Map<string, Channel[]>() }
+  private readArchives () {
     const v = this.app.v('channels', 'joins')
     if (this.archives.v !== v) {
       const own = new Set<string>()
-      const of = new Map<string, Channel>()
+      const of = new Map<string, Channel[]>()
       for (const r of this.db.all(`SELECT ${CHANNEL_COLS} FROM channels WHERE archive_days > 0 OR catchup IS NOT NULL`)) {
         const c = toChannel(r)
+        if (!archiveDays(c)) continue
         own.add(c.id)
         const key = this.joins.key(c)
-        const best = of.get(key)
-        if (archiveDays(c) > (best ? archiveDays(best) : 0)) of.set(key, c)
+        const list = of.get(key)
+        if (list) list.push(c); else of.set(key, [c])
       }
+      // (a stable sort: of two that keep as long, the one the provider lists first)
+      for (const list of of.values()) list.sort((a, b) => archiveDays(b) - archiveDays(a))
       this.archives = { v, own, of }
     }
-    return this.archives.own.has(ch.id) ? ch : this.archives.of.get(this.joins.key(ch)) ?? ch
+    return this.archives
+  }
+
+  /** The versions of a channel that have an archive, the one with the longest first */
+  archivesOf (ch: Channel): Channel[] { return this.readArchives().of.get(this.joins.key(ch)) ?? [] }
+
+  /**
+   * The version of a channel to ask for what it has shown: often only one of them (HD, FHD…) has an archive, and
+   * it is offered for all of them (offerArchive). Where several have one: the one that is asked for (`via`, as a
+   * player does that changed stream), else the one an admin chose, else the channel itself, else the longest.
+   * The channel itself when none has one.
+   */
+  withArchive (ch: Channel, via?: string): Channel {
+    const list = this.archivesOf(ch)
+    if (!list.length) return ch
+    const chosen = this.lineup.archive
+    return (via ? list.find((c) => c.id === via) : undefined)
+      ?? list.find((c) => chosen.has(c.id))
+      ?? list.find((c) => c.id === ch.id)
+      ?? list[0]
   }
 
   /** A channel by itself (a favourite, one watched, one searched for) has the archive of its other versions too */

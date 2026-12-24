@@ -13,7 +13,11 @@ export type PlayItem =
   | { kind: 'recording', recording: Recording }
   /** A past programme from the provider's archive; `from` = wall-clock start of playback */
   /** `game`: a game's replay, started on the Sports page (its id there) */
-  | { kind: 'catchup', channel: Channel, programme: Programme, from: number, game?: string }
+  | {
+    kind: 'catchup', channel: Channel, programme: Programme, from: number, game?: string
+    /** The version of the channel it is played from, when somebody chose one in the player */
+    via?: string
+  }
 
 export type PlayerMode = 'dock' | 'full' | 'mini'
 

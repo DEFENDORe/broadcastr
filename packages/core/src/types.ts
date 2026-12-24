@@ -114,6 +114,10 @@ export interface Channel {
   archiveDays?: number
   /** M3U catch-up info */
   catchup?: { type: string, days: number, source?: string }
+  /** Not stored: said of a version in the player's list of streams. The days of archive it keeps itself … */
+  keeps?: number
+  /** … and that catch-up is played from it, unless another is asked for */
+  keepsFirst?: boolean
   /** Not stored: other quality versions of this channel (this one first) when merged, and this version's label */
   variants?: Channel[]
   quality?: string
@@ -268,7 +272,14 @@ export interface ManagedChannel {
    * Its versions, when there is more than one, as they are told apart ("FHD", "HD Backup"). `part`: in a
    * channel joined by hand, which of the joined channels a version is of.
    */
-  versions?: { id: string, label: string, name: string, group: string, source?: string, part?: number }[]
+  versions?: {
+    id: string, label: string, name: string, group: string, source?: string, part?: number
+    /** Days of archive (catch-up) this version keeps */
+    keeps?: number
+  }[]
+  /** Where more than one version keeps an archive: the one catch-up is played from, and who picked it */
+  archive?: string
+  archiveBy?: 'auto' | 'hand'
   /** The version somebody chose to play first */
   first?: string
   /** Somebody joined channels to make it */

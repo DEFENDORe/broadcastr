@@ -31,6 +31,8 @@ export function playbackRoutes (api: Api) {
       start?: number
       stop?: number
       from?: number
+      /** Catch-up: the version of the channel to play it from, when the player chose one */
+      via?: string
       replaces?: { tuner: string, viewer: string }
       auto?: boolean
       lane?: string
@@ -106,15 +108,17 @@ export function playbackRoutes (api: Api) {
     } else if (b.kind === 'catchup') {
       const ch = s.queries.channel(b.id)
       if (!ch) throw new HttpError(404, 'That channel is no longer available.')
-      const url = archiveUrl(s.queries.withArchive(ch), app.source(ch.sourceId), b.from ?? b.start!, b.stop!)
-      const stream = s.vod.proxy.url(url, ch.sourceId, true) + `&lane=${encodeURIComponent(b.lane ?? '')}`
+      // (the version that keeps it may be another provider's: it is that one's stream that is taken)
+      const kept = s.queries.withArchive(ch, typeof b.via === 'string' ? b.via : undefined)
+      const url = archiveUrl(kept, app.source(kept.sourceId), b.from ?? b.start!, b.stop!)
+      const stream = s.vod.proxy.url(url, kept.sourceId, true) + `&lane=${encodeURIComponent(b.lane ?? '')}`
       const hls = stream.replace('/api/proxy?', '/api/proxy/hls/index.m3u8?')
       const converted = b.force !== 'transcode' ? undefined : await s.vod.converted(
-        archived(ch, url, (b.stop! - b.start!) / 1000), caps, true,
-        `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(ch.id)}&mode=transcode`
+        archived(kept, url, (b.stop! - b.start!) / 1000), caps, true,
+        `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(kept.id)}&mode=transcode`
       )
       plan = converted ? (caps.hls ? { type: 'hls', url: hls + '&mode=transcode' } : converted)
-        : kindOf(url) === 'hls' ? { type: 'hls', url: s.vod.proxy.url(url, ch.sourceId) }
+        : kindOf(url) === 'hls' ? { type: 'hls', url: s.vod.proxy.url(url, kept.sourceId) }
           : caps.hls ? { type: 'hls', url: hls }
             : { type: 'ts', url: stream }
     } else {

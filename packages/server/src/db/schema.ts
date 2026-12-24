@@ -221,6 +221,10 @@ const MIGRATIONS: string[] = [
   -- A provider's groups an admin left out of the lineup: not listed, and what is only in them neither
   CREATE TABLE guide_hidden_groups (group_id TEXT PRIMARY KEY);
   `,
+  `
+  -- Of a channel's versions that have an archive: the one an admin chose to play what was shown from
+  ALTER TABLE guide_channels ADD COLUMN archive INTEGER;
+  `,
 ]
 
 /** The version a database has once every entry has run */
