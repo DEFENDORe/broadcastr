@@ -69,18 +69,21 @@ interface Held { label: string, kind: SlotKind, login: number, since: number }
 
 /** Providers count a closed connection a little longer; a freed slot is held back briefly.
  *  Some need longer than others: when one refuses a connection opened right after another closed,
- *  the wait for that source grows (up to SETTLE_MAX_MS), for an hour after the last time that happened. */
-const SETTLE_MS = 1200
+ *  the wait for that source grows (up to SETTLE_MAX_MS), for a while after the last time that happened. Everybody
+ *  who changes channel sits this out: at 1.2 s it was half of what going from catch-up to live took. */
+const SETTLE_MS = 600
 const SETTLE_MAX_MS = 4000
 /**
- * Films are jumped about in, so they wait less than that. But they do wait: a provider that is asked within a tenth
- * of a second of the last connection's end may refuse this one and then every other for minutes, as it takes the two
- * for one stream too many and never notices that they are over. One that needs longer is found out (Slot.refused).
+ * Films are jumped about in, and what is found out about them is kept apart. They do wait as well: a provider that is
+ * asked within a tenth of a second of the last connection's end may refuse this one and then every other for minutes,
+ * as it takes the two for one stream too many and never notices that they are over. One that needs longer is found out
+ * (Slot.refused).
  */
 export const REST_MS = 600
 /** One refusal makes that pause longer by this much at most: it may have had another reason */
 const REST_STEP_MS = 400
-const PAUSES_KEPT_MS = 3600_000
+/** A pause that was made longer stays so for this long: the refusal may have had another reason */
+const PAUSES_KEPT_MS = 900_000
 /** A provider that stayed full however often it was asked is left alone for this long, whoever asks */
 const FULL_MS = 10_000
 /** And for this long it is asked once at a time: so long may it go on counting a stream that is over */
@@ -327,7 +330,7 @@ export class ConnectionLimiter {
   /**
    * The login to open the next stream with: the first that has a stream to spare and is not still
    * waiting out a closed connection. So a provider with a login per stream changes channel without
-   * the pause a single login needs. Undefined: none right now. `soon`: for a film, which waits less.
+   * the pause a single login needs. Undefined: none right now. `soon`: for a film, whose pause is its own.
    * `channel`: for a channel, which needs no pause where there is a stream to spare all the same.
    */
   private freeLogin (sourceId: string, limits: number[], soon = false, channel = false): number | undefined {
@@ -431,7 +434,7 @@ export class ConnectionLimiter {
    * Takes one of the source's slots, waiting for one to free up if every login's limit is reached.
    * Before waiting, idle tuners (nobody watching, not recording) are closed to make room.
    * `signal`: whoever asked no longer wants it, and leaves the queue.
-   * `soon`: for a film, which doesn't wait as long after the last connection as a channel (REST_MS). A skip that
+   * `soon`: for a film, whose pause after the last connection is its own (REST_MS). A skip that
    * another one follows in that time is never asked of the provider.
    */
   acquire (sourceId: string, label: string, opts: {
