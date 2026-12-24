@@ -3252,3 +3252,10 @@ html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(
 html.couch .teams-list .opt { min-height: 54px; }
 html.couch .teams-list :is(.team-logo, .team-dot) { width: 34px; height: 34px; }
 .team-mine { flex: none; color: #f5b83d; }
+
+/* The small player in the guide has no buttons in its middle, but it does say that something is on its way: without
+   that, a programme from the archive or a film that took its time was a black box. */
+@container player (max-height: 260px) {
+  .pc-center.busy { display: flex; }
+  .pc-center.busy > :not(.pc-loading) { display: none; }
+}

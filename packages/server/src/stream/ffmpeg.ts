@@ -384,6 +384,8 @@ export const lastError = (p: FfProc) => (p as Told).lastError?.() ?? ''
  * connection now and then (HTTP 458 and the like), for a moment after another one closed.
  */
 export const refused = (err: string) => /4XX|458|429|509|refused|Connection reset|End of file/i.test(err)
+/** …because all its streams are in use (ffmpeg has no name for 458) */
+export const refusedAsFull = (err: string) => /4XX Client Error, but not|HTTP error (458|429|509)/.test(err)
 /** It ended by itself with an error (or was no use), rather than because it was done or told to stop */
 export const brokeOff = (p: FfProc) => (p as Told).brokeOff?.() ?? false
 

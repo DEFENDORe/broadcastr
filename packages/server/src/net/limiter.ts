@@ -188,11 +188,11 @@ export class ConnectionLimiter {
 
   private full = new Map<string, { status: number, at: number }>()
 
-  /** Channels it refused in a row because it was full, per login: for whichever channel is asked for next */
+  /** Channels (or programmes of its archive) it refused in a row as it was full, per login: for whichever is next */
   private refusals = new Map<string, { n: number, first: number, at: number }>()
 
   /**
-   * It refused a channel because all its streams are in use. How many times in a row that makes, whatever channel it
+   * It refused a stream because all its streams are in use. How many times in a row that makes, whatever channel it
    * was: somebody who tries one after another would otherwise start asking often again with each.
    */
   channelRefused (sourceId: string, login: number, status: number) {
@@ -225,6 +225,9 @@ export class ConnectionLimiter {
     return Math.max(0, at + (picked ? Math.min(gap, PICKED_MS) : gap) - now)
   }
 
+  /** It gave what was asked of it on this login */
+  gave (sourceId: string, login: number) { this.notFull(sourceId + '|' + login, sourceId) }
+
   /** A connection gave what it was asked for: it isn't full any more */
   private notFull (key: string, sourceId: string) {
     this.full.delete(key)
@@ -233,7 +236,7 @@ export class ConnectionLimiter {
     this.refusals.delete(key)
     if (r.n < 2) return
     const s = Math.round((Date.now() - r.first) / 1000)
-    this.onNote(sourceId, `refused a channel ${r.n} times, as its streams were all in use, for ${s} s, then gave it`)
+    this.onNote(sourceId, `refused a stream ${r.n} times, as its streams were all in use, for ${s} s, then gave it`)
   }
 
   /** Told what a provider did, where that is worth knowing afterwards: for the log */

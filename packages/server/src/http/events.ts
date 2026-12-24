@@ -58,6 +58,8 @@ export type ServerEvent =
   }
   /** Video is converted with another graphics chip from now on, or with none: players of a converted film ask again */
   | { type: 'converter' }
+  /** The provider is full, and a programme from its archive waits for a stream (or no longer): for one player */
+  | { type: 'archive', lane: string, waiting: boolean }
   /** The profile's other devices that can be driven from here, and what they are doing */
   | { type: 'remotes', devices: RemoteDevice[] }
   /** Another device of this profile drives this one */

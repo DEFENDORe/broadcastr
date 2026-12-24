@@ -6,6 +6,7 @@ import type { App } from '../app'
 import { HttpError, type Ctx } from '../http/router'
 import { PROVIDER, upstream } from '../net/fetch'
 import { isLimitStatus, limitBackoff, type Slot } from '../net/limiter'
+import { ArchiveRoom } from './archiveRoom'
 import { superseded } from './players'
 import { pipeTsFixed, pipeWeb } from './send'
 
@@ -169,24 +170,41 @@ export class StreamProxy {
     isPlaylistSeen: () => void
   ) {
     const headers: Record<string, string> = {}
+    const lane = ctx.query.get('lane') ?? ''
+    const room = fix
+      ? new ArchiveRoom(this.app, { sourceId: src, login, userId: ctx.user?.id, lane, signal: ctrl.signal })
+      : undefined
+    await room?.ready()
+    ctrl.signal.throwIfAborted()
     if (ctx.req.headers.range) headers.range = String(ctx.req.headers.range)
     let res = await upstream(url, { signal: ctrl.signal, headers, timeout: 20_000, who: PROVIDER })
     // A provider still counting a connection that closed a moment ago refuses this one, for a few seconds.
     // Some say so with a 403 or 404, which is worth two goes more: it may as well mean what it says. (A part of
-    // an HLS stream that isn't there is simply not there.)
+    // an HLS stream that isn't there is simply not there.) A programme from the archive waits its turn, minutes if
+    // need be: pressed again and again instead, it was refused for as long as that went on.
     const { limiter } = this.app
     let learned = false
-    for (let n = 0; n < 4 && !res.ok; n++) {
+    for (let n = 0; !res.ok; n++) {
       const full = isLimitStatus(res.status)
       const soon = fix && limiter.recentlyFreed(src, login)
       if (full && !learned) learned = limiter.refusedSoonAfterClose(src, login)
-      if (!full && !(soon && n < 2)) break
-      res.body?.cancel().catch(() => undefined)
-      await new Promise((r) => setTimeout(r, limitBackoff(n)))
+      if (n >= (full ? (room ? Infinity : 4) : soon ? 2 : 0)) break
+      if (full && room) {
+        const { status } = res
+        res.body?.cancel().catch(() => undefined)
+        if (!await room.refused(status)) {
+          ctrl.signal.throwIfAborted()
+          break
+        }
+      } else {
+        res.body?.cancel().catch(() => undefined)
+        await new Promise((r) => setTimeout(r, limitBackoff(n)))
+      }
       ctrl.signal.throwIfAborted()
       res = await upstream(url, { signal: ctrl.signal, headers, timeout: 20_000, who: PROVIDER })
       if (res.ok && !learned) limiter.refusedSoonAfterClose(src, login)
     }
+    if (res.ok) room?.came()
     const type = res.headers.get('content-type') ?? ''
     const isPlaylist = /mpegurl/i.test(type) || /\.m3u8?(\?|$)/i.test(new URL(res.url || url).pathname)
     if (isPlaylist && res.ok) {

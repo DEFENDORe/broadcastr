@@ -37,7 +37,11 @@ export interface HlsSession {
   /** Requests for the playlist so far, and whether one was answered */
   asking: number
   told?: boolean
+  /** The provider is full, and is being waited for */
+  waiting?: boolean
   stop: () => void
+  /** There is something to play */
+  began?: () => void
   /** What it died of, when what it was made from knows better than ffmpeg */
   why?: () => string | undefined
   /** Live: the longest segment length the player has been told (it must not change mid-stream) */
@@ -161,10 +165,14 @@ export class HlsSessions {
       respawn?: () => FfProc
       /** The provider has been asked often enough, and is full */
       full?: () => boolean
+      /** Refused: waits until the provider may be asked again, however long. False: no more of that. Undefined: not
+       *  for being full */
+      again?: (err: string) => Promise<boolean> | undefined
       /** ffmpeg is through, and won't be started again: what it read from isn't needed any more */
       through?: () => void
       /** Nothing came of it: will starting it again do it another way? */
       otherwise?: () => boolean
+      began?: () => void
       clock?: () => number | undefined
     }
   ): HlsSession {
@@ -194,6 +202,7 @@ export class HlsSessions {
       s.stop = r.stop ?? (() => undefined)
       s.why = r.why
       s.clock = r.clock
+      s.began = r.began
       let attempt = 0
       const watch = (proc: FfProc) => {
         s.proc = proc
@@ -203,6 +212,17 @@ export class HlsSessions {
           const nothing = !s.error && brokeOff(proc) && !existsSync(join(dir, 'index.m3u8'))
           if (nothing && r.respawn && !refused(err) && !/No such file/i.test(err) && r.otherwise?.()) {
             try { watch(r.respawn()) } catch (e) { s.error = (e as Error).message; r.through?.() }
+            return
+          }
+          const waits = nothing && r.respawn ? r.again?.(err) : undefined
+          if (waits) {
+            s.waiting = true
+            void waits.catch(() => false).then((on) => {
+              s.waiting = false
+              if (s.done) return
+              if (!on) { s.error = r.why?.() ?? "Your provider's streams are all in use."; r.through?.(); return }
+              try { watch(r.respawn!()) } catch (e) { s.error = (e as Error).message; r.through?.() }
+            })
             return
           }
           // Refused by the provider before anything was written: wait and try again
@@ -261,7 +281,7 @@ export class HlsSessions {
   async servePlaylist (ctx: Ctx, s: HlsSession, token: string) {
     s.lastSeen = Date.now()
     const file = join(s.dir, 'index.m3u8')
-    const deadline = Date.now() + 30_000
+    let deadline = Date.now() + 30_000
     // Wait for a couple of segments so playback doesn't stall straight away
     s.asking++
     for (;;) {
@@ -274,6 +294,7 @@ export class HlsSessions {
       if (s.replaced) throw superseded()
       // (it is being waited for, however long that takes)
       s.lastSeen = Date.now()
+      if (s.waiting) deadline = Date.now() + 30_000
       if (existsSync(file)) {
         const text = readFileSync(file, 'utf8')
         const segs = (text.match(/^#EXTINF/gm) ?? []).length
@@ -291,6 +312,7 @@ export class HlsSessions {
       if (Date.now() > deadline) throw new HttpError(504, "The stream didn't start in time.")
       await new Promise((r) => setTimeout(r, 100))
     }
+    if (!s.told) s.began?.()
     s.told = true
     let text = readFileSync(file, 'utf8')
     // ffmpeg gave up in the middle of it. Told that this is the end, the player plays what there is and then asks

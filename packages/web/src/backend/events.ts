@@ -87,6 +87,9 @@ function hear (backend: Backend, data: string) {
     case 'converter':
       void import('../player/controller').then(({ player }) => player.convertAnew())
       break
+    case 'archive':
+      void import('../player/controller').then(({ player }) => player.archiveWaits(m.lane, m.waiting))
+      break
     case 'stopped':
       void import('../player/controller').then(({ player }) => player.onStoppedEvent(m))
       break

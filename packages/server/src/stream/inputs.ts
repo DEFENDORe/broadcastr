@@ -9,6 +9,7 @@ import { videoEncodeArgs, convertOtherwise, chipFailed, audioAacArgs, CHANNEL_IN
 import { findRandomAccess } from '@broadcastr/core/lib/keyframe'
 import { TS, findSync } from './ts'
 import { canWrite } from '../http/router'
+import { untilRoom } from './room'
 import type { Tuner } from './tuner'
 
 export interface InputHandlers {
@@ -38,8 +39,6 @@ export interface Input {
  * for two or three minutes after it has ended, above all one from their archive.
  */
 const FULL_PATIENCE = 300_000
-/** While it is waited for a stream, the provider is asked this often how many it still counts (ms) */
-const LOOK_EVERY = 5000
 /** What the provider says it counts, and what it has been asked, for every channel on a login (net/limiter.ts) */
 export interface Room {
   /** Refused, as all its streams are in use */
@@ -81,19 +80,6 @@ export class HttpTsInput implements Input {
   /** `free` was believed once, and the provider refused all the same: what it says there is no use */
   private misled = false
 
-  /**
-   * Waits until a provider that was full may be asked again. Asking for the stream makes some go on counting the one
-   * that ended, asking how many they count doesn't: so that is asked meanwhile, and the stream as soon as one is free.
-   */
-  private async untilRoom (ms: number) {
-    const until = Date.now() + ms
-    for (let left = ms; left > 0 && !this.stopped; left = until - Date.now()) {
-      await sleep(Math.min(left, LOOK_EVERY))
-      if (this.misled || this.stopped || until - Date.now() < 1000) continue
-      if (await this.room?.free().catch(() => undefined)) { this.misled = true; return }
-    }
-  }
-
   start (h: InputHandlers) { void this.loop(h) }
 
   private async loop (h: InputHandlers) {
@@ -124,7 +110,7 @@ export class HttpTsInput implements Input {
       picked = false
       if (wait > 0) {
         if (wait > 3000) h.waiting(true)
-        await this.untilRoom(wait)
+        if (await untilRoom(wait, () => this.stopped, this.misled ? undefined : this.room?.free)) this.misled = true
         if (this.stopped) return
       }
       try {

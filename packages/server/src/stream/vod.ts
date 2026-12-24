@@ -18,7 +18,7 @@ import type { Queries } from '../data/queries'
 import { HttpError, drained, type Ctx } from '../http/router'
 import { UpstreamError } from '../net/fetch'
 import { hlsOutput, laneOf, type HlsSession, type HlsSessions } from './hls'
-import { ff, spawnFfmpeg, kill, lastError, brokeOff, refused, type FfProc } from './ffmpeg'
+import { ff, spawnFfmpeg, kill, lastError, brokeOff, refused, refusedAsFull, type FfProc } from './ffmpeg'
 import { overOneConnection } from './oneConnection'
 import { FilmLanes } from './filmLanes'
 import { superseded } from './players'
@@ -35,6 +35,7 @@ import type { Skip } from '@broadcastr/core/lib/skips'
 import { pickAudio, pickSubtitle, type TrackWishes } from '@broadcastr/core/lib/tracks'
 import type { Skips } from './skips'
 import { LookAhead } from './ahead'
+import { ArchiveRoom } from './archiveRoom'
 import { StreamProxy } from './proxy'
 import { Stills } from './stills'
 import { limitBackoff, isLimitStatus, isNoRoom, type Slot } from '../net/limiter'
@@ -721,7 +722,9 @@ export class Vod {
   /** `final`: no other way of playing it will do better, so the player stops there and says why */
   problem (userId: string, itemId: string) {
     const p = this.problems.get(`${userId}:${itemId}`)
-    return p && Date.now() - p.at < 60_000 ? { why: p.why, full: p.full, final: p.final } : undefined
+    if (!p || Date.now() - p.at >= 60_000) return undefined
+    // (`counting`: it is the provider who says so, of a stream that has ended most likely, not somebody here)
+    return { why: p.why, full: p.full, final: p.final, counting: p.why === FULL }
   }
   private failed (ctx: Ctx, it: VodItem, why: string, final = false, full = why === FULL) {
     if (this.problems.size > 500) this.problems.clear()
@@ -735,6 +738,13 @@ export class Vod {
   private refusedRoom (ctx: Ctx, it: VodItem | undefined, e: unknown): never {
     if (it && isNoRoom(e)) this.failed(ctx, it, (e as Error).message, false, true)
     throw e
+  }
+
+  /** Where a programme from the archive waits for a provider that is full */
+  private archiveRoom (ctx: Ctx, slot: Slot, signal: AbortSignal) {
+    const { sourceId, login } = slot
+    const lane = ctx.query.get('lane') ?? ''
+    return new ArchiveRoom(this.app, { sourceId, login, userId: ctx.user?.id, lane, signal })
   }
 
   async serveStream (ctx: Ctx, it: VodItem) {
@@ -856,6 +866,10 @@ export class Vod {
       '2000000',
       'pipe:1',
     ]
+    // (a programme from the archive waits for a provider that is full, see archiveRoom.ts)
+    const room = straight && slot ? this.archiveRoom(ctx, slot, gone.signal) : undefined
+    await room?.ready()
+    if (closed) return
     const sess = this.session(ctx, it, mode)
     const server = this.serverOf(it)
     let refusals = 0
@@ -879,6 +893,7 @@ export class Vod {
         if (lost) return
         // (said when something comes: until then it may turn out that nothing does, and that has a reason)
         if (!got) {
+          room?.came()
           ctx.res.writeHead(200, {
             'content-type': 'video/mp4',
             'cache-control': 'no-store',
@@ -917,6 +932,10 @@ export class Vod {
       this.failed(ctx, it, says || inWords(err), !!says || (it.local && hopeless(err)))
       // When ffmpeg can't even open the input, wait and try again before giving up (unless the provider has been
       // asked often enough)
+      if (room && refusedAsFull(err)) {
+        if (await room.refused(458)) continue
+        break
+      }
       if (!refusal || refusals === 3 || slot?.full()) break
       this.app.log('warn', `${it.title}: provider refused the connection, retrying (${refusals + 1})`)
       await new Promise((r) => setTimeout(r, limitBackoff(refusals++)))
@@ -1014,7 +1033,13 @@ export class Vod {
       }
       // (a key of its own: another device may play the same film as one long request, see `session`)
       const vkey = `${user.id}:${shown.id}:${laneOf(key)}`
+      // (nobody wants it any more, before it has begun or after)
+      const over = new AbortController()
+      signal.addEventListener('abort', () => over.abort(), { once: true })
+      const room = slot && !item ? this.archiveRoom(ctx, slot, over.signal) : undefined
       try {
+        await room?.ready()
+        signal.throwIfAborted()
         // (catch-up has no end to jump to: it is read from front to back, see below)
         const input = !slot ? src.input
           : item ? await overOneConnection(slot, src.input, t, lost, ctx.device) : slot.url(src.input)
@@ -1085,6 +1110,8 @@ export class Vod {
             proc,
             respawn: spawn,
             full: () => !!slot?.full(),
+            again: (err) => room && refusedAsFull(err) ? room.refused(458) : undefined,
+            began: () => room?.came(),
             through: () => slot?.release(),
             otherwise: () => {
               if (!enc || !convertOtherwise(id, enc)) return false
@@ -1092,6 +1119,7 @@ export class Vod {
               return true
             },
             stop: () => {
+              over.abort()
               slot?.release()
               this.hlsEnds.delete(vkey)
               if (this.sessions.delete(vkey)) this.app.events.send({ type: 'tuners' })

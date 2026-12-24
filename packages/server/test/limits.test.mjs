@@ -699,7 +699,7 @@ test('a provider that goes on being full is asked for channels less and less oft
   // It gives one: all of that is over
   slot.came()
   assert.deepEqual([limiter.channelAskIn('s', 0), slot.full()], [0, undefined])
-  assert.match(notes[1], /^refused a channel 8 times, .* for 98 s, then gave it$/)
+  assert.match(notes[1], /^refused a stream 8 times, .* for 98 s, then gave it$/)
   // And what was long ago says nothing about now
   limiter.channelRefused('s', 0, 458)
   t.mock.timers.tick(180_000)

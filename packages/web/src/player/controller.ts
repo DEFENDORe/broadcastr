@@ -210,6 +210,10 @@ class PlayerController {
 
   async play (item: PlayItem, opts: PlayOptions = {}) {
     if (!opts.auto && !opts.here && this.elsewhere(item, opts)) return
+    if (item.kind === 'catchup' && this.keepsLess.has(item.channel.sourceId)) {
+      const from = laterStart(item.channel, item.from)
+      if (from && from < item.programme.stop - 5 * 60_000) this.begunLater = item = { ...item, from }
+    }
     const token = ++this.token
     const prev = get().item
     const same = !!prev && itemId(prev) === itemId(item) && prev.kind === item.kind
@@ -1653,6 +1657,11 @@ class PlayerController {
     set({ status: 'error', error, busy: [], reconnecting: 0, waiting: false })
   }
 
+  /** Server push: the provider is full, and what this player wants from its archive waits (or no longer) */
+  archiveWaits (lane: string, waiting: boolean) {
+    if (lane === this.lane && get().item?.kind === 'catchup' && /loading|buffering/.test(get().status)) set({ waiting })
+  }
+
   /** Server push: something this user was playing was stopped */
   onStoppedEvent (ev: {
     kind: 'live' | 'vod' | 'catchup'
@@ -1676,10 +1685,19 @@ class PlayerController {
   /** The stream wasn't to be had: said in words here, and as it came in the server's log */
   private refused (status: number | undefined, detail: string) {
     if (status === 404 && this.withoutBeginning(detail)) return
+    // The server has waited for a full archive for as long as a browser lets it: once more, as one provider was seen
+    // to go on counting a stream for five minutes after it ended
+    const it = get().item
+    if (status === 458 && it?.kind === 'catchup' && get().waiting && this.fullWaits++ < 1) {
+      void this.play(it, { auto: true })
+      return
+    }
     const passing = status === undefined || status >= 500 || [409, 429, 458].includes(status)
     this.fail(refusedInWords(status, get().item?.kind === 'catchup'), detail, passing)
   }
 
+  /** Sources whose archive goes back less far than they say, as was found out: not asked for what has gone again */
+  private keepsLess = new Set<string>()
   /** A programme begun later than asked, as its beginning has left the archive: said once it plays */
   private begunLater: PlayItem | null = null
   /** The archive hasn't got this from its beginning on, but perhaps the rest of it: true, and that is tried */
@@ -1812,6 +1830,12 @@ class PlayerController {
     const err = this.video.error
     if (!err) return
     if (this.anotherWay(err.code, err.message)) return
+    // An iPhone gives up on a programme from the archive sooner than the server does, too
+    if (s.waiting && s.item.kind === 'catchup') {
+      if (this.fullWaits++ < FULL_WAITS) { void this.play(s.item, { auto: true }); return }
+      this.fail(refusedInWords(458, true), 'the provider stayed full', false)
+      return
+    }
     // (an iPhone's own player doesn't say what was answered)
     if (this.withoutBeginning(err.message || `error ${err.code}`)) return
     // An iPhone gives up on a channel sooner than the server does, which is still asking the provider for it
@@ -1919,6 +1943,7 @@ class PlayerController {
       const going = this.lastGood.item === s.item && Date.now() - this.lastGood.at < 2000
       if (this.begunLater) {
         if (this.begunLater === s.item && s.item.kind === 'catchup') {
+          this.keepsLess.add(s.item.channel.sourceId)
           toast(`Your provider no longer has the beginning. Playing from ${fmtTime(s.item.from)}.`)
         }
         this.begunLater = null
@@ -2254,7 +2279,7 @@ class PlayerController {
       at: Math.round(s.live ? (s.position - s.liveEdge) / 1000 : s.position),
       how: s.playMode,
     }
-    void api<{ why?: string, full?: boolean, final?: boolean }>('/api/play/problem', {
+    void api<{ why?: string, full?: boolean, final?: boolean, counting?: boolean }>('/api/play/problem', {
       method: 'POST',
       body: JSON.stringify(body),
       headers: { 'content-type': 'application/json' },
@@ -2272,13 +2297,15 @@ class PlayerController {
         return
       }
       if (token !== this.token) return
+      // The provider still counts a stream that ended: a film that was only just picked waits for that as well
+      if (r.counting && get().status === 'error' && s.item && this.waitsForRoom(s.item, true)) return
       // Given up: the server may know better why than the browser does
       if (get().status === 'error') set({ error: r.why })
       // About to be asked for again, and the provider is full: asking on and on would only make that last
       // (unless it plays again by now, or somebody paused it: the answer comes late)
       else if (r.full && get().status !== 'playing' && get().status !== 'paused') {
         clearTimeout(this.retryTimer)
-        if (!s.item || !this.waitsForRoom(s.item)) this.fail(r.why, r.why, false)
+        if (!s.item || !this.waitsForRoom(s.item, r.counting)) this.fail(r.why, r.why, false)
       }
     }).catch(() => undefined)
   }
@@ -2290,13 +2317,18 @@ class PlayerController {
   /**
    * A film that was playing, and its provider says it is full: it still counts the stream that ended when the
    * film was paused or skipped in, and lets go of it within minutes. It is asked again every half minute, without
-   * anybody pressing anything, and the player says that it waits. False: it has waited long enough, or the film
-   * never played, and the reason is shown.
+   * anybody pressing anything, and the player says that it waits. One that never played only where the provider
+   * still `counts` a stream that is over: somebody here may have it for hours. False: the reason is shown.
    */
-  private waitsForRoom (it: PlayItem): boolean {
+  private waitsForRoom (it: PlayItem, counts = false): boolean {
     const film = it.kind === 'movie' || it.kind === 'episode'
-    if (!film || this.lastGood.item !== it || this.fullWaits >= FULL_WAITS) return false
+    if (!film || this.fullWaits >= FULL_WAITS || (!counts && this.lastGood.item !== it)) return false
     this.fullWaits++
+    // (one that never played was refused in every way there is of playing it, which says nothing about them)
+    if (this.lastGood.item !== it && !convertFirst(itemId(it))) {
+      this.tried.clear()
+      this.forced = undefined
+    }
     const at = this.wasAt && Date.now() - this.wasAt.when < 60_000 ? this.wasAt.at : this.currentSeconds()
     const token = this.token
     clearTimeout(this.loadTimer)

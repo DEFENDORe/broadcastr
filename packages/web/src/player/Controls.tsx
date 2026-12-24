@@ -263,7 +263,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
 
       {/* centre: big transport (hidden on small players, where the bar has them) */}
       {!s.error && (
-        <div className="pc-center">
+        <div className={'pc-center' + (loading ? ' busy' : '')}>
           {canSeek && (
             <button
               className="pbtn ring hide-sm"
