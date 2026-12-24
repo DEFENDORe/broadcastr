@@ -114,7 +114,7 @@ export function ChannelLookDialog ({ id }: { id: string }) {
           />
         </label>
         <div className="row end">
-          {(c.given || c.ownLogo) && (
+          {(c.named || c.ownLogo) && (
             <button
               className="btn ghost"
               disabled={busy}

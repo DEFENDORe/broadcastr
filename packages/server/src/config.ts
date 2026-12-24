@@ -49,6 +49,10 @@ export interface ServerSettings {
   vaapiDevice: string
   /** Transcodes allowed at once (0 = no limit) */
   maxTranscodes: number
+  /** Channels are shown without the tag their provider put in front of their names ("US| …": core tidyName.ts) */
+  tidyNames: boolean
+  /** Groups a provider tagged alike ("US| NEWS", "US| SPORTS") are listed together under their tag */
+  groupTags: boolean
   /** What is read of a provider's film stays on the disk while it plays (stream/filmKept.ts) */
   keepFilms: boolean
   /** Allow sources on the local network (e.g. a Tvheadend box) */
@@ -104,6 +108,8 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   hwaccel: 'none',
   vaapiDevice: '/dev/dri/renderD128',
   maxTranscodes: 2,
+  tidyNames: false,
+  groupTags: false,
   keepFilms: true,
   allowLan: true,
   recordingsPreempt: true,

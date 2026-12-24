@@ -20,6 +20,7 @@ import { withoutLogin } from './data/mask'
 import { Parental } from './data/parental'
 import { Joins } from './data/joins'
 import { Looks } from './data/looks'
+import { setTidy } from './db/rows'
 import { GuideShifts } from './data/guideShift'
 import { Kinds } from './data/kinds'
 import { MyGroups } from './data/myGroups'
@@ -177,6 +178,14 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const workerFile = join(here(), 'import-worker.mjs')
   const catalog = new Catalog(app, workerFile)
   const joins = new Joins(app)
+  // (before any channel is made: they are shown without their provider's tag where that is asked for)
+  setTidy(app.settings.tidyNames)
+  app.onSettings((s, before) => {
+    if (s.groupTags !== before.groupTags) app.changed(['groups'])
+    if (s.tidyNames === before.tidyNames) return
+    setTidy(s.tidyNames)
+    app.changed(['channels'])
+  })
   const looks = new Looks(app)
   catalog.afterContent.add(() => looks.read())
   const shifts = new GuideShifts(app)

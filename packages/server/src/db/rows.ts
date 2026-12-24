@@ -2,6 +2,7 @@
 
 import type { Channel, Movie, Series, Episode, Group, Programme } from '@broadcastr/core/types'
 import { versionKey } from '@broadcastr/core/lib/variants'
+import { tidyName } from '@broadcastr/core/lib/tidyName'
 import { j, pj, type Row } from './sqlite'
 
 /** What an admin calls a channel and the picture it has (data/looks.ts keeps them, and hands them over here) */
@@ -10,6 +11,14 @@ let looks: { byId: ReadonlyMap<string, Look>, byKey: ReadonlyMap<string, Look> }
 export function setLooks (byId: ReadonlyMap<string, Look>, byKey: ReadonlyMap<string, Look>) {
   looks = byId.size ? { byId, byKey } : undefined
 }
+/** Whether channels are shown without their provider's tag ("US| …"): a setting, handed over by the server */
+let tidy = false
+export function setTidy (on: boolean) { tidy = on }
+
+/** What a channel is shown as: the name an admin gave it, else its own, without its tag where that is asked for */
+export const shownName = (c: Pick<Channel, 'id' | 'sourceId' | 'name'>): string =>
+  lookOf(c)?.name ?? (tidy ? tidyName(c.name) : c.name)
+
 /** (a version the provider adds later has the look of the channel it is a version of) */
 export const lookOf = (c: Pick<Channel, 'id' | 'sourceId' | 'name'>): Look | undefined =>
   looks && (looks.byId.get(c.id) ?? looks.byKey.get(versionKey(c)))
@@ -33,8 +42,10 @@ export function toChannel (r: Row): Channel {
   if (c.catchup) hide(c.catchup, 'source')
   // Every channel is made here, so here it gets the name and the picture an admin gave it. What it is called by
   // its provider stays with it (`given`): which channels are one, their quality and their guide go by that.
+  // The same for a name without its provider's tag.
   const look = looks && lookOf(c)
-  if (look?.name && look.name !== c.name) { c.given = c.name; c.name = look.name }
+  const shown = look?.name ?? (tidy ? tidyName(c.name) : c.name)
+  if (shown !== c.name) { c.given = c.name; c.name = shown }
   if (look?.logo) c.logo = look.logo
   return hide(c, 'url')
 }

@@ -18,6 +18,7 @@ import {
 } from '@broadcastr/core/lib/variants'
 import type { Joins } from './joins'
 import { asGiven } from './looks'
+import { tagOf } from '@broadcastr/core/lib/tidyName'
 import type { GuideShifts } from './guideShift'
 import { archiveDays } from '@broadcastr/core/lib/catchup'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
@@ -25,7 +26,7 @@ import { mergeVod, vodKey, sortVersions, setPreferredLang } from '@broadcastr/co
 import type { App } from '../app'
 import type { Catalog } from './catalog'
 import {
-  CHANNEL_COLS, MOVIE_COLS, SERIES_COLS, EPISODE_COLS, PROGRAMME_COLS, toChannel, lookOf, toMovie, toSeries,
+  CHANNEL_COLS, MOVIE_COLS, SERIES_COLS, EPISODE_COLS, PROGRAMME_COLS, toChannel, lookOf, shownName, toMovie, toSeries,
   toEpisode, toGroup, toProgramme, copyRow,
 } from '../db/rows'
 import { HttpError } from '../http/router'
@@ -299,6 +300,7 @@ export class Queries {
           id: c.id,
           name: c.name,
           ...(c.given ? { given: c.given } : {}),
+          ...(look?.name ? { named: true } : {}),
           ...(look?.logo ? { ownLogo: true } : {}),
           ...(shift ? { shift } : {}),
           group: c.group,
@@ -350,7 +352,7 @@ export class Queries {
       all: () => true,
       hidden: (c) => c.hidden,
       guide: (c) => c.guideBy !== 'auto' || !!c.shift,
-      look: (c) => !!c.given || !!c.ownLogo,
+      look: (c) => !!c.named || !!c.ownLogo,
       version: (c) => !!c.first,
       // (made of several, by their names or by hand, or one that was taken out of such a channel)
       joined: (c) => !!c.versions || !!c.alone,
@@ -433,7 +435,11 @@ export class Queries {
     ).map((r) => r.item_id)
   }
 
-  groupsFor (viewer: Viewer, kind: ItemKind): GroupEntry[] {
+  /**
+   * The groups there are, as the group lists have them. `plain`: as other apps are offered them, each under the
+   * name its provider gave it, whatever the setting that lists them by their tags.
+   */
+  groupsFor (viewer: Viewer, kind: ItemKind, plain = false): GroupEntry[] {
     const sources = this.catalog.all().filter((s) => s.enabled)
     const multi = sources.length > 1
     const hideAdult = viewer.prefs.hideAdult || viewer.kids
@@ -500,8 +506,7 @@ export class Queries {
       },
       // (the order of the groups, and of the channels in one: views/groups/Arrange.tsx)
       ...(all.length > 1 || kind === 'live'
-        ? [{ key: MY_GROUP + 'arrange', name: kind === 'live' ? 'Arrange groups and channels…' : 'Arrange groups…',
-          icon: 'sort', action: true }]
+        ? [{ key: MY_GROUP + 'arrange', name: 'Arrange…', icon: 'sort', action: true }]
         : [])
     )
     if (own.length) out.push({ key: 'h:own', name: 'Your library', heading: true }, ...own.map(entry))
@@ -517,7 +522,30 @@ export class Queries {
         const count = groups.reduce((n, g) => n + g.count, 0)
         out.push({ key: ALL_OF + s.id, name: `All from ${s.name}`, count, icon: 'list' })
       }
-      out.push(...groups.map(entry))
+      if (plain || !this.app.settings.groupTags) { out.push(...groups.map(entry)); continue }
+      // Groups a provider tagged alike ("US| NEWS", "US| SPORTS") are listed together under their tag, each
+      // without it. A tag only one group has says nothing, and that group stays as it is.
+      const tagged = new Map<string, { g: Group, rest: string }[]>()
+      for (const g of groups) {
+        const t = tagOf(g.name)
+        if (t) tagged.set(t.tag, [...(tagged.get(t.tag) ?? []), { g, rest: t.rest }])
+      }
+      for (const [tag, list] of tagged) if (list.length < 2) tagged.delete(tag)
+      const under = new Set([...tagged.values()].flat().map((x) => x.g))
+      const others = groups.filter((g) => !under.has(g)).map(entry)
+      // (with nothing tagged alike the list is as it was)
+      if (!tagged.size) { out.push(...others); continue }
+      const heading = (key: string, name: string): GroupEntry =>
+        ({ key: `h:${s.id}:${key}`, name, heading: true, sub: true })
+      for (const [tag, list] of tagged) {
+        out.push(heading('tag:' + tag, tag))
+        out.push(...list.map(({ g, rest: name }): GroupEntry => ({
+          ...entry(g), name, sourceName: multi ? `${names.get(g.sourceId)} · ${tag}` : tag,
+        })))
+      }
+      // What has no tag, or one of its own, comes last, under a heading too: it folds away like the others.
+      // All of them are under the provider's own heading, and go when that is folded away.
+      if (others.length) out.push(heading('rest', 'Other groups'), ...others)
     }
     return out
   }
@@ -1010,8 +1038,8 @@ export class Queries {
       `SELECT id, name, source_id FROM ${table}`
     ).iterate() as Iterable<{ id: string, name: string, source_id: string }>) {
       // (a channel is found by what an admin called it as well)
-      const named = table === 'channels' ? lookOf({ id: r.id, sourceId: r.source_id, name: r.name })?.name : undefined
-      rows.push([r.id, (named ? named + ' ' + r.name : r.name).toLowerCase(), r.source_id])
+      const named = table === 'channels' ? shownName({ id: r.id, sourceId: r.source_id, name: r.name }) : r.name
+      rows.push([r.id, (named !== r.name ? named + ' ' + r.name : r.name).toLowerCase(), r.source_id])
     }
     this.index.set(table, { v, rows })
     return rows

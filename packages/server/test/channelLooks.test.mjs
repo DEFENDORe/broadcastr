@@ -219,3 +219,43 @@ test('lists in an order of one’s own: the channels of a group, Favourites, and
   assert.deepEqual(await call('/api/order'), [])
   assert.match((await call('/api/order', { ids: [a] })).error, /Which list/)
 })
+
+test('names without the provider’s tag, where that is asked for: shown so, and the same channels in every other way', async () => {
+  const set = (tidyNames) => call('/api/admin/settings', { tidyNames }, 'PATCH')
+  const before = await rowOf('US| NEWS ONE HD')
+  await set(true)
+  assert.equal(await rowOf('US| NEWS ONE HD'), undefined)
+  const news = await rowOf('NEWS ONE HD')
+  assert.equal(news.given, 'US| NEWS ONE HD')
+  assert.equal(news.epgKey, before.epgKey)
+  assert.deepEqual(news.variants.map((v) => [v.name, v.quality]), [['NEWS ONE HD', 'HD'], ['NEWS ONE SD', 'SD']])
+  // (two countries' channels of one name are no more one channel than before)
+  assert.equal((await all()).filter((c) => c.name.startsWith('NEWS ONE')).length, 2)
+  for (const q of ['news one', 'us| news']) {
+    assert.ok((await call('/api/search?q=' + encodeURIComponent(q))).channels.some((c) => c.id === news.id), q)
+  }
+  // It is no name somebody gave it: Settings → Channels lists none, and one that is given goes before it
+  assert.deepEqual((await call('/api/manage/channels?show=look')).rows, [])
+  const ids = news.variants.map((v) => v.id)
+  await call('/api/manage/look', { ids, name: 'Mine' })
+  assert.equal((await rowOf('Mine')).given, 'US| NEWS ONE HD')
+  await call('/api/manage/look', { ids, name: '' })
+  await set(false)
+  assert.equal((await rowOf('US| NEWS ONE HD')).given, undefined)
+})
+
+test('groups tagged alike are listed together under their tag, and other apps get them as they were', async () => {
+  const listed = async () => (await call('/api/groups?kind=live'))
+    .filter((x) => x.heading ? /:(tag:|rest$)/.test(x.key) : x.key.includes(':live:'))
+    .map((x) => (x.heading ? `[${x.name}]` : x.name))
+  assert.deepEqual(await listed(), ['US| NEWS', 'US| MIX', 'US| KIDS', 'UK| NEWS'])
+  const keys = (await call('/api/groups?kind=live')).filter((x) => x.key.includes(':live:')).map((x) => x.key)
+  await call('/api/admin/settings', { groupTags: true }, 'PATCH')
+  // (a tag only one group has is no heading: that group is with the rest, which come last)
+  assert.deepEqual(await listed(), ['[US]', 'NEWS', 'MIX', 'KIDS', '[Other groups]', 'UK| NEWS'])
+  const now = (await call('/api/groups?kind=live')).filter((x) => x.key.includes(':live:'))
+  assert.deepEqual(now.map((x) => x.key).sort(), [...keys].sort())
+  assert.equal(now.find((x) => x.name === 'MIX').sourceName, 'US')
+  await call('/api/admin/settings', { groupTags: false }, 'PATCH')
+  assert.deepEqual(await listed(), ['US| NEWS', 'US| MIX', 'US| KIDS', 'UK| NEWS'])
+})

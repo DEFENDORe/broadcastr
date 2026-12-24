@@ -25,6 +25,8 @@ export interface GroupEntry {
   locked?: boolean
   /** A section title in the list ("Your library"), not a category */
   heading?: boolean
+  /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
+  sub?: boolean
   /** An IPTV category the user added to My library */
   inLibrary?: boolean
   /** Not a group but something to do in the list ("Edit groups…") */
@@ -69,10 +71,13 @@ export const GroupPanel = memo(function GroupPanel (
     const s = q.trim().toLowerCase()
     if (s) return groups.filter((g) => !g.heading && !g.action && g.name.toLowerCase().includes(s))
     const out: GroupEntry[] = []
+    // (a heading under another goes with it, and folds what is its own)
+    let shut = false
     let hidden = false
     for (const g of groups) {
-      if (g.heading) hidden = folded.includes(g.key)
-      if (g.heading || !hidden) out.push(g)
+      if (g.heading && !g.sub) shut = folded.includes(g.key)
+      if (g.heading) hidden = shut || folded.includes(g.key)
+      if (g.heading ? !(g.sub && shut) : !hidden) out.push(g)
     }
     return out
   }, [groups, q, folded])
@@ -153,16 +158,16 @@ export const GroupPanel = memo(function GroupPanel (
   useEffect(() => {
     const key = wanted.current
     if (!key) return
-    let under = ''
+    let under: string[] = []
     let found = false
     for (const g of groups) {
-      if (g.heading) under = g.key
+      if (g.heading) under = g.sub ? [under[0], g.key] : [g.key]
       else if (g.key === key) { found = true; break }
     }
     // (not before the list is here)
     if (!found) return
     wanted.current = null
-    if (under) setFolded((f) => (f.includes(under) ? f.filter((k) => k !== under) : f))
+    setFolded((f) => (f.some((k) => under.includes(k)) ? f.filter((k) => !under.includes(k)) : f))
   }, [sought, groups]) // eslint-disable-line react-hooks/exhaustive-deps
   const onBlur = (e: React.FocusEvent<HTMLElement>) => {
     if (!couch || e.currentTarget.contains(e.relatedTarget)) return
@@ -199,7 +204,7 @@ export const GroupPanel = memo(function GroupPanel (
               return (
                 <button
                   key={g.key}
-                  className={'group-heading' + (shut ? ' shut' : '')}
+                  className={'group-heading' + (shut ? ' shut' : '') + (g.sub ? ' sub' : '')}
                   data-nav
                   data-nav-id={g.key}
                   aria-expanded={!shut}

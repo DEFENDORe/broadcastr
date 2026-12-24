@@ -137,7 +137,7 @@ export class XtreamApi {
   }
 
   private categories ({ ctx, viewer }: Request, kind: ItemKind) {
-    const groups = this.s.queries.groupsFor(viewer, kind).filter((g) => isCategoryKey(g.key) && !g.locked)
+    const groups = this.s.queries.groupsFor(viewer, kind, true).filter((g) => isCategoryKey(g.key) && !g.locked)
     return ctx.json(groups.map((g) => ({
       category_id: String(this.category(g.key)),
       category_name: g.sourceName ? `${g.name} (${g.sourceName})` : g.name,

@@ -20,6 +20,7 @@ import { ask } from '../../ui/ask'
 import { programmeStore } from '../programme/store'
 import { channelOrder, setChannelOrder, type ChannelOrder } from '../../data/channelOrder'
 import { Group, Pick, Row, Toggle } from './parts'
+import { useServerSettings } from './ServerPanel'
 
 /** So many at a time, and so many at most: a list of thousands is searched, not scrolled */
 const STEP = 60
@@ -75,6 +76,7 @@ const EMPTY: Record<ManagedFilter, string> = {
 function ListOptions () {
   const s = useSettings((x) => x)
   const [order, setOrder] = useState(channelOrder)
+  const admin = useIsAdmin()
   return (
     <Group title="Channel lists" scope="you">
       <Row label="Channel order" scope="device" hint="Your provider’s own order, or by name.">
@@ -124,6 +126,8 @@ function ListOptions () {
           Arrange…
         </Pick>
       </Row>
+      {admin && <TidyRow />}
+      {admin && <GroupTagsRow />}
       <Row label="Hide channels without a guide">
         <Toggle
           label="Hide channels without a guide"
@@ -142,6 +146,34 @@ function ListOptions () {
         />
       </Row>
     </Group>
+  )
+}
+
+/** Names without the provider's tag: for everybody, so an admin's (the server's settings are theirs to read) */
+function TidyRow () {
+  const { s, save } = useServerSettings()
+  return (
+    <Row
+      label="Short channel names"
+      scope="all"
+      hint="Leaves out the tag a provider puts in front of a name: “US| News One” is listed as “News One”. The group still says where a channel is from, and a name you gave a channel yourself stays."
+    >
+      <Toggle label="Short channel names" checked={!!s?.tidyNames} onChange={(v) => void save({ tidyNames: v })} />
+    </Row>
+  )
+}
+
+/** … and the same tags on groups: those that share one are listed together under it */
+function GroupTagsRow () {
+  const { s, save } = useServerSettings()
+  return (
+    <Row
+      label="Groups by their tag"
+      scope="all"
+      hint="Groups your provider tagged alike are listed together: “US| News” and “US| Sports” become News and Sports under a heading US, which folds away. In Live TV, Movies and Series."
+    >
+      <Toggle label="Groups by their tag" checked={!!s?.groupTags} onChange={(v) => void save({ groupTags: v })} />
+    </Row>
   )
 }
 
@@ -219,7 +251,7 @@ function ChannelRow ({ c, admin, combined }: { c: ManagedChannel, admin: boolean
         <b>{c.name}{admin && <Icon name="edit" size={13} />}</b>
         <small>
           {c.group}{c.source ? ' · ' + c.source : ''}
-          {c.given && <span className="cm-tag" title={`Your provider calls it ${c.given}`}>custom name</span>}
+          {c.named && <span className="cm-tag" title={`Your provider calls it ${c.given}`}>custom name</span>}
           {c.joined && <span className="cm-tag" title="Somebody merged channels to make this one">custom merge</span>}
           {c.alone && <span className="cm-tag" title="Somebody took this stream out of its channel">split off</span>}
         </small>

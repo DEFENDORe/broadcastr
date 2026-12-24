@@ -19,6 +19,8 @@ export interface ServerSettingsData {
   vaapiDevice: string
   maxTranscodes: number
   keepFilms: boolean
+  tidyNames: boolean
+  groupTags: boolean
   allowLan: boolean
   recordingsPreempt: boolean
   tmdbKey: string

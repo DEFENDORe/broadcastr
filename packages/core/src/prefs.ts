@@ -93,6 +93,8 @@ export interface GroupEntry {
   locked?: boolean
   /** A section title in the list ("Your library"), not a category */
   heading?: boolean
+  /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
+  sub?: boolean
   /** An IPTV category the user added to My library */
   inLibrary?: boolean
   /** Not a group but something to do in the list ("Edit groups…"): it opens something */

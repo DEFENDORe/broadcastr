@@ -3307,3 +3307,7 @@ html.couch .teams-list :is(.team-logo, .team-dot) { width: 34px; height: 34px; }
 .gp-shift { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; color: var(--muted); }
 html.couch .arr-row { padding: 8px 2px; }
 html.couch .arr-name { font-size: 16px; }
+
+/* ---- A provider's groups by their tag: headings under its own, set in a little ---- */
+.group-heading.sub { padding-left: 26px; font-weight: 700; letter-spacing: .06em; opacity: .9; }
+html.couch .group-heading.sub { padding-left: 32px; }

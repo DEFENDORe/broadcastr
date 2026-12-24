@@ -244,8 +244,10 @@ export interface ChannelPref {
 export interface ManagedChannel {
   id: string
   name: string
-  /** What its provider calls it, where an admin gave it another name */
+  /** What its provider calls it, where it is shown as something else */
   given?: string
+  /** An admin gave it its name (not only shown without its provider's tag) */
+  named?: boolean
   /** An admin gave it its picture */
   ownLogo?: boolean
   /** Its guide's times are moved by so many minutes */
