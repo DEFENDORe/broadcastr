@@ -101,6 +101,22 @@ test('renamed and removed files follow', { skip }, async () => {
   await until('the removal', has('First Film', 'Quick Film'))
 })
 
+test('a library with another name keeps its films, and its lock', { skip }, async () => {
+  const listed = (name) => api('GET', `/api/vod?kind=movie&group=${encodeURIComponent(`lib:${lib.id}:movie:${name}`)}`)
+  const before = await titles()
+  assert.equal((await listed('Films')).length, before.length)
+  await api('POST', '/api/parental/pin', { pin: '1234' })
+  await api('POST', '/api/parental/lock', { kind: 'group', id: `lib:${lib.id}:movie:Films`, locked: true })
+  await api('POST', '/api/libraries', { ...await state(), name: 'Attic' })
+  assert.deepEqual((await listed('Attic')).map((m) => m.name).sort(), before, 'at once, not after a scan')
+  const groups = (await api('GET', '/api/groups?kind=movie')).filter((g) => /Films|Attic/.test(g.name))
+  assert.deepEqual(groups.map((g) => g.name), ['Attic'])
+  assert.deepEqual((await api('GET', '/api/parental')).locks.groups.map((g) => g.key), [`lib:${lib.id}:movie:Attic`])
+  await until('the scan', async () => !(await state()).scanning)
+  assert.deepEqual((await listed('Attic')).map((m) => m.name).sort(), before, 'and still after it')
+  await api('POST', '/api/parental/lock', { kind: 'group', id: `lib:${lib.id}:movie:Attic`, locked: false, pin: '1234' })
+})
+
 test('a drive that goes away takes no titles with it', { skip }, async () => {
   renameSync(films, films + '-away')
   await until('the message', async () => /can't be reached/.test((await state()).status ?? ''))

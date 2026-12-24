@@ -115,6 +115,16 @@ export class Parental {
     this.app.changed(['parental', 'channels', 'groups', 'movies', 'series'])
   }
 
+  /** A library, all of which is one group, was given another name: a lock on it holds under that one */
+  renamed (sourceId: string, kind: 'movie' | 'series', name: string) {
+    const l = this.locks()
+    const of = `${sourceId}:${kind}:`
+    const groups = [...new Set(l.groups.map((key) => (key.startsWith(of) ? of + name : key)))]
+    if (groups.join('\n') === l.groups.join('\n')) return
+    this.db.kvSet('parental:locks', { ...l, groups })
+    this.app.changed(['parental'])
+  }
+
   /** What a channel has in common with its other versions (HD, SD, a backup) */
   private versionOf (id: string): string | undefined {
     const c = this.db.get<{ source_id: string, name: string }>('SELECT source_id, name FROM channels WHERE id = ?', id)

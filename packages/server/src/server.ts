@@ -211,6 +211,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const images = new Images(app)
   // Your own media gets its metadata and artwork once and keeps it (Plex-style); playlists reuse it
   meta.pin = (u) => images.pin(u)
+  library.onNamed = (sid, kind, name) => { parental.renamed(sid, kind, name) }
   library.afterScan = (sid, fresh) => {
     newEpisodes.soon()
     meta.queueLibrary(sid, fresh)

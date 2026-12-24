@@ -165,11 +165,35 @@ export class MediaLibrary {
       enabled: l.enabled !== false,
       watch: l.watch !== false,
     }
-    this.db.run('INSERT OR REPLACE INTO libraries (id, data) VALUES (?, ?)', lib.id, JSON.stringify(lib))
+    this.db.tx(() => {
+      this.db.run('INSERT OR REPLACE INTO libraries (id, data) VALUES (?, ?)', lib.id, JSON.stringify(lib))
+      this.fileUnder(lib)
+    })
     this.app.changed(['sources', 'libraries'])
     this.rewatch(lib.id)
     void this.scan(lib.id).catch((e) => this.app.log('warn', 'scan: ' + e))
     return lib
+  }
+
+  /** Told of the name a library's titles are listed under: for a lock on it (set by the server) */
+  onNamed: (sourceId: string, kind: 'movie' | 'series', name: string) => void = () => undefined
+
+  /**
+   * Its titles are a group with the library's name. Given another, they all move to it: a scan leaves out files that
+   * haven't changed, so the films of a renamed library stayed in the group it had before, which was gone.
+   */
+  private fileUnder ({ id, name, kind: of }: Library) {
+    const sid = 'lib:' + id
+    const [table, kind] = of === 'movies' ? ['movies', 'movie'] as const : ['series', 'series'] as const
+    this.db.tx(() => {
+      const moved = this.db.run(`UPDATE ${table} SET grp = ? WHERE source_id = ? AND grp IS NOT ?`, name, sid, name)
+      this.db.run(
+        'UPDATE groups SET id = ?, name = ? WHERE source_id = ? AND kind = ? AND name <> ?',
+        `${sid}:${kind}:${name}`, name, sid, kind, name
+      )
+      this.onNamed(sid, kind, name)
+      if (Number(moved.changes)) this.app.changed([table, 'groups'])
+    })
   }
 
   private patch (id: string, patch: Partial<Library>) {
@@ -297,6 +321,7 @@ export class MediaLibrary {
       return
     }
     const sid = 'lib:' + id
+    this.fileUnder(lib)
     const progress = (phase: string, done = 0, total = 0) => {
       this.scanning.set(id, { phase, done, total })
       this.app.events.send({ type: 'imports', imports: this.importsState() })
