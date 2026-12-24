@@ -18,6 +18,11 @@ export interface Art {
   tmdbId?: number
   /** Matched by hand (a TMDB id), or 'none' = never match automatically */
   manual?: number | 'none'
+  /**
+   * Matched by hand as a title of its own, apart from the copies it was listed with: only what has the same
+   * match goes with it, whatever it is called
+   */
+  alone?: boolean
   /** Age rating (e.g. PG-13, TV-14), for kids profiles */
   cert?: string
   /** What has been tried (so we don't keep asking) */

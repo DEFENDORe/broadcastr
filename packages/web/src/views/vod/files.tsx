@@ -18,11 +18,27 @@ export function useFiles (kind: 'movie' | 'series', item: Movie | Series | undef
   return files
 }
 
+/**
+ * Where each of these copies is, in a line each: a movie's file, or the folder a show's episodes are in. Only for
+ * those from your own folders, and only an admin is told. It is what tells two copies of one title apart.
+ */
+export function usePlaces (kind: 'movie' | 'series', copies: (Movie | Series)[]): Record<string, string> {
+  const admin = useIsAdmin()
+  const ids = admin ? copies.filter((c) => c.sourceId.startsWith('lib:')).map((c) => c.id) : []
+  const [places] = useAsync(
+    async () => Object.fromEntries(await Promise.all(ids.map(async (id) =>
+      [id, filesInWords(await backend.libraryFiles(kind, id).catch(() => NONE))?.text ?? ''] as const))),
+    [kind, ids.join('\n')],
+    NONE
+  )
+  return places
+}
+
 /** A file's own name, without its folders */
 export const nameOf = (file: string) => file.split(/[\\/]/).pop() ?? file
 
 /** What is to be said of them in a line: the one file, or the folder they are in and how many */
-export function filesInWords (files: Record<string, string>): { label: string, text: string } | undefined {
+function filesInWords (files: Record<string, string>): { label: string, text: string } | undefined {
   const all = Object.values(files)
   if (!all.length) return undefined
   if (all.length === 1) return { label: 'File', text: all[0] }

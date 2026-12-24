@@ -102,7 +102,10 @@ export function liveHls (
   const start = (dir: string) => {
     // Start a good few seconds back, on a keyframe (already buffered, so ffmpeg turns it into
     // segments at once): the iPhone begins with several seconds in hand instead of living on the edge
-    const from = t.total > 0 ? Math.max(t.start, t.keyframeBefore(t.offsetAt(Date.now() - 12_000))) : 0
+    // (never from before the last change of what is inside: ffmpeg is only handed what comes before one, which
+    // was all there already, so it was over at once and the phone found nothing, again and again for 12 s)
+    const changed = t.discontinuities[t.discontinuities.length - 1] ?? 0
+    const from = t.total > 0 ? Math.max(t.start, changed, t.keyframeBefore(t.offsetAt(Date.now() - 12_000))) : 0
     // (which picture that is, by the stream's own clock: the playlist's dates go by it)
     let first: number | undefined
     const hevc = /hevc|h265/.test(t.mediaSummary().videoCodec ?? '')

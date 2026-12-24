@@ -172,7 +172,20 @@ const SCHEMA = `
  * What changed since, the oldest first: the first entry makes version FIRST + 1. Only ever add to the end, and never
  * change an entry that has been released, nor SCHEMA: a new database goes through all of it too.
  */
-const MIGRATIONS: string[] = []
+const MIGRATIONS: string[] = [
+  `
+  -- What an admin calls a channel, and the picture it has, in place of the provider's: for everybody
+  CREATE TABLE chan_looks (channel_id TEXT PRIMARY KEY, name TEXT, logo TEXT);
+  -- One channel of a guide whose times are off, by so many minutes (a whole guide says so itself: its 'shift')
+  CREATE TABLE epg_shifts (key TEXT PRIMARY KEY, minutes INTEGER NOT NULL);
+  -- The order somebody put a list in: the channels of a group (the list is its key), or the groups themselves
+  -- ('groups:live', 'groups:movie', 'groups:series'). What isn't in it comes after, in the provider's order.
+  CREATE TABLE list_order (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, list TEXT NOT NULL, item_id TEXT NOT NULL,
+    sort INTEGER NOT NULL, PRIMARY KEY (user_id, list, item_id)
+  );
+  `,
+]
 
 /** The version a database has once every entry has run */
 export const SCHEMA_VERSION = FIRST + MIGRATIONS.length

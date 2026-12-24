@@ -145,7 +145,13 @@ export class Auth {
       // (a new one is made when it is next looked at)
       this.db.run('DELETE FROM kv WHERE key = ?', appPasswordKey(id))
     }
-    return this.user(id)!
+    const changed = this.user(id)!
+    // An admin without a password only opens on the server's own computer, and that is looked at when signing in:
+    // so wherever a profile that has none was open before it was made an admin, it has to sign in again
+    if (changed.role === 'admin' && u.role !== 'admin' && !changed.hasPassword) {
+      this.db.run('DELETE FROM sessions WHERE user_id = ? AND token <> ?', id, keep ?? '')
+    }
+    return changed
   }
 
   deleteUser (id: string) {
@@ -258,7 +264,13 @@ export class Auth {
  */
 const STREAMS =
   /^\/api\/(live\/|hls\/|vod\/|recordings\/[^/]+\/(file$|hls\/)|tuners\/[^/]+\/(stream|range)$|proxy$|proxy\/hls\/|playlist\.m3u$|out\/(playlist\.m3u|guide\.xml)$)/
-const opensStream = (ctx: Ctx) => ['GET', 'HEAD'].includes(ctx.req.method ?? '') && STREAMS.test(ctx.url.pathname)
+/**
+ * A path as the router reads it, which leaves out parts with nothing in them: "/api/vod/" is "/api/vod" there, the
+ * list of every film, and looked like the beginning of a stream's address here.
+ */
+const asRouted = (pathname: string) => '/' + pathname.split('/').filter(Boolean).join('/')
+const opensStream = (ctx: Ctx) =>
+  ['GET', 'HEAD'].includes(ctx.req.method ?? '') && STREAMS.test(asRouted(ctx.url.pathname))
 
 export function parseCookies (header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {}

@@ -324,7 +324,8 @@ export class Vod {
       lang: a.lang,
       label: [
         a.title || langName(a.lang),
-        AUDIO_LABEL[a.codec] ?? a.codec.toUpperCase(),
+        // (ffprobe has no name for some: a film with such a sound track never played, for want of this)
+        AUDIO_LABEL[a.codec] ?? (a.codec ?? '').toUpperCase(),
         channelLabel(a.channels),
       ].filter(Boolean).join(' · '),
     }))
@@ -470,7 +471,7 @@ export class Vod {
     const media = it.local ? await this.media(it) : undefined
     if ((!force && shows(media, caps)) || !ff().ok) return undefined
     if (!await this.roomToConvert()) throw this.noRoom()
-    const codec = media?.video?.codec.toUpperCase()
+    const codec = media?.video?.codec?.toUpperCase()
     const reason = `${codec ? codec + ' video' : 'Its picture format'} isn't supported by this player`
     const { duration } = it
     return { type: 'stream', url, offset: 0, duration, mode: 'transcode', media, reason, hls: caps.hls }
@@ -613,6 +614,8 @@ export class Vod {
       sess.open--
       if (sess.open <= 0) {
         const timer = setTimeout(() => {
+          // (a timer that has run still holds what it was to do, and with that the whole request)
+          if (this.endTimers.get(key) === timer) this.endTimers.delete(key)
           if (sess.open > 0 || this.sessions.get(key) !== sess) return
           this.sessions.delete(key)
           this.requests.delete(key)
@@ -1109,7 +1112,9 @@ export class Vod {
           return {
             proc,
             respawn: spawn,
-            full: () => !!slot?.full(),
+            // (no slot: a file that is right here, or a media server. Neither can be full, whatever words are in
+            // a file's name or in what ffmpeg says of it: asked four times more, the phone heard why much later)
+            full: () => !slot || !!slot.full(),
             again: (err) => room && refusedAsFull(err) ? room.refused(458) : undefined,
             began: () => room?.came(),
             through: () => slot?.release(),

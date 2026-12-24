@@ -20,6 +20,9 @@ export interface ImportState {
   detail?: string
 }
 
+/** How an import ended. `stopped`: given up, by somebody (`cancelled`) or for a newer one of the same (`replaced`) */
+interface Ran { ok: boolean, result?: any, error?: string, stopped?: 'cancelled' | 'replaced' }
+
 /** Fields the client may never see (logins stay on the server; admins see them in the editor) */
 export function publicSource (s: Source, admin: boolean): Source {
   if (admin) return s
@@ -67,12 +70,16 @@ function cleanLogins (logins: SourceLogin[] | undefined, known: SourceLogin[] | 
 
 export class Catalog {
   private workers = new Map<string, Worker>()
+  /** How each of them is given up */
+  private stops = new Map<string, (how: 'cancelled' | 'replaced') => void>()
   readonly imports: Record<string, ImportState> = {}
   private refreshTimer: ReturnType<typeof setInterval>
+  private closed = false
   /** Extra virtual sources (media libraries, media servers) */
   virtual: () => Source[] = () => []
 
   constructor (private app: App, private workerFile: string) {
+    app.reads(() => this.imports)
     this.refreshTimer = setInterval(() => this.autoRefresh(), 10 * 60_000)
     this.refreshTimer.unref?.()
     setTimeout(() => this.autoRefresh(), 5000).unref?.()
@@ -236,12 +243,15 @@ export class Catalog {
   private setImport (key: string, patch: Partial<ImportState> | null, kind: 'content' | 'epg') {
     if (patch === null) delete this.imports[key]
     else this.imports[key] = { ...(this.imports[key] ?? { sourceId: key, kind, phase: 'Starting' }), ...patch }
-    this.app.events.send({ type: 'imports', imports: this.imports })
+    this.app.importsChanged()
   }
 
-  cancel (key: string) {
-    const w = this.workers.get(key)
-    if (w) { this.workers.delete(key); void w.terminate() }
+  /**
+   * Gives up an import that is running. Whoever waits for it hears that (`stopped`): left waiting for ever, as it
+   * once was, nothing noted that it was cancelled, and the timer started it again within ten minutes.
+   */
+  cancel (key: string, how: 'cancelled' | 'replaced' = 'cancelled') {
+    this.stops.get(key)?.(how)
     if (this.imports[key]) this.setImport(key, null, 'content')
   }
 
@@ -250,19 +260,24 @@ export class Catalog {
     kind: 'content' | 'epg',
     job: WorkerJob,
     onMsg: (m: WorkerMessage) => void
-  ): Promise<{ ok: boolean, result?: any, error?: string }> {
-    this.cancel(key)
+  ): Promise<Ran> {
+    this.cancel(key, 'replaced')
     const worker = new Worker(this.workerFile, {
       workerData: { dbPath: this.app.paths.db, userAgent: this.app.settings.userAgent },
     })
     this.workers.set(key, worker)
     this.setImport(key, { phase: 'Starting' }, kind)
     return new Promise((resolve) => {
-      const finish = (r: { ok: boolean, result?: unknown, error?: string }) => {
-        if (this.workers.get(key) === worker) { this.workers.delete(key); this.setImport(key, null, kind) }
+      const finish = (r: Ran) => {
+        if (this.workers.get(key) === worker) {
+          this.workers.delete(key)
+          this.stops.delete(key)
+          this.setImport(key, null, kind)
+        }
         void worker.terminate()
         resolve(r)
       }
+      this.stops.set(key, (stopped) => finish({ ok: false, stopped }))
       worker.on('message', (m: WorkerMessage) => {
         if (this.workers.get(key) !== worker) return
         if (m.type === 'progress') this.setImport(key, { phase: m.phase, percent: m.percent, detail: m.detail }, kind)
@@ -309,9 +324,22 @@ export class Catalog {
 
   /** Refreshes that failed, and how many times in a row (forgotten when the server restarts) */
   private failures = new Map<string, { n: number, at: number }>()
+  /** Imports somebody cancelled, and when (forgotten too) */
+  private cancelled = new Map<string, number>()
+
+  /**
+   * Was this import given up? By somebody: that is no failure to tell anybody of, but the timer leaves it alone for
+   * an hour (see `backingOff`), unless what it was for has been deleted. For a newer one of the same: that one
+   * says how it went.
+   */
+  private gaveUp (key: string, r: Ran, stillThere: boolean) {
+    if (r.stopped === 'cancelled' && stillThere) this.cancelled.set(key, Date.now())
+    return !!r.stopped
+  }
 
   /** Notes how a refresh went. True when people should be told about a failure. */
   private noteResult (key: string, ok: boolean, auto: boolean) {
+    this.cancelled.delete(key)
     if (ok) { this.failures.delete(key); return false }
     const n = (this.failures.get(key)?.n ?? 0) + 1
     this.failures.set(key, { n, at: Date.now() })
@@ -323,8 +351,10 @@ export class Catalog {
    * Is an automatic refresh of this still waiting after a failure? The wait doubles each time
    * (20 minutes, 40, … up to 6 hours): an expired account or a dead guide address used to be
    * downloaded again every 10 minutes for ever, with an error on everyone's screen each time.
+   * One that somebody cancelled waits an hour. A person who asks for either gets it at once.
    */
   private backingOff (key: string) {
+    if (Date.now() - (this.cancelled.get(key) ?? 0) < HOUR) return true
     const f = this.failures.get(key)
     return !!f && Date.now() - f.at < Math.min(6 * HOUR, 10 * 60_000 * 2 ** f.n)
   }
@@ -342,6 +372,7 @@ export class Catalog {
     const r = await this.run(id, 'content', { job: 'content', source, filePath }, (m) => {
       if (m.type === 'patchSource') this.patchSource(id, m.patch)
     })
+    if (this.gaveUp('src:' + id, r, !!this.app.source(id))) return
     // (what came is kept, but a list that is missing counts as a failure: it is tried again, less and less often)
     const incomplete = !!this.app.source(id)?.incomplete
     const tell = this.noteResult('src:' + id, r.ok && !incomplete, !!opts.auto)
@@ -374,6 +405,7 @@ export class Catalog {
         if (m.type === 'patchEpg') this.patchEpg(id, m.patch)
       }
     )
+    if (this.gaveUp('epg:' + id, r, !!this.epg(id))) return
     const tell = this.noteResult('epg:' + id, r.ok, auto)
     if (!r.ok) {
       this.patchEpg(id, { status: r.error })
@@ -391,16 +423,17 @@ export class Catalog {
   /** Hooks run after a guide import (series recording rules look for new airings) */
   afterEpg = new Set<() => void>()
 
-  /** Refresh sources and guides whose data is older than the configured interval. */
-  autoRefresh () {
+  /** Sources and guides whose data is older than the configured interval, each with what reads it again */
+  private due () {
     const s = this.app.settings
+    const out: { key: string, read: () => Promise<void> }[] = []
     const refreshingGuides = new Set<string>()
     for (const src of this.app.sources()) {
       if (!src.enabled || this.workers.has(src.id) || this.backingOff('src:' + src.id)) continue
       if (src.type === 'm3u' && !src.url && !existsSync(this.uploadPath(src.id))) continue
       const stale = !src.lastSync || Date.now() - src.lastSync > s.refreshHours * HOUR
       if (stale || src.incomplete) {
-        void this.importSource(src.id, { withEpg: stale, auto: true }).catch(() => undefined)
+        out.push({ key: 'src:' + src.id, read: () => this.importSource(src.id, { withEpg: stale, auto: true }) })
         if (stale) refreshingGuides.add('src-' + src.id)
       }
     }
@@ -417,14 +450,44 @@ export class Catalog {
       const hours = freeGuide(epg.url) ? Math.max(FREE_GUIDE_HOURS, s.epgRefreshHours) : s.epgRefreshHours
       const stale = !epg.lastSync || Date.now() - epg.lastSync > hours * HOUR || (epg.matching ?? 0) < MATCHING
       if (stale && (epg.url || existsSync(this.uploadPath('epg-' + epg.id)))) {
-        void this.importEpg(epg.id, true).catch(() => undefined)
+        out.push({ key: 'epg:' + epg.id, read: () => this.importEpg(epg.id, true) })
       }
+    }
+    return out
+  }
+
+  private refreshing = false
+
+  /**
+   * Refresh sources and guides whose data is older than the configured interval, one after another. Read together
+   * they go stale together, and all at once, each in a thread of its own, they wrote to the database back to back:
+   * whatever is written here (who watches what, every half minute) waited for seconds, and so did every channel
+   * that is on. What a person asks for doesn't come this way, and starts at once.
+   */
+  autoRefresh () {
+    if (this.refreshing) return
+    this.refreshing = true
+    void this.refresh()
+      .catch((e) => this.app.log('warn', `refreshing what is old stopped: ${(e as Error).message}`))
+      .then(() => { this.refreshing = false })
+  }
+
+  private async refresh () {
+    const tried = new Set<string>()
+    for (;;) {
+      // (looked up anew each time: by its turn, it may have been read by hand, turned off or deleted)
+      const next = this.closed ? undefined : this.due().find((d) => !tried.has(d.key))
+      if (!next) return
+      tried.add(next.key)
+      await next.read().catch(() => undefined)
     }
   }
 
   close () {
+    this.closed = true
     clearInterval(this.refreshTimer)
     for (const w of [...this.workers.values(), ...this.looking]) void w.terminate()
     this.workers.clear()
+    this.stops.clear()
   }
 }

@@ -6,7 +6,7 @@ import { feedback } from '../input/feedback'
 import { isCouch, toggleCouch } from '../input/couch'
 import { usingKeyboard } from '../input/mode'
 import { enterPage } from '../input/spatial'
-import { toggleBrowserFullscreen } from '../player/fullscreen'
+import { fullPlayerOnTop, toggleBrowserFullscreen } from '../player/fullscreen'
 import { firstPress } from '../player/mediaKeys'
 import { pipSupported, togglePip } from '../player/pip'
 import { toLastChannel } from '../player/lastChannel'
@@ -84,9 +84,14 @@ export function installShortcuts () {
       return
     }
     const t = e.target as HTMLElement
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
-      return
-    }
+    // Typing is typing, and a list of choices has its own keys. A slider or a switch only has the keys that move
+    // or flip it: everything else is the player's as anywhere, or K, F and M were dead after a click on the seek
+    // bar. A remote's own buttons for the video (play, rewind, channel up) mean the video wherever the highlight is.
+    const box = t instanceof HTMLInputElement ? t.type : ''
+    const its = box === 'range' ? /^(Arrow|Page|Home$|End$)/.test(e.key)
+      : box === 'checkbox' || box === 'radio' ? /^(Arrow| $|Enter$)/.test(e.key)
+      : !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+    if (its && !/^(Media|Channel)/.test(e.key)) return
     // The TV layout, and back (not while a film fills the screen: there the layout makes no difference)
     if ((e.key === 't' || e.key === 'T') && !e.repeat && !inFull && toggleCouch()) {
       if (isCouch()) { usingKeyboard(); enterPage() }
@@ -97,6 +102,8 @@ export function installShortcuts () {
     const still = p.status === 'paused' || p.status === 'error'
     if (!p.item) return
     const full = p.mode === 'full'
+    // (a dialog over the full-screen picture has the keys: only a remote's own buttons for the video go past it)
+    if (full && !fullPlayerOnTop() && !/^(Media|Channel)/.test(e.key)) return
     const inPlayer = full || !!t.closest?.('.player-frame')
     const onPicture = t.tagName !== 'BUTTON' && !(t instanceof HTMLInputElement) && !t.closest?.('.sp')
     // The list of channels over the picture has pages of its own

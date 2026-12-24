@@ -82,6 +82,12 @@ export type ServerEvent =
     web?: string
   }
 
+/**
+ * A page that reads nothing more (a TV app that froze, a phone that was locked) has this much kept for it (bytes).
+ * Beyond it the connection is ended: everything sent to it stayed in memory for as long as it looked open.
+ */
+const MOST_WAITING = 1024 * 1024
+
 export class EventBus {
   private clients = new Map<number, EventClient>()
   private seq = 0
@@ -90,9 +96,15 @@ export class EventBus {
   /** A page connected or went away (set by the server) */
   onClients: (c: EventClient, open: boolean) => void = () => undefined
 
-  constructor () {
+  /** `signedIn`: whether the sign-in a page connected with is still good */
+  constructor (private signedIn: (token: string) => boolean) {
     // Keeps proxies and the browser from timing the connection out, and the page can tell that it isn't dead
-    this.ping = setInterval(() => this.send({ type: 'ping' }), 25_000)
+    this.ping = setInterval(() => {
+      // A sign-in that has ended (a new password, a profile that was removed) hears no more of what is that
+      // profile's: its page asks again, and is told to sign in
+      for (const c of this.clients.values()) if (c.token && !this.signedIn(c.token)) this.drop(c).end()
+      this.send({ type: 'ping' })
+    }, 25_000)
     this.ping.unref?.()
   }
 
@@ -118,7 +130,15 @@ export class EventBus {
   }
 
   private write (c: EventClient, ev: ServerEvent) {
+    // (a page that is still there connects again by itself, and asks for what it missed: web/src/backend/line.ts)
+    if (c.res.writableLength > MOST_WAITING) { this.drop(c).destroy(); return }
     c.res.write(`data: ${JSON.stringify(ev)}\n\n`)
+  }
+
+  /** Nothing more goes to this one, from now and not from when its connection has closed: it is about to be ended */
+  private drop (c: EventClient) {
+    this.clients.delete(c.id)
+    return c.res
   }
 
   /** To everyone, or only to one user's clients */

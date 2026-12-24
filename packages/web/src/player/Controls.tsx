@@ -12,7 +12,7 @@ import { Icon, SkipIcon } from '../ui/Icon'
 import { imageUrl } from '../ui/imageUrl'
 import { PadKey } from '../ui/ButtonHints'
 import { playingGuide } from './channelGuide'
-import { player, smallMode } from './controller'
+import { player, smallMode, closeVideo } from './controller'
 import { usePlayer, isTv, itemTitle } from './state'
 import { useSleepLabel } from './sleep'
 import { useMirrored, useTogether } from '../app/togetherStore'
@@ -200,7 +200,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           {(!couch || remote) && (
             <button
               className="pbtn"
-              onClick={() => player.stop()}
+              onClick={() => closeVideo()}
               aria-label="Stop and close"
               title="Stop playing and close the player"
             >

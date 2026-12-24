@@ -123,7 +123,7 @@ function parseProbe (j: any): MediaProbe {
   }
   if (v) {
     p.video = {
-      codec: v.codec_name,
+      codec: v.codec_name ?? '',
       width: v.width,
       height: v.height,
       fps: fps(v.avg_frame_rate) || fps(v.r_frame_rate),
@@ -136,7 +136,7 @@ function parseProbe (j: any): MediaProbe {
     }
   }
   p.audio = streams.filter((s) => s.codec_type === 'audio').map((s) => ({
-    codec: s.codec_name,
+    codec: s.codec_name ?? '',
     channels: s.channels,
     rate: Number(s.sample_rate) || undefined,
     lang: s.tags?.language,
@@ -144,7 +144,7 @@ function parseProbe (j: any): MediaProbe {
     index: s.index,
   }))
   p.subs = streams.filter((s) => s.codec_type === 'subtitle').map((s) => ({
-    codec: s.codec_name,
+    codec: s.codec_name ?? '',
     lang: s.tags?.language,
     title: s.tags?.title,
     index: s.index,

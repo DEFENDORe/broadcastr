@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import type { User } from '@broadcastr/core/types'
+import { withoutLogin } from '../data/mask'
 
 const gz = promisify(gzip)
 
@@ -160,7 +161,8 @@ export function sendError (ctx: Ctx, e: unknown) {
   const status = e instanceof HttpError ? e.status : (e as { status?: number })?.status || 500
   const message = e instanceof Error ? e.message : String(e)
   if (status >= 500) {
-    httpErrorLog(`${ctx.req.method} ${ctx.url.pathname}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`)
+    const what = e instanceof Error ? (e.stack ?? e.message) : String(e)
+    httpErrorLog(`${ctx.req.method} ${withoutLogin(ctx.url.pathname)}: ${what}`)
   }
   if (res.headersSent) { res.destroy(); return }
   const body = JSON.stringify({

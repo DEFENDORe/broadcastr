@@ -21,7 +21,7 @@ import { keysMode, padMode, remoteMode } from '../input/mode'
 import { shift } from '../input/feel'
 import { glide, headingTo } from '../input/glide'
 import { bump } from '../input/highlight'
-import { useLight } from '../lib/light'
+import { isCalm, useLight } from '../lib/light'
 import { isCouch, useCouch } from '../input/couch'
 import { playsIn, type Playing } from '../player/whatPlays'
 import { FILLER_STEP, buildBlocks, blockAt, type Block } from './blocks'
@@ -32,6 +32,15 @@ import { HScrollBar } from './HScrollBar'
 const TIMEBAR_H = 40
 const PAST_HOURS = 12
 const FUTURE_HOURS = 72
+/** How long a finger rests on something before that is a hold and no tap */
+const HOLD_MS = 450
+
+/** The half hour a moment is in, by the clock on the wall */
+function halfOf (t: number) {
+  const d = new Date(t)
+  d.setMinutes(d.getMinutes() >= 30 ? 30 : 0, 0, 0)
+  return d.getTime()
+}
 
 export interface GuideHandle {
   focus: () => void
@@ -124,9 +133,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   // "Now": the first press puts the current half-hour at the left edge;
   // pressing again lines the "now" line up with the left edge (and then follows live).
   const halfHourX = useCallback(() => {
-    const d = new Date(Date.now())
-    d.setMinutes(d.getMinutes() >= 30 ? 30 : 0, 0, 0)
-    return Math.max(0, xOf(d.getTime()))
+    return Math.max(0, xOf(halfOf(Date.now())))
   }, [xOf])
 
   // Scroll position, coarse: the grid only re-renders when a new row or a new quarter hour comes
@@ -356,6 +363,27 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     if (Math.abs(el.scrollLeft - target) < pxPerHour / 6) { markProgrammatic(); el.scrollLeft = target }
     else following.current = false
   }, [now, xOf, pxPerHour])
+
+  // Left open, the guide goes on with the clock: one that stands at the current half hour (where it opens, and
+  // where "Now" puts it) moves to the next when that comes, and a highlight on what was on goes to what is on
+  // now. Anywhere else somebody put it there, and it stays.
+  const clock = useRef({ half: halfOf(now), now })
+  useEffect(() => {
+    const was = clock.current
+    const half = halfOf(now)
+    clock.current = { half, now }
+    const across = hscroller.current
+    if (!across || dragging.current || following.current) return
+    const left = headingTo(across).left
+    const stood = Math.abs(left - Math.max(0, xOf(was.half))) < 3
+    if (half !== was.half && stood) {
+      markProgrammatic(900)
+      if (isCalm()) across.scrollLeft = Math.max(0, xOf(half))
+      else glide(across, { left: Math.max(0, xOf(half)) })
+    }
+    const ended = focusedBlock && focusedBlock.stop > was.now && focusedBlock.stop <= now
+    if (ended && (stood || Math.abs(left - Math.max(0, xOf(half))) < 3)) setFocus((f) => ({ row: f.row, t: now }))
+  }, [now]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const scrollToTime = useCallback((t: number) => {
     const el = sp
@@ -658,8 +686,49 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     raf?: number
   }
     | null>(null)
+  // ---- A finger held still on a channel or a programme opens what can be done with it, as "i" does: a tap
+  // plays, and an iPhone has no right click (it sends no `contextmenu` for a long press). Scrolling is the
+  // browser's own and ends it (`pointercancel`), so the two scrollers are as they were.
+  const hold = useRef<{ timer?: ReturnType<typeof setTimeout>, x: number, y: number, fired: number }>(
+    { x: 0, y: 0, fired: 0 }
+  )
+  const endHold = () => { clearTimeout(hold.current.timer); hold.current.timer = undefined }
+  useEffect(() => endHold, [])
+  const startHold = (x: number, y: number) => {
+    endHold()
+    hold.current.x = x
+    hold.current.y = y
+    hold.current.timer = setTimeout(() => {
+      hold.current.timer = undefined
+      const c = latest.current
+      const grid = gridRef.current?.getBoundingClientRect()
+      const box = scroller.current?.getBoundingClientRect()
+      if (!grid || !box || !c.onOpen || y < box.top + TIMEBAR_H) return
+      const row = Math.floor((y - grid.top) / rowHeight)
+      const ch = c.channels[row]
+      if (!ch) return
+      // (on the channel itself: what is on now)
+      const t = x < box.left + headerW ? Date.now() : tOf(x - grid.left)
+      const blocks = blocksFor(ch)
+      hold.current.fired = Date.now()
+      setFocus({ row, t })
+      c.onOpen(ch, blocks.length ? blocks[blockAt(blocks, t)] : null, row)
+    }, HOLD_MS)
+  }
+  /** The click that ends a hold is not for whatever opened under the finger */
+  const afterHold = () => {
+    if (Date.now() - hold.current.fired > 60_000) return
+    const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
+    window.addEventListener('click', stop, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 400)
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' || e.pointerType === 'touch') setKbd(false)
+    hold.current.fired = 0
+    if (e.pointerType === 'touch' && !(e.target as HTMLElement).closest('.g-timebar, .g-hbar, button')) {
+      startHold(e.clientX, e.clientY)
+    }
     // Dragging on the time bar only moves through time (vertical position stays locked); a finger
     // can do that too, since the time bar isn't inside the time scroller
     const timeOnly = !!(e.target as HTMLElement).closest('.g-timebar')
@@ -671,6 +740,8 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     // Back on the mouse: drop the keyboard highlight. (With a controller it takes more than a nudge of the mouse
     // to be back on it, which input/mode.ts decides.)
     if (e.pointerType === 'mouse' && kbd && !padMode()) setKbd(false)
+    const h = hold.current
+    if (h.timer && Math.abs(e.clientX - h.x) + Math.abs(e.clientY - h.y) > 10) endHold()
     const d = drag.current
     if (!d) return
     const dx = e.clientX - d.x, dy = e.clientY - d.y
@@ -694,6 +765,11 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     }
   }
   const endDrag = (e: React.PointerEvent) => {
+    if (hold.current.timer) endHold()
+    else if (e.type === 'pointerup' && e.pointerType === 'touch' && hold.current.fired) {
+      afterHold()
+      hold.current.fired = 0
+    }
     const d = drag.current
     if (d?.moved) {
       dragging.current = false
@@ -839,6 +915,11 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       onBlur={(e) => { if (kbd && !e.currentTarget.contains(e.relatedTarget as Node | null)) setKbd(false) }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
       onWheel={() => { if (kbd) setKbd(false) }}
+      onContextMenuCapture={(e) => {
+        // (an Android phone sends a right click for the same hold: it has been answered)
+        if (hold.current.timer) endHold()
+        if (hold.current.fired) { e.preventDefault(); e.stopPropagation() }
+      }}
       role="grid" aria-label="TV guide" data-nav-container="guide"
       style={{ '--hw': headerW + 'px', '--rh': rowHeight + 'px' } as React.CSSProperties}>
       {digits && <div className="g-digits" aria-live="polite">{digits}</div>}

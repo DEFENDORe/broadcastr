@@ -20,6 +20,9 @@ export const HERE = matchMedia('(pointer: coarse)').matches || innerWidth < 600 
 export const playingIn = (s?: RemoteState | null) =>
   s?.status === 'playing' || s?.status === 'buffering' || s?.status === 'loading'
 
+/** (no stop for the arrows, like every dialog's X: a keyboard has Esc, a controller B) */
 export const X = ({ title = 'Close' }: { title?: string }) => (
-  <button className="ib" onClick={closeDialog} aria-label="Close" title={title}><Icon name="close" /></button>
+  <button className="ib" tabIndex={-1} onClick={closeDialog} aria-label="Close" title={title}>
+    <Icon name="close" />
+  </button>
 )

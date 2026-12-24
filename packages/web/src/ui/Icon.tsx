@@ -49,6 +49,7 @@ const paths: Record<string, string> = {
   postersLarge: 'M4 4h6.5v16H4zM13.5 4H20v16h-6.5z',
   rows: 'M4 5h4v5.5H4zM4 13.5h4V19H4zM11.5 6.5H20M11.5 9.5h5M11.5 15H20M11.5 18h5',
   guide: 'M3 5h18v14H3zM3 10h18M8 10v9M14 10v9',
+  sort: 'M8 19V5M5 8l3-3 3 3M16 5v14M13 16l3 3 3-3',
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
   left: 'M15 6l-6 6 6 6',

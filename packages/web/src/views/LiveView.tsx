@@ -37,6 +37,7 @@ import { playsIn, type Playing } from '../player/whatPlays'
 import { PlayingMark } from '../ui/PlayingMark'
 import { rowIdFor } from '@broadcastr/core/lib/variants'
 import { isCategoryKey } from '@broadcastr/core/prefs'
+import { ARRANGE } from './groups/Arrange'
 import { useCouch, isCouch } from '../input/couch'
 import { useNowData } from '../data/now'
 import { outOfReach } from '../data/outOfReach'
@@ -133,11 +134,12 @@ export function LiveView () {
   const progGame = useSports((s) => s.progGame)
   const minute = Math.floor(useNow(60_000) / 300_000)
   // Checked all the time (cheap), so the button can show how many channels have sport on and grey out when none do
-  const [sportKeys] = useAsync(
-    () => (sportsOn ? sportsNowKeys(progGame) : Promise.resolve(null)),
+  const [sport] = useAsync(
+    async () => (sportsOn ? { keys: await sportsNowKeys(progGame), of: progGame } : null),
     [progGame, minute, version, sportsOn],
-    null as Set<string> | null
+    null as { keys: Set<string>, of: Map<string, string> } | null
   )
+  const sportKeys = sport?.keys ?? null
   const liveEventIds = useSports((s) => {
     const ids = new Set<string>()
     for (const g of s.games) {
@@ -153,12 +155,20 @@ export function LiveView () {
     return allChannels.filter((c) => (c.epgKey && sportKeys.has(c.epgKey)) || events.has(c.id))
   }, [allChannels, sportKeys, liveEventIds])
   const sportsCount = sportyChannels?.length ?? 0
+  // It turns itself off when the last of them ends, and also when there turn out to be none on coming back to the
+  // page: it is kept while the page is away, and the count going from nothing to nothing was no change to notice.
+  // Not before the count is known, though: in this group's own list, and with the games that are on, as an event
+  // channel is only sport by one of them, and those answer last when the page has just started.
+  const gamesIn = useSports((s) => s.updated > 0 || !!s.error)
+  const gamesAsked = useSettings((s) => s.sportsScores && s.sportsLeagues.length > 0)
+  const sportsKnown = !!sportyChannels && !!activeKey && loaded.key === activeKey
+    && sport?.of === progGame && (gamesIn || !gamesAsked)
   useEffect(() => {
-    if (sportsOnly && sportyChannels && sportsCount === 0) {
+    if (sportsOnly && sportsKnown && sportsCount === 0) {
       setSportsOnly(false)
       toast('No sport on in this group anymore')
     }
-  }, [sportsCount]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sportsCount, sportsKnown]) // eslint-disable-line react-hooks/exhaustive-deps
   const channels = useMemo(() => sportsOnly && sportyChannels ? sportyChannels : allChannels, [
     allChannels, sportsOnly, sportyChannels,
   ])
@@ -293,7 +303,9 @@ export function LiveView () {
         sought={reveal.n}
         soughtKey={reveal.groupKey}
         loading={groupsComing && !groups.length}
-        onAction={() => openDialog({ kind: 'myGroups', of: 'live' })}
+        onAction={(key) => openDialog(key === ARRANGE
+          ? { kind: 'arrange', of: 'live' }
+          : { kind: 'myGroups', of: 'live' })}
       />
       <section className="live-main" data-nav-section="main">
         <div className={'hero' + (couch && !tvPlaying ? ' no-player' : '')}>
@@ -330,7 +342,8 @@ export function LiveView () {
             {groupName} <span className="muted">{channels.length.toLocaleString()}</span>
           </h2>
           {couch && tvPlaying ? <Browsing sel={selected} playing={marked} /> : <span className="grow" />}
-          {sportsOn && (!couch || sportsCount > 0) && (
+          {/* (the TV layout only has it while there is sport, or while it is on: it is the way to turn it off) */}
+          {sportsOn && (!couch || sportsCount > 0 || sportsOnly) && (
           <button
             className={'btn ghost small sports-toggle' + (sportsOnly ? ' on' : '')}
             onClick={() => setSportsOnly((v) => !v)}

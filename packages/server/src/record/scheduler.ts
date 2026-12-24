@@ -6,7 +6,7 @@ import { DAY, MINUTE, HOUR } from '@broadcastr/core/lib/util'
 import { archiveDays, canCatchup } from '@broadcastr/core/lib/catchup'
 import type { App } from '../app'
 import type { Queries } from '../data/queries'
-import type { Recorder } from './recorder'
+import { LONGEST, type Recorder } from './recorder'
 import type { Tuners } from '../stream/tuners'
 import { ARCHIVE_QUIET, type ArchiveCopies, type Outcome } from './archive'
 import { clashesWith, scheduleId, type Booking } from './clashes'
@@ -67,11 +67,15 @@ export class Scheduler {
   list (): Schedule[] { return this.db.docs<Schedule>('schedules').all('ORDER BY start') }
   get (id: string) { return this.db.docs<Schedule>('schedules').get(id) }
   save (s: Schedule) {
+    this.put(s)
+    this.app.changed(['schedules'])
+  }
+  /** Written down, with nobody told: for several at once (`guideRead`), which are told of together */
+  private put (s: Schedule) {
     this.db.run(
       'INSERT OR REPLACE INTO schedules (id, data, start, status) VALUES (?, ?, ?, ?)',
       s.id, JSON.stringify(s), s.start, s.status
     )
-    this.app.changed(['schedules'])
   }
 
   /** Reminders are personal; recordings are shared by everyone. */
@@ -246,10 +250,12 @@ export class Scheduler {
     name: string
   }): { later?: RecordingCheck['later'], catchup?: boolean } {
     const s = this.get(id)
-    if (!s || s.status !== 'pending') return {}
+    const ask = this.asked.get(id)
+    // Only whoever was asked has a say. (Anybody could have somebody else's recording missed here, or let it take
+    // the stream of a person who was never asked.)
+    if (!s || s.kind !== 'record' || s.status !== 'pending' || !ask?.users.has(by.id)) return {}
     if (record) {
-      const ask = this.asked.get(id) ?? { users: new Set<string>(), at: 0 }
-      this.asked.set(id, { ...ask, agreed: true })
+      ask.agreed = true
       void this.tick()
       return {}
     }
@@ -370,31 +376,57 @@ export class Scheduler {
     return this.toggle(userId, s.kind === 'remind' ? 'record' : 'remind', ch, s, true)
   }
 
+  /** Bookings that couldn't be looked up in a guide: the log says so once for each, not with every guide */
+  private unread = new Set<string>()
+
   /** A guide was read: what is booked goes to where its programme is now, and the rules look for new showings */
   guideRead () {
     const now = Date.now()
     const moves: { s: Schedule, to: Schedule }[] = []
     for (const s of this.list()) {
       if (s.status !== 'pending' || s.archive || s.start <= now) continue
-      const key = this.queries.channel(s.channelId)?.epgKey
-      if (!key) continue
-      const found = findAgain(s, this.queries.between(key, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN), now)
-      // (not on any more: a rule looks for another showing; what somebody set by hand is left as it is)
-      if (found === 'gone' && s.ruleId) this.cancel(s.id)
-      if (!found || found === 'gone') continue
-      const { start, stop } = found
-      const to = { ...s, id: idFor(s.kind, s.channelId, start, s.userId), start, stop, sub: subOf(s, found) }
-      if (start !== s.start) { delete to.told; delete to.error }
-      if (start !== s.start || stop !== s.stop || to.sub !== s.sub) moves.push({ s, to })
+      // One at a time: a booking that can't be read must not keep all the others where they were
+      try {
+        const key = this.queries.channel(s.channelId)?.epgKey
+        if (!key) continue
+        const found = findAgain(s, this.queries.between(key, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN), now)
+        // (not on any more: a rule looks for another showing; what somebody set by hand is left as it is)
+        if (found === 'gone' && s.ruleId) this.cancel(s.id)
+        if (!found || found === 'gone') continue
+        const { start, stop } = found
+        const to = { ...s, id: idFor(s.kind, s.channelId, start, s.userId), start, stop, sub: subOf(s, found) }
+        if (start !== s.start) { delete to.told; delete to.error }
+        if (start !== s.start || stop !== s.stop || to.sub !== s.sub) moves.push({ s, to })
+      } catch (e) {
+        if (!this.unread.has(s.id)) {
+          this.app.log('warn', `booking ${s.id} could not be looked up in the guide: ${(e as Error).message}`)
+        }
+        this.unread.add(s.id)
+      }
     }
-    // All of them leave before any arrives: an hour later may be where the next one was
-    for (const { s } of moves) this.db.run('DELETE FROM schedules WHERE id = ?', s.id)
-    for (const { s, to } of moves) {
-      if (isOn(this.get(to.id))) continue
-      this.save(to)
-      if (to.start !== s.start) this.app.log('info', `${s.title} is on at another time: what was booked goes with it`)
+    if (moves.length) {
+      try {
+        // All of them leave before any arrives: an hour later may be where the next one was. And all of them move
+        // or none does: were one not written (a full disk), those after it would be gone from where they were
+        const moved = this.db.tx(() => {
+          for (const { s } of moves) this.db.run('DELETE FROM schedules WHERE id = ?', s.id)
+          return moves.filter(({ to }) => {
+            if (isOn(this.get(to.id))) return false
+            this.put(to)
+            return true
+          })
+        })
+        for (const { s, to } of moved) {
+          if (to.start !== s.start) {
+            this.app.log('info', `${s.title} is on at another time: what was booked goes with it`)
+          }
+        }
+        this.app.changed(['schedules'])
+      } catch (e) {
+        // (they are where they were, and are looked up again with the next guide)
+        this.app.log('warn', `what is booked could not go with the guide: ${(e as Error).message}`)
+      }
     }
-    if (moves.length) this.app.changed(['schedules'])
     this.rules.apply()
   }
 
@@ -428,7 +460,9 @@ export class Scheduler {
         title: s.title,
         sub: s.sub ?? p?.sub ?? p?.ep,
         desc: p?.desc,
-        until: s.stop + pad.after,
+        // (a programme the guide has end weeks from now, a wrong year or a placeholder, is recorded for a day
+        // and not until the disk is full)
+        until: Math.min(s.stop, s.start + LONGEST) + pad.after,
         from: s.start - pad.before,
         userId: s.userId,
         scheduleId: s.id,

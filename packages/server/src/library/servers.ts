@@ -30,6 +30,7 @@ export class MediaServers {
   afterSync: (sourceId: string) => void = () => undefined
 
   constructor (private app: App) {
+    app.reads(() => this.importsState())
     media.resolve = (sourceId, path) => {
       const s = this.get(sourceId.slice(4))
       if (!s || !path) throw new HttpError(404, 'The media server for this item was removed.')
@@ -207,6 +208,13 @@ export class MediaServers {
   }
 
   remove (id: string) {
+    this.forget(id)
+    this.app.invalidateSources()
+    this.app.changed(['sources', 'libraries', 'movies', 'series', 'groups', 'episodes'])
+  }
+
+  /** Takes a server and everything of it out of the database */
+  private forget (id: string) {
     const sid = sidOf(id)
     this.db.tx(() => {
       this.db.run(
@@ -219,8 +227,6 @@ export class MediaServers {
       this.db.run('DELETE FROM groups WHERE source_id = ?', sid)
       this.db.run('DELETE FROM media_servers WHERE id = ?', id)
     })
-    this.app.invalidateSources()
-    this.app.changed(['sources', 'libraries', 'movies', 'series', 'groups', 'episodes'])
   }
 
   /** A signed address for a picture on the media server (clients never see the server's login) */
@@ -271,7 +277,7 @@ export class MediaServers {
     let done = 0
     const progress = (phase: string) => {
       this.syncing.set(id, { phase, done })
-      this.app.events.send({ type: 'imports', imports: this.importsState() })
+      this.app.importsChanged()
     }
     progress('Connecting')
     try {
@@ -307,19 +313,31 @@ export class MediaServers {
         }
         if (JSON.stringify(next) !== JSON.stringify(cur)) putArt.run(itemId, JSON.stringify(next))
       }
+      /**
+       * Removed while it was read: nothing more is put in, and what was put in since is taken out again. Its
+       * first reading went on to the end, and left films of a server that wasn't there, for good.
+       */
+      const removed = () => {
+        if (this.get(id)) return false
+        this.forget(id)
+        this.app.changed(['movies', 'series', 'groups', 'episodes'])
+        return true
+      }
+      /** False: the server was removed meanwhile, and that is all */
       const pages = async (label: string, fetchPage: (start: number) => Promise<Item[]>, each: (it: Item) => void) => {
         for (let start = 0; ; start += PAGE) {
           progress(label)
           const list = await fetchPage(start)
+          if (removed()) return false
           this.db.tx(() => { for (const it of list) { each(it); done++ } })
-          if (list.length < PAGE) break
+          if (list.length < PAGE) return true
         }
       }
       for (const sec of chosen) {
         const group = sec.name
         if (sec.kind === 'movies') {
           let n = 0
-          await pages(`Reading ${sec.name}`, (start) => c.movies(sec, start), (it) => {
+          const read = await pages(`Reading ${sec.name}`, (start) => c.movies(sec, start), (it) => {
             if (!it.file) return
             const itemId = `${sid}:m:${it.id}`
             if (seen.movies.has(itemId)) return
@@ -343,11 +361,12 @@ export class MediaServers {
             insMovie.run(...movieParams(m))
             art(itemId, it)
           })
+          if (!read) return
           groups.push({ kind: 'movie', name: group, count: n })
         } else {
           let n = 0
           const known = new Set<string>()
-          await pages(`Reading ${sec.name}`, (start) => c.shows(sec, start), (it) => {
+          const read = await pages(`Reading ${sec.name}`, (start) => c.shows(sec, start), (it) => {
             const seriesId = `${sid}:s:${it.id}`
             if (seen.series.has(seriesId)) return
             seen.series.add(seriesId); known.add(it.id); n++
@@ -366,7 +385,8 @@ export class MediaServers {
             insSeries.run(...seriesParams(x))
             art(seriesId, it)
           })
-          await pages(`Reading ${sec.name} episodes`, (start) => c.episodes(sec, start), (it) => {
+          if (!read) return
+          const more = await pages(`Reading ${sec.name} episodes`, (start) => c.episodes(sec, start), (it) => {
             if (!it.file || !it.seriesId || !known.has(it.seriesId)) return
             const seriesId = `${sid}:s:${it.seriesId}`
             const epId = `${seriesId}:${it.id}`
@@ -389,10 +409,12 @@ export class MediaServers {
               this.db.run('UPDATE series SET added = MAX(COALESCE(added, 0), ?) WHERE id = ?', it.added, seriesId)
             }
           })
+          if (!more) return
           groups.push({ kind: 'series', name: group, count: n })
         }
         this.app.changed(sec.kind === 'movies' ? ['movies', 'groups'] : ['series', 'episodes', 'groups'])
       }
+      if (removed()) return
       progress('Cleaning up')
       this.db.tx(() => {
         for (const r of this.db.all<{ id: string }>('SELECT id FROM movies WHERE source_id = ?', sid)) {
@@ -441,7 +463,7 @@ export class MediaServers {
       throw e
     } finally {
       this.syncing.delete(id)
-      this.app.events.send({ type: 'imports', imports: this.importsState() })
+      this.app.importsChanged()
       if (this.anew.has(id) && this.get(id)) {
         void this.sync(id).catch((e) => this.app.log('warn', `media server ${s.name}: ${(e as Error).message}`))
       }

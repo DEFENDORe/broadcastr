@@ -15,6 +15,7 @@ import { useNav, openDialog } from '../app/nav'
 import { toast, useSettings } from '../app/state'
 import { updateSettings } from '../app/actions'
 import { isOwnSource } from '@broadcastr/core/lib/util'
+import { ARRANGE } from './groups/Arrange'
 import { isCategoryKey, type ContinueItem } from '@broadcastr/core/prefs'
 import { matchStore } from './vod/MatchDialog'
 import { MovieDetail } from './vod/MovieDetail'
@@ -104,7 +105,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
         selected={activeKey}
         open={groupsOpen}
         onClose={() => setGroupsOpen(false)}
-        onAction={() => openDialog({ kind: 'myGroups', of: kind })}
+        onAction={(key) => openDialog(key === ARRANGE ? { kind: 'arrange', of: kind } : { kind: 'myGroups', of: kind })}
         loading={categoriesComing && !categories.length}
         onSelect={(k) => {
           setGroupKey(k)

@@ -9,6 +9,7 @@ import { useStore } from '../../lib/store'
 import { qualityOf } from '@broadcastr/core/lib/variants'
 import { langOf, versionLabel } from '@broadcastr/core/lib/vodVersions'
 import { Icon } from '../../ui/Icon'
+import { nameOf, usePlaces } from './files'
 
 interface Origin { icon: string, kind: string, name: string, cls: string }
 
@@ -132,12 +133,15 @@ function qualityParts (item: Movie | Series): { label: string, strong?: boolean,
 }
 
 /** One copy: where it's from and what it is. With several, a list to pick from. */
-export function Versions ({ item, list, onPick }: {
+export function Versions ({ kind, item, list, onPick }: {
+  kind: 'movie' | 'series'
   item: Movie | Series
   list: (Movie | Series)[]
   onPick: (id: string) => void
 }) {
   const sources = useApp((s) => s.sources)
+  // Two files of your own may be alike in everything but their names (an admin is shown those)
+  const places = usePlaces(kind, list.length > 1 ? list : [])
   const ctx = useStore(detailContext, (s) => s.from)
   // Opened from a category: its own copies first, the others greyed out ("not in My library").
   // (Only if this page is about a title from it: going back to an older page drops the hint.)
@@ -172,6 +176,9 @@ export function Versions ({ item, list, onPick }: {
                   <b>{o.kind}</b>
                   {o.name && <span className="muted"> · {o.name}</span>}
                   {v.group && o.cls === 'iptv' && <span className="muted"> · {v.group}</span>}
+                  {places[v.id] && (
+                    <span className="muted"> · <code className="vers-file">{nameOf(places[v.id])}</code></span>
+                  )}
                 </span>
                 <span className="vers-q">
                   {parts.length

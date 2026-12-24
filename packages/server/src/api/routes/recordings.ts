@@ -3,6 +3,7 @@
 import type { Channel, SeriesRule } from '@broadcastr/core/types'
 import { HttpError } from '../../http/router'
 import { scheduleId } from '../../record/clashes'
+import { LONGEST, minutesAsked } from '../../record/recorder'
 import { isOn } from '../../record/scheduler'
 import { sendFile } from '../../stream/send'
 import type { Api } from './context'
@@ -38,13 +39,14 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
   })
   r.post('/api/recordings/start', async (ctx) => {
     const b = await ctx.body<{ channelId: string, fromProgrammeStart?: boolean, minutes?: number, from?: number }>()
+    const minutes = minutesAsked(b.minutes)
     const ch = s.queries.channel(b.channelId)
     if (!ch) throw new HttpError(404, 'No such channel')
     checkParental(ctx, 'live', ch.id)
     const now = Date.now()
     const cur = ch.epgKey ? s.queries.current(ch.epgKey, now) : undefined
     const pad = app.settings.recordPaddingMinutes * 60_000
-    const until = b.minutes ? now + b.minutes * 60_000 : cur ? cur.stop + pad : now + 60 * 60_000
+    const until = minutes ? now + minutes * 60_000 : cur ? Math.min(cur.stop, now + LONGEST) + pad : now + 60 * 60_000
     const from = b.from ?? (b.fromProgrammeStart && cur ? cur.start - pad : undefined)
     const rec = await s.recorder.start(ch, {
       title: cur ? cur.title : ch.name,
@@ -54,7 +56,7 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
       from,
       userId: me(ctx).id,
       // (so many minutes is an end somebody chose)
-      firm: !!b.minutes,
+      firm: !!minutes,
       programmeStart: cur?.start,
       programmeStop: cur?.stop,
     })
@@ -67,7 +69,8 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
   })
   r.post('/api/recordings/:id/extend', async (ctx) => {
     theirOwn(ctx, s.recorder.get(ctx.params.id)?.userId, 'change this')
-    return ctx.json({ until: s.recorder.extend(ctx.params.id, (await ctx.body<{ minutes: number }>()).minutes || 15) })
+    const { minutes } = await ctx.body<{ minutes: number }>()
+    return ctx.json({ until: s.recorder.extend(ctx.params.id, minutesAsked(minutes) ?? 15) })
   })
 
   r.get('/api/schedules', (ctx) => ctx.json(s.scheduler.forUser(me(ctx).id)))
@@ -81,15 +84,25 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
       sub?: string
       on?: boolean
     }>()
-    const ch = s.queries.channel(b.channelId) ?? ({ id: b.channelId, name: '', sourceId: '', group: '' } as Channel)
+    // What is booked is kept, and looked up in every guide that is read from then on: nothing goes in as it came.
+    // (A title that was a number kept every booking from following its programme, and a kind that was neither of
+    // the two was recorded without the lock on its channel being looked at.)
+    const { start, stop } = b
+    if (!Number.isFinite(start) || !Number.isFinite(stop) || start >= stop) {
+      throw new HttpError(400, 'That programme has no proper start and end time, so nothing was set.')
+    }
+    const kind = b.kind === 'record' ? 'record' : 'remind'
+    const p = { title: String(b.title ?? ''), sub: typeof b.sub === 'string' ? b.sub : undefined, start, stop }
+    const id = String(b.channelId ?? '')
+    const ch = s.queries.channel(id) ?? ({ id, name: '', sourceId: '', group: '' } as Channel)
     if (!ch.sourceId) throw new HttpError(404, 'No such channel')
-    if (b.kind === 'record') {
+    if (kind === 'record') {
       // (a recording is for everybody, so it may be somebody else's booking that would be taken off here)
-      const had = s.scheduler.get(scheduleId(ch.id, b.start, 'record'))
+      const had = s.scheduler.get(scheduleId(ch.id, start, 'record'))
       if (b.on !== true && isOn(had)) theirOwn(ctx, had?.userId, 'take this off')
       else checkParental(ctx, 'live', ch.id)
     }
-    return ctx.json(s.scheduler.toggle(me(ctx).id, b.kind, ch, b, b.on === true))
+    return ctx.json(s.scheduler.toggle(me(ctx).id, kind, ch, p, b.on === true))
   })
   r.del('/api/schedules/:id', (ctx) => {
     const sc = s.scheduler.get(ctx.params.id)

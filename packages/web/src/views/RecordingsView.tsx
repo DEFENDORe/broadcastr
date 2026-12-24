@@ -345,11 +345,14 @@ function RuleDialog ({ rule, onClose }: { rule: Partial<SeriesRule>, onClose: ()
     [r.title, r.channelId, r.newOnly],
     []
   )
+  // (a second press while it is saved would make the same rule again)
+  const [busy, setBusy] = useState(false)
   const save = async () => {
+    setBusy(true)
     try {
       toast('Series rule saved.' + await saveSeriesRule(r))
       onClose()
-    } catch (e) { toast(errMsg(e), 'error') }
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -455,7 +458,7 @@ function RuleDialog ({ rule, onClose }: { rule: Partial<SeriesRule>, onClose: ()
           </label>
           <span className="grow" />
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={save} disabled={!r.title?.trim()}>Save</button>
+          <button className="btn" onClick={save} disabled={!r.title?.trim() || busy}>Save</button>
         </div>
       </div>
     </div>

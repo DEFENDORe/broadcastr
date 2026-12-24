@@ -31,13 +31,21 @@ function Line ({ icon, name, hint, on, main, run }: {
   main?: boolean
   run: () => unknown
 }) {
+  // A press while the last one is still being seen to is the same wish, not another: OK pressed twice on
+  // "Record series" made two rules. (Not a dead button: the highlight would leave it.)
+  const busy = useRef(false)
+  const press = () => {
+    if (busy.current) return
+    busy.current = true
+    void Promise.resolve().then(run).catch(say).then(() => { busy.current = false })
+  }
   return (
     <button
       className={'sheet-line' + (on ? ' on' : '') + (main ? ' main' : '')}
       data-nav
       aria-pressed={on}
       data-nav-default={main || undefined}
-      onClick={() => { void Promise.resolve().then(run).catch(say) }}
+      onClick={press}
     >
       <span className="sheet-icon"><Icon name={icon} size={20} filled={icon === 'star' && on} /></span>
       <span className="sheet-text"><b>{name}</b>{hint && <small>{hint}</small>}</span>

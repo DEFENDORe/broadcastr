@@ -101,6 +101,41 @@ test('renamed and removed files follow', { skip }, async () => {
   await until('the removal', has('First Film', 'Quick Film'))
 })
 
+test('two files taken for one film are matched apart, and are one again when asked', { skip }, async () => {
+  // (a film's name is read from its folder when that has the year: two files in it are two copies of one title)
+  const other = join(films, 'First Film (2001)', 'Another Film Altogether.mp4')
+  copyFileSync(clip, other)
+  const cards = async () => (await api('GET', '/api/vod?kind=movie&group=all')).filter((m) => m.name === 'First Film')
+  const copies = async (id) =>
+    (await api('GET', `/api/versions?kind=movie&id=${encodeURIComponent(id)}`)).map((v) => v.id).sort()
+  await until('both files as one title', async () => (await cards())[0]?.versions?.length === 2)
+  const [a, b] = (await cards())[0].versions.map((v) => v.id)
+  const match = (ids, more) => api('POST', '/api/meta/match', { kind: 'movie', id: ids[0], ids, tmdbId: null, ...more })
+  // The whole title given a match: still one title
+  await match([a, b], { tmdbId: 7 })
+  assert.deepEqual((await cards()).map((c) => c.versions?.length), [2])
+  // One of them by itself: a title of its own, in the lists and on its page
+  await match([b], { tmdbId: 8, alone: true })
+  assert.equal((await cards()).length, 2)
+  assert.deepEqual([await copies(a), await copies(b)], [[a], [b]])
+  // …also with no match at all, which is how a film TMDB doesn't know is told from its namesake
+  await match([b], { alone: true })
+  assert.equal((await cards()).length, 2)
+  assert.deepEqual([await copies(a), await copies(b)], [[a], [b]])
+  // Given the match the other has, it is with it again
+  await match([b], { tmdbId: 7, alone: true })
+  assert.deepEqual([(await cards()).length, await copies(a)], [1, [a, b].sort()])
+  // And apart once more, then automatic: by their names again, as before anybody chose
+  await match([b], { tmdbId: 8, alone: true })
+  assert.equal((await cards()).length, 2)
+  await match([a, b], { auto: true })
+  assert.deepEqual([(await cards()).length, await copies(b)], [1, [a, b].sort()])
+  const art = await api('GET', `/api/art/movie/${encodeURIComponent(b)}`)
+  assert.deepEqual([art.manual, art.alone, art.tmdbId], [undefined, undefined, undefined])
+  rmSync(other)
+  await until('one file again', async () => (await cards()).length === 1 && !(await cards())[0].versions)
+})
+
 test('a library with another name keeps its films, and its lock', { skip }, async () => {
   const listed = (name) => api('GET', `/api/vod?kind=movie&group=${encodeURIComponent(`lib:${lib.id}:movie:${name}`)}`)
   const before = await titles()

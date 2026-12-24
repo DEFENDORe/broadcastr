@@ -49,9 +49,12 @@ function usePane () {
   return pane
 }
 
-/** Whether the highlight is on the side menu's Now playing (app/Rail.tsx), which has buttons of its own */
-function useOnNowPlaying () {
-  const read = () => !!document.activeElement?.classList.contains('rail-np')
+/**
+ * Whether the highlight is on something of this class, which has buttons of its own: the side menu's Now playing
+ * (app/Rail.tsx), an episode in a show's list (views/vod/SeriesDetail.tsx)
+ */
+function useFocusOn (cls: string) {
+  const read = () => !!document.activeElement?.classList.contains(cls)
   const [on, setOn] = useState(read)
   useEffect(() => {
     // (focusEvents.ts sends focusin itself where the browser doesn't)
@@ -81,7 +84,8 @@ export function ButtonHints ({ firstRun }: { /** The first-run guide is in place
   const section = useNav((s) => !!s.section)
   const docked = usePlayer((s) => !!s.item && s.mode === 'dock')
   const mini = usePlayer((s) => !!s.item && s.mode === 'mini')
-  const onNowPlaying = useOnNowPlaying() && pane === 'rail'
+  const onNowPlaying = useFocusOn('rail-np') && pane === 'rail'
+  const onEpisode = useFocusOn('episode')
   const tv = usePlayer((s) => isTv(s.item))
   const hints: Hint[] = []
   /** The video's button: a controller's View. A keyboard has a key for each thing it does, and none to hold. */
@@ -98,6 +102,7 @@ export function ButtonHints ({ firstRun }: { /** The first-run guide is in place
   else {
     if (view === 'live') hints.push(['A', 'Watch'], ['X', 'Options'])
     else hints.push(['A', view === 'settings' && !section ? 'Open' : 'Select'])
+    if (onEpisode) hints.push(['X', 'Watched or not'])
     if (STEPS[view] && !detail && (view !== 'settings' || section)) hints.push(['LB', ''], ['RB', STEPS[view]!])
     if (view === 'live') hints.push(video(docked || mini ? 'Now · hold to close video' : 'Now', 'Home', 'Now'))
   }

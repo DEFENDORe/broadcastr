@@ -1,10 +1,12 @@
 // What belongs to a profile: favourites, channel order, progress, continue watching, watch history, backup and restore.
 
-import type { ItemKind, Source, EpgSource, Progress, Play } from '@broadcastr/core/types'
+import type { ItemKind, Source, EpgSource, Progress, Play, ManagedFilter } from '@broadcastr/core/types'
 import { VERSION } from '../../app'
 import { HttpError } from '../../http/router'
 import { clientName } from '../../stream/vodInfo'
 import type { Api } from './context'
+
+const FILTERS: ManagedFilter[] = ['hidden', 'guide', 'version', 'joined', 'look']
 
 export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   r.get('/api/favorites', (ctx) => ctx.json(s.userdata.favorites(me(ctx).id)))
@@ -25,6 +27,17 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     s.userdata.moveInOrder(me(ctx).id, b.ids, b.id, b.dir)
     return ctx.json({ ok: true })
   })
+  // The order somebody put a list in (the channels of a group, or the groups of live TV, movies or series), and
+  // which lists have one. No ids: as the provider has it again.
+  r.get('/api/order', (ctx) => ctx.json(s.userdata.ordered(me(ctx).id)))
+  r.post('/api/order', async (ctx) => {
+    const b = await ctx.body<{ list?: unknown, ids?: unknown }>()
+    const list = typeof b.list === 'string' ? b.list.slice(0, 300) : ''
+    if (!list) throw new HttpError(400, 'Which list?')
+    const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string').slice(0, 5000) : []
+    s.userdata.setOrder(me(ctx).id, list, [...new Set(ids)])
+    return ctx.json({ ok: true })
+  })
   // Settings → Channels: every channel, with what was chosen for it by hand, and choosing it there
   r.get('/api/manage/channels', async (ctx) => {
     const show = ctx.query.get('show')
@@ -32,7 +45,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     return ctx.json(await s.queries.manage(
       viewer(ctx),
       (ctx.query.get('q') ?? '').slice(0, 100),
-      show === 'hidden' || show === 'guide' || show === 'version' || show === 'joined' ? show : 'all',
+      FILTERS.find((f) => f === show) ?? 'all',
       limit
     ))
   })
@@ -58,6 +71,21 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     s.joins.takeOut(String((await ctx.body<{ id?: unknown }>()).id ?? ''))
     return ctx.json({ ok: true })
   }, 'admin')
+  // What a channel is called and the picture it has, in place of the provider's: for everybody
+  r.post('/api/manage/look', async (ctx) => {
+    const b = await ctx.body<{ ids?: unknown, name?: unknown, logo?: unknown }>()
+    const ids = some(b.ids)
+    if (!ids.length) throw new HttpError(400, 'Which channel?')
+    s.looks.set(ids, { ...('name' in b ? { name: b.name } : {}), ...('logo' in b ? { logo: b.logo } : {}) })
+    return ctx.json({ ok: true })
+  }, 'admin')
+  // Pictures it could have: those of channels called the same, anywhere
+  r.get('/api/manage/pictures', async (ctx) => {
+    const row = await s.queries.managedOf(viewer(ctx), ctx.query.get('id') ?? '')
+    if (!row) throw new HttpError(404, 'That channel is no longer there.')
+    const names = [row.name, row.given, ...(row.versions?.map((v) => v.name) ?? [])]
+    return ctx.json(s.looks.pictures(names.filter((n): n is string => !!n), row.logo))
+  }, 'admin')
   r.post('/api/manage/channels', async (ctx) => {
     const b = await ctx.body<{ ids?: unknown, hidden?: unknown, first?: unknown }>()
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
@@ -70,10 +98,17 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     return ctx.json({ ok: true })
   })
   r.post('/api/chanprefs/reset', async (ctx) => {
-    const what = (await ctx.body<{ what: 'hidden' | 'order' | 'version' | 'all' | 'guide' | 'joined' }>()).what
-    if (what === 'guide') {
+    const what = (await ctx.body<{
+      what: 'hidden' | 'order' | 'version' | 'all' | 'guide' | 'joined' | 'look'
+    }>()).what
+    if (what === 'look') {
+      if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
+      s.looks.clear()
+    } else if (what === 'guide') {
       if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
       const ids = [...s.queries.pins().keys()]
+      // (and every channel whose guide was moved in time is on time again)
+      s.shifts.clear()
       s.queries.clearPins()
       s.scheduler.rules.guideChanged(ids)
     } else if (what === 'joined') {
@@ -99,6 +134,13 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     // (a provider's film: the parts that have played, of which the server can make pictures while it keeps them)
     if (b.seen) try { s.vod.played(s.vod.item(b.kind, b.itemId), b.seen) } catch { /* no such film any more */ }
     if (b.notify) s.userdata.progressChanged(me(ctx).id)
+    return ctx.json({ ok: true })
+  })
+  // Seen to the end, or not at all, said by hand (an episode, a season of them, a film and its copies)
+  r.post('/api/progress/mark', async (ctx) => {
+    const b = await ctx.body<{ kind?: string, ids?: unknown, watched?: boolean }>()
+    const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 2000) : []
+    s.userdata.mark(me(ctx).id, b.kind === 'episode' ? 'episode' : 'movie', ids, !!b.watched)
     return ctx.json({ ok: true })
   })
   r.post('/api/progress/delete', async (ctx) => {

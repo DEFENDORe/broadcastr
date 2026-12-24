@@ -86,9 +86,12 @@ export interface ChannelWithVariants extends Channel {
   quality?: string
 }
 
+/** What a channel's provider calls it: not what an admin named it, which says nothing of what it is */
+export const givenName = (c: Pick<Channel, 'name' | 'given'>) => c.given ?? c.name
+
 /** Versions of one channel have this in common */
-export const versionKey = (c: Pick<Channel, 'sourceId' | 'name'>) =>
-  c.sourceId + '\u0000' + (baseName(c.name) || c.name.toLowerCase())
+export const versionKey = (c: Pick<Channel, 'sourceId' | 'name' | 'given'>) =>
+  c.sourceId + '\u0000' + (baseName(givenName(c)) || givenName(c).toLowerCase())
 
 /**
  * Merge versions within a list (keeps the list's order at the position of the first version). `first`: the
@@ -110,7 +113,7 @@ export function mergeVariants (
     const g = groups.get(k)!
     if (g.length === 1) return g[0]
     const chosen = (c: Channel) => (first?.has(c.id) ? 1 : 0)
-    const ranked = g.map((c) => ({ c, q: qualityOf(c.name) }))
+    const ranked = g.map((c) => ({ c, q: qualityOf(givenName(c)) }))
       .sort((a, b) => chosen(b.c) - chosen(a.c) || score(b.q, pref) - score(a.q, pref))
     const variants = ranked.map((r) => ({ ...r.c, quality: r.q.label } as ChannelWithVariants))
     const primary: ChannelWithVariants = { ...variants[0], variants }

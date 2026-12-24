@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { carryOnWith, inOrder, seasonsOf } from '@broadcastr/core/lib/episodes'
+import { carryOnWith, inOrder, isFinished, seasonsOf } from '@broadcastr/core/lib/episodes'
 import { errMsg } from '@broadcastr/core/lib/util'
 import type { Series, Episode, Progress } from '@broadcastr/core/types'
 import type { EpisodeInfo } from '@broadcastr/core/lib/tmdb'
@@ -23,6 +23,7 @@ import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { isWeakPoster } from '../../data/art'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
+import { SeenButton, SeenTick, markSeen } from './Seen'
 import { FileLine, nameOf, useFiles } from './files'
 
 export function SeriesDetail ({ id }: { id: string }) {
@@ -54,6 +55,8 @@ export function SeriesDetail ({ id }: { id: string }) {
         if (!cancelled) setError(errMsg(e))
         return
       }
+      // (the page was left, or shows another copy: the provider isn't asked for a list nobody waits for)
+      if (cancelled) return
       // Xtream: the provider's episode list can change; refresh it in the background
       const src = appStore.get().sources.find((s) => s.id === series.sourceId)
       if (src?.type === 'xtream' && series.seriesId !== undefined) {
@@ -61,25 +64,28 @@ export function SeriesDetail ({ id }: { id: string }) {
           const fresh = await backend.episodes(series.id, { refresh: true })
           if (!cancelled) setEpisodes(fresh)
         } catch (e) {
-          if (!cached.length && !cancelled) setError(errMsg(e))
+          if (cancelled) return
+          if (!cached.length) setError(errMsg(e))
           else toast('Could not refresh episodes: ' + errMsg(e), 'error')
         }
       }
     })()
     return () => { cancelled = true }
-  }, [series])
+    // By its id, not the object: once its copies are known the show is another object with the same id. Run again
+    // for that, it asked the provider twice, and each answer takes the show's episodes out and puts them in again.
+  }, [series?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Opening its page is what makes new episodes old: they are marked here for as long as it is open.
   // (asked once the episodes are here, as fetching them may be what finds a new one)
   const [fresh, setFresh] = useState<Set<string>>(() => new Set())
   const copies = versions.map((v) => v.id).join('|')
+  // Every answer is kept, also one overtaken by the episodes coming again: what the server has told it forgets,
+  // so the next answer no longer has it. (The page is this show's alone: no answer here is another show's.)
   useEffect(() => {
     if (!episodes?.length) return
-    let live = true
     backend.seriesSeen([...new Set([id, ...copies.split('|')])]).then((list) => {
-      if (live && list.length) setFresh((was) => new Set([...was, ...list.map((e) => `${e.season}x${e.episode}`)]))
+      if (list.length) setFresh((was) => new Set([...was, ...list.map((e) => `${e.season}x${e.episode}`)]))
     }, () => undefined)
-    return () => { live = false }
   }, [episodes, copies, id])
   const freshSeasons = useMemo(() => new Set([...fresh].map((k) => Number(k.split('x')[0]))), [fresh])
 
@@ -92,15 +98,23 @@ export function SeriesDetail ({ id }: { id: string }) {
   )
   const d = useDetails('series', lead)
   const tmdbId = d?.tmdbId ?? art?.tmdbId
-  const [epInfo] = useAsync(
-    () => series && tmdbId
-      ? backend.seasonInfo(series.id, tmdbId, activeSeason)
-      : Promise.resolve({} as Record<number, EpisodeInfo>),
+  const [seasonInfo] = useAsync(
+    async () => ({
+      season: activeSeason,
+      info: series && tmdbId
+        ? await backend.seasonInfo(series.id, tmdbId, activeSeason)
+        : {} as Record<number, EpisodeInfo>,
+    }),
     [series?.id, tmdbId, activeSeason],
-    {} as Record<number, EpisodeInfo>
+    { season: -1, info: {} as Record<number, EpisodeInfo> }
   )
+  // (the last season's answer is kept until this one's comes: its stills, dates and names are not these episodes')
+  const epInfo: Record<number, EpisodeInfo> = seasonInfo.season === activeSeason ? seasonInfo.info : {}
   const [video, setVideo] = useState<string | null>(null)
   const [personId, setPersonId] = useState<number | null>(null)
+  /** Seen to the end, as the tick at the end of its line says */
+  const seen = (ep: Episode) => { const p = progress.get(ep.id); return !!p && isFinished(p) }
+  const allSeen = list.length > 0 && list.every(seen)
 
   const { episode: continueEp, started } = useMemo(
     () => carryOnWith(episodes ?? [], progress) ?? { episode: undefined, started: false },
@@ -164,10 +178,10 @@ export function SeriesDetail ({ id }: { id: string }) {
           kind="series"
           name={d?.title ?? art?.title ?? lead.name}
         />
-        <MatchButton kind="series" item={lead} matched={!!(art?.tmdbId || d)} />
+        <MatchButton kind="series" item={lead} copies={versions} matched={!!(art?.tmdbId || d)} />
       </div>
       <FileLine files={files} />
-      <Versions item={series} list={versions} onPick={(v) => { setPick(v); setSeason(null) }} />
+      <Versions kind="series" item={series} list={versions} onPick={(v) => { setPick(v); setSeason(null) }} />
       <Facts art={art} d={d} />
       <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />
       {error && <p className="error-text">{error}</p>}
@@ -182,18 +196,36 @@ export function SeriesDetail ({ id }: { id: string }) {
           ))}
         </div>
       )}
+      {list.length > 0 && (
+        <div className="row ep-tools">
+          <SeenButton
+            seen={allSeen}
+            what={seasons.length > 1 ? 'the season' : 'all episodes'}
+            onToggle={() => void markSeen('episode', list.map((e) => e.id), !allSeen)}
+          />
+        </div>
+      )}
       <div className="episodes">
         {list.map((ep) => {
           const p = progress.get(ep.id)
           const info = epInfo[ep.episode]
           const still = ep.image || info?.still
           const on = marked?.kind === 'episode' && marked.id === ep.id ? marked : null
+          const name = /^(episode|ep\.?)\s*\d+$|^S\d+E\d+/i.test(ep.title) && info?.name ? info.name : ep.title
+          const toggle = () => void markSeen('episode', [ep.id], !seen(ep))
           return (
+            <div key={ep.id} className="ep-line">
             <button
-              key={ep.id}
               className={'episode' + (on ? ' playing' : '')}
               data-nav
               onClick={() => play(ep)}
+              // (a controller's X, or a remote's OK held down: seen or not, without leaving the line)
+              onKeyDown={(e) => {
+                if (e.key !== 'i' && e.key !== 'ContextMenu') return
+                e.preventDefault()
+                e.stopPropagation()
+                toggle()
+              }}
             >
               {still
                 ? (
@@ -213,7 +245,7 @@ export function SeriesDetail ({ id }: { id: string }) {
                 <div className="ep-title">
                   {on && <PlayingMark device={on.device} />}
                   {fresh.has(`${ep.season}x${ep.episode}`) && <span className="badge">NEW</span>}
-                  {/^(episode|ep\.?)\s*\d+$|^S\d+E\d+/i.test(ep.title) && info?.name ? info.name : ep.title}
+                  {name}
                 </div>
                 {(info?.air || info?.vote) && (
                   <div className="muted small">
@@ -239,6 +271,8 @@ export function SeriesDetail ({ id }: { id: string }) {
               </div>
               {ep.duration ? <span className="muted">{Math.round(ep.duration / 60)} min</span> : null}
             </button>
+            <SeenTick seen={seen(ep)} name={`Episode ${ep.episode}, ${name}`} onToggle={toggle} />
+            </div>
           )
         })}
         {episodes && !episodes.length && !error && <p className="muted">No episodes found.</p>}

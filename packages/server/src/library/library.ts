@@ -32,8 +32,17 @@ const AGAIN = 20_000
 const LOOK_EVERY = 15 * 60_000
 
 interface KnownFile { path: string, item_id: string, size: number, mtime: number }
-/** What is in a library's folders. `lost`: folders that couldn't be read, so nothing is known about what is in them */
-interface Found { files: { path: string, root: string }[], dirs: string[], lost: string[], problem?: string }
+/**
+ * What is in a library's folders. `lost`: folders that couldn't be read, so nothing is known about what is in them.
+ * `gone`: folders that were listed a moment before and weren't there when they were opened
+ */
+interface Found {
+  files: { path: string, root: string }[]
+  dirs: string[]
+  lost: string[]
+  gone: string[]
+  problem?: string
+}
 interface Watched {
   watch: FolderWatch
   /** posters and .nfo files that came or changed since the last scan */
@@ -48,6 +57,8 @@ const isUnder = (path: string, dir: string) => path.startsWith(dir.endsWith(sep)
 const isBeside = (path: string) => ['nfo', ...IMAGE_EXT].includes(extname(path).slice(1).toLowerCase())
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code
 const sameFile = (a: Stats, b: Stats) => a.size === b.size && a.mtimeMs === b.mtimeMs
+/** Can it be read, and is anything in it? (a drive that is taken out often leaves its folder behind, empty) */
+const hasSomething = (dir: string) => readdir(dir).then((names) => names.length > 0, () => false)
 
 export class MediaLibrary {
   /** Scan progress per library */
@@ -56,6 +67,7 @@ export class MediaLibrary {
 
   constructor (private app: App, catalog: Catalog) {
     catalog.virtual = () => [...this.virtualSources(), ...this.extraVirtual()]
+    app.reads(() => this.importsState())
     this.timer = setInterval(() => this.scanStale(), 30 * 60_000)
     this.timer.unref?.()
     // (after a moment: what was added while the server was off, and starts the watching)
@@ -206,6 +218,12 @@ export class MediaLibrary {
 
   remove (id: string) {
     this.unwatch(id)
+    this.forget(id)
+    this.app.changed(['sources', 'libraries', 'movies', 'series', 'groups', 'episodes'])
+  }
+
+  /** Takes a library and everything of it out of the database */
+  private forget (id: string) {
     const sid = 'lib:' + id
     this.db.tx(() => {
       this.db.run('DELETE FROM movies WHERE source_id = ?', sid)
@@ -215,7 +233,6 @@ export class MediaLibrary {
       this.db.run('DELETE FROM library_files WHERE library_id = ?', id)
       this.db.run('DELETE FROM libraries WHERE id = ?', id)
     })
-    this.app.changed(['sources', 'libraries', 'movies', 'series', 'groups', 'episodes'])
   }
 
   /** Folders the admin can pick from (server-side file browser) */
@@ -240,7 +257,7 @@ export class MediaLibrary {
     let entries
     try { entries = await readdir(dir, { withFileTypes: true }) } catch (e) {
       // (a folder that was removed just now is gone; any other may be back in a moment)
-      if (depth && codeOf(e) === 'ENOENT') return
+      if (depth && codeOf(e) === 'ENOENT') { found.gone.push(dir); return }
       found.lost.push(dir)
       if (!depth) found.problem = `${root} can't be reached. Its titles are kept until it is back.`
       return
@@ -258,9 +275,16 @@ export class MediaLibrary {
 
   /** Everything in the library's folders */
   private async look (lib: Library, known: Map<string, KnownFile>, auto: boolean): Promise<Found> {
-    const found: Found = { files: [], dirs: [], lost: [] }
+    const found: Found = { files: [], dirs: [], lost: [], gone: [] }
     for (const root of lib.paths) {
       await this.walk(root, root, found, lib.kind === 'tv')
+      // A folder that went while its library was looked through may be the drive going: then every folder after
+      // it answers the same, and what is in those would be taken for deleted
+      const went = found.gone.some((dir) => isUnder(dir, root)) && !found.lost.includes(root)
+      if (went && !await hasSomething(root)) {
+        found.lost.push(root)
+        found.problem = `${root} can't be reached. Its titles are kept until it is back.`
+      }
       // A drive that isn't connected is often an empty folder. Nobody asked for this scan, so
       // it doesn't take that for "everything was deleted"
       const empty = auto && !found.lost.includes(root) && !found.files.some((f) => isUnder(f.path, root))
@@ -324,7 +348,7 @@ export class MediaLibrary {
     this.fileUnder(lib)
     const progress = (phase: string, done = 0, total = 0) => {
       this.scanning.set(id, { phase, done, total })
-      this.app.events.send({ type: 'imports', imports: this.importsState() })
+      this.app.importsChanged()
     }
     if (quiet) this.scanning.set(id, { phase: 'Looking for files', done: 0, total: 0 })
     else progress('Looking for files')
@@ -374,6 +398,8 @@ export class MediaLibrary {
       }
       const files = found.files.filter((f) => !unfinished.has(f.path))
       for (const p of unfinished) { const r = known.get(p); if (r) kept.push(r) }
+      // (listed, but it can't be looked at: removed this moment, or its drive is going. What is known of it stays)
+      for (const f of files) { const r = stats.get(f.path) ? undefined : known.get(f.path); if (r) kept.push(r) }
       const seenFiles = new Set<string>()
       const fresh = new Set<string>()
       const seenItems = { movies: new Set<string>(), series: new Set<string>(), episodes: new Set<string>() }
@@ -390,6 +416,16 @@ export class MediaLibrary {
       )
       const seriesDone = new Map<string, Series>()
       const group = lib.name
+      /**
+       * Removed while it was looked through: nothing more is put in, and what was put in since is taken out again.
+       * Its first scan went on to the end, and left films of a library that wasn't there, for good.
+       */
+      const removed = () => {
+        if (this.get(id)) return false
+        this.forget(id)
+        this.app.changed(['movies', 'series', 'groups', 'episodes'])
+        return true
+      }
       for (const r of kept) {
         seenFiles.add(r.path)
         if (lib.kind === 'movies') {
@@ -401,6 +437,7 @@ export class MediaLibrary {
       }
 
       for (const f of files) {
+        if (removed()) return
         done++
         if (done % 10 === 0) progress('Reading files', done, files.length)
         const st = stats.get(f.path)
@@ -508,6 +545,7 @@ export class MediaLibrary {
         }
       }
 
+      if (removed()) return
       progress('Cleaning up', files.length, files.length)
       this.db.tx(() => {
         for (const [p, r] of known) {
@@ -562,7 +600,7 @@ export class MediaLibrary {
       throw e
     } finally {
       this.scanning.delete(id)
-      this.app.events.send({ type: 'imports', imports: this.importsState() })
+      this.app.importsChanged()
       if (this.anew.delete(id) && this.get(id)) {
         void this.scan(id).catch((e) => this.app.log('warn', 'scan: ' + e))
       }

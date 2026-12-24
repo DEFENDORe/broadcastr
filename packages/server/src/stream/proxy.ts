@@ -169,7 +169,9 @@ export class StreamProxy {
     login: number,
     isPlaylistSeen: () => void
   ) {
-    const headers: Record<string, string> = {}
+    // (as it is, not packed: fetch unpacks what it asked to have packed and still says how long the packed one
+    // was, which passed on with the longer body cut a subtitle segment short)
+    const headers: Record<string, string> = { 'accept-encoding': 'identity' }
     const lane = ctx.query.get('lane') ?? ''
     const room = fix
       ? new ArchiveRoom(this.app, { sourceId: src, login, userId: ctx.user?.id, lane, signal: ctrl.signal })

@@ -23,6 +23,7 @@ import { followGuide } from './player/channelGuide'
 import { followStreams } from './player/streams'
 import { backend } from './backend'
 import { installReminders } from './app/reminders'
+import { startLive } from './app/startLive'
 import { installTells } from './app/tells'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
@@ -67,6 +68,7 @@ const afterSignIn = () => {
   followGuide()
   followStreams()
   preloadViews()
+  void startLive()
 }
 appStore.subscribe(afterSignIn)
 boot().then(afterSignIn)

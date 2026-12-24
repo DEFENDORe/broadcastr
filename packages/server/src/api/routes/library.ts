@@ -3,13 +3,14 @@
 import { HttpError } from '../../http/router'
 import type { Api } from './context'
 
-export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey }: Api) {
+export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey, pinTries }: Api) {
+  // (with each library's folders, as they are on the server's disk: for whoever sets them up, and nobody else)
   r.get('/api/libraries', (ctx) =>
     ctx.json(s.library.list().map((l) => ({
       ...l,
       scanning: s.library.scanning.get(l.id),
       watching: s.library.isWatching(l.id),
-    }))))
+    }))), 'admin')
   r.post('/api/libraries', async (ctx) => ctx.json(s.library.save(await ctx.body())), 'admin')
   r.del('/api/libraries/:id', (ctx) => { s.library.remove(ctx.params.id); return ctx.json({ ok: true }) }, 'admin')
   r.post(
@@ -65,11 +66,13 @@ export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey }: Api) {
   })
   r.post('/api/parental/pin', async (ctx) => {
     const b = await ctx.body<{ pin?: string | null, current?: string }>()
-    s.parental.setPin(b.pin || null, b.current, unlockKey(ctx))
+    s.parental.setPin(b.pin || null, b.current, pinTries(ctx))
     return ctx.json({ pin: s.parental.pinSet })
   }, 'admin')
-  r.post('/api/parental/unlock', async (ctx) =>
-    ctx.json(s.parental.unlock((await ctx.body<{ pin: string }>()).pin, unlockKey(ctx), me(ctx).id)))
+  r.post('/api/parental/unlock', async (ctx) => {
+    const { pin } = await ctx.body<{ pin: string }>()
+    return ctx.json(s.parental.unlock(pin, unlockKey(ctx), me(ctx).id, pinTries(ctx)))
+  })
   r.post('/api/parental/relock', (ctx) => {
     s.parental.lockAgain(unlockKey(ctx), me(ctx).id)
     return ctx.json({ ok: true })
@@ -79,7 +82,7 @@ export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey }: Api) {
     // taking a lock off needs the PIN (or an unlocked sign-in); putting one on doesn't
     if (!b.locked && !s.parental.isUnlocked(unlockKey(ctx))) {
       if (!b.pin) throw new HttpError(403, 'Enter the parental PIN to remove a lock.', 'pin_required')
-      if (!s.parental.verify(b.pin, unlockKey(ctx))) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
+      if (!s.parental.verify(b.pin, pinTries(ctx))) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
     }
     s.parental.setLock(b.kind === 'group' ? 'group' : 'channel', b.id, !!b.locked)
     return ctx.json({ ok: true })

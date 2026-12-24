@@ -50,7 +50,8 @@ function NowPlayingInfo () {
   useNav((s) => s.view + (s.detail?.id ?? ''))
   const item = usePlayer((s) => s.item)
   // (whole seconds: the position is reported twice a second, and nothing here shows less than a second)
-  const position = usePlayer((s) => Math.floor(s.position))
+  // (a recording says where it is in milliseconds)
+  const position = usePlayer((s) => Math.floor(s.position / (s.timeshift ? 1000 : 1)))
   const duration = usePlayer((s) => s.duration)
   if (!item) return null
   let title = '', sub = '', desc = '', poster: string | undefined, logo: { src?: string, name: string } | null = null

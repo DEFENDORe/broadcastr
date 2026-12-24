@@ -191,12 +191,14 @@ export type WithVersions<T> = T & { versions?: T[] }
 /**
  * Merge copies within a list (kept at the position of the first copy; the preferred copy is shown).
  * Copies are the same title when their names agree, or when TMDB matched them to the same film or
- * show (`tmdbOf`), however differently the playlists name them.
+ * show (`tmdbOf`), however differently the playlists name them. One that somebody matched by itself
+ * (`aloneOf`) goes by its match only: two films with one name are then two titles.
  */
 export function mergeVod<T extends Movie | Series> (
   list: T[],
   pref: QualityPref,
-  tmdbOf?: (item: T) => number | undefined
+  tmdbOf?: (item: T) => number | undefined,
+  aloneOf?: (item: T) => boolean
 ): WithVersions<T>[] {
   const clusters = new Map<string, { year?: string }[]>()
   const groups = new Map<string, T[]>()
@@ -211,9 +213,13 @@ export function mergeVod<T extends Movie | Series> (
     return r
   }
   for (const it of list) {
-    const { title, year } = vodKey(it.name, it.year)
-    let k = title ? clusterKey(title, year, clusters) : 'id:' + it.id
     const tm = tmdbOf?.(it)
+    let k: string
+    if (aloneOf?.(it)) k = tm ? 'tmdb:' + tm : 'id:' + it.id
+    else {
+      const { title, year } = vodKey(it.name, it.year)
+      k = title ? clusterKey(title, year, clusters) : 'id:' + it.id
+    }
     if (tm) {
       const seen = byTmdb.get(tm)
       if (!seen) byTmdb.set(tm, root(k))

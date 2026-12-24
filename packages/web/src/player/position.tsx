@@ -21,7 +21,10 @@ export function Behind () {
 
 /** Where a movie or episode has got to, and how long it is (`whole`: the length shows on small players too) */
 export function PlayClock ({ whole }: { whole?: boolean }) {
-  const s = usePlayer((p) => ({ position: Math.floor(p.position), duration: Math.floor(p.duration) }))
+  // (a recording is played as a channel is, and says where it is in milliseconds: its length is in seconds)
+  const s = usePlayer((p) => ({
+    position: Math.floor(p.position / (p.timeshift ? 1000 : 1)), duration: Math.floor(p.duration),
+  }))
   if (whole) return <>{fmtDuration(s.position)} / {fmtDuration(s.duration)}</>
   return <>{fmtDuration(s.position)}<span className="hide-xs"> / {fmtDuration(s.duration)}</span></>
 }
@@ -30,8 +33,10 @@ export function PlayClock ({ whole }: { whole?: boolean }) {
 export function MiniProgress ({ vod, programme }: { vod: boolean, programme?: Programme }) {
   const s = usePlayer((p) => ({ position: p.position, duration: p.duration, timeshift: p.timeshift }))
   const now = useNow(15_000)
+  // (a recording's place is in milliseconds, its length in seconds)
+  const unit = s.timeshift ? 1000 : 1
   const pct = vod
-    ? clamp(s.position / s.duration, 0, 1) * 100
+    ? clamp(s.position / unit / s.duration, 0, 1) * 100
     : programme ? clamp(
       ((s.timeshift ? s.position : now) - programme.start) / (programme.stop - programme.start),
       0, 1
@@ -40,7 +45,7 @@ export function MiniProgress ({ vod, programme }: { vod: boolean, programme?: Pr
   const seekTo = (e: { currentTarget: HTMLDivElement, clientX: number }) => {
     if (!vod) return
     const r = e.currentTarget.getBoundingClientRect()
-    player.goTo(clamp((e.clientX - r.left) / r.width, 0, 1) * s.duration)
+    player.goTo(clamp((e.clientX - r.left) / r.width, 0, 1) * s.duration * unit)
   }
   return (
     <div

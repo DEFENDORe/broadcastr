@@ -177,6 +177,14 @@ export class Backend {
     await post('/api/guide/match', { ids, epgKey: epgKey ?? null })
     bump(['pins', 'channels'])
   }
+  /** By how many minutes one guide channel's times are moved, and moving them: for everybody (admins) */
+  async guideShift (epgKey: string) {
+    return (await get<{ minutes: number }>(`/api/guide/shift?${q({ key: epgKey })}`)).minutes
+  }
+  async setGuideShift (epgKey: string, minutes: number) {
+    await post('/api/guide/shift', { epgKey, minutes })
+    bump(['epg', 'shifts'])
+  }
   /** How many channels have a guide chosen by hand (admins) */
   async guidesByHand () { return (await get<{ channels: number }>('/api/guide/match')).channels }
   /** Guide keys of channels showing sport right now */
@@ -222,10 +230,24 @@ export class Backend {
     await post('/api/chanprefs/move', { ids, id, dir })
     bump(['chanPrefs', 'channels'])
   }
-  async resetChannelPrefs (what: 'hidden' | 'order' | 'guide' | 'version' | 'joined') {
+  async resetChannelPrefs (what: 'hidden' | 'order' | 'guide' | 'version' | 'joined' | 'look') {
     await post('/api/chanprefs/reset', { what })
     bump(['chanPrefs', 'channels', 'pins'])
   }
+  /** What a channel is called and the picture it has, for all its versions: '' is the provider's own (admins) */
+  async setLook (ids: string[], look: { name?: string, logo?: string }) {
+    await post('/api/manage/look', { ids, ...look })
+    bump(['channels', 'looks'])
+  }
+  /** Pictures a channel could have: those of channels called the same */
+  channelPictures (id: string) { return get<string[]>(`/api/manage/pictures?id=${enc(id)}`) }
+  /** The order somebody put a list in (a group's channels, or the groups of a kind): none is the provider's again */
+  async setOrder (list: string, ids: string[]) {
+    await post('/api/order', { list, ids })
+    bump(list.startsWith('groups:') ? ['groups'] : ['chanPrefs', 'channels'])
+  }
+  /** The lists that have an order of somebody's own */
+  ordered () { return get<string[]>('/api/order') }
   /** One of those channels, by any of its versions */
   managedChannel (id: string) { return get<ManagedChannel>(`/api/manage/channel?id=${enc(id)}`) }
   /** Channels that are one where their names don't show it, each given as all its versions: for everybody (admins) */
@@ -290,6 +312,11 @@ export class Backend {
     await post('/api/progress', { ...p, notify, seen })
   }
   async deleteProgress (ids: string[]) { await post('/api/progress/delete', { ids }); bump(['progress']) }
+  /** Says of these that they were seen to the end, or not at all */
+  async markWatched (kind: 'movie' | 'episode', ids: string[], watched: boolean) {
+    await post('/api/progress/mark', { kind, ids, watched })
+    bump(['progress'])
+  }
   /** "Continue watching": unfinished movies, and for series the episode in progress or the next one */
   continueItems (kinds: ('movie' | 'episode')[] = ['movie', 'episode'], limit = 24) {
     return get<ContinueItem[]>(`/api/continue?${q({ kinds: kinds.join(','), limit })}`)

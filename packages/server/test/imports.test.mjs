@@ -1,13 +1,14 @@
 // What an import must not lose: who likes, watches and locked what, when a playlist's addresses change with a new
 // login, and the films and shows of a provider that doesn't send its list this time. And a backup file put back
-// is read from the providers at once. Also which episode of a show somebody goes on with.
+// is read from the providers at once: one list after another, not one that somebody cancelled, and all of it one
+// list of what is being read in. Also which episode of a show somebody goes on with.
 //   npm test   (npm run build first)
 
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +33,11 @@ let empty = new Set(), guide = []
 let cut = false
 /** Entries among the others that are none, or have something else where a text belongs, by the list they are in */
 let odd = {}
+/**
+ * The lists that take their time (`/list.m3u?n=…`): how often each was asked for, how many were on their way at
+ * once, and how long each takes (ms)
+ */
+const slow = { asked: {}, open: 0, most: 0, wait: {} }
 async function api (method, url, body) {
   const r = await fetch(base + url, {
     method,
@@ -104,8 +110,14 @@ before(async () => {
     }
     if (url.pathname !== '/list.m3u') { res.writeHead(404); res.end(); return }
     asked++
-    res.end('#EXTM3U\n' + playlist.map(({ name, group, at, says = '' }) =>
+    const send = () => res.end('#EXTM3U\n' + playlist.map(({ name, group, at, says = '' }) =>
       `#EXTINF:-1 ${says} tvg-id="${group === 'News' ? name.toLowerCase() : ''}" group-title="${group}",${name}\n${at}\n`).join(''))
+    const n = url.searchParams.get('n')
+    if (!n) { send(); return }
+    slow.asked[n] = (slow.asked[n] ?? 0) + 1
+    slow.most = Math.max(slow.most, ++slow.open)
+    const timer = setTimeout(send, slow.wait[n] ?? 300)
+    res.on('close', () => { slow.open--; clearTimeout(timer) })
   })
   await new Promise((r) => provider.listen(PROVIDER, '127.0.0.1', r))
   server = spawn(
@@ -361,6 +373,78 @@ test('a backup file put back: the playlists in it are read at once', async () =>
   await api('POST', '/api/restore', file)
   await until('its channels', async () => (await channels(list.id)).length)
   assert.equal(asked, 1)
+})
+
+const slowList = (n) => ({
+  id: 'slow' + n, name: 'Slow ' + n, type: 'm3u', enabled: true, url: `http://127.0.0.1:${PROVIDER}/list.m3u?n=${n}`,
+})
+const reading = async () => Object.keys(await api('GET', '/api/imports'))
+
+test('lists that are old are read one after another, and one that somebody cancelled is left alone', async () => {
+  // (a backup file put back has the timer look at what is old, as it does by itself every ten minutes)
+  const putBack = (...ns) => api('POST', '/api/restore', { sources: ns.map(slowList) })
+  const read = async (n) => (await source('slow' + n))?.lastSync
+  slow.wait[2] = 60_000
+  try {
+    await putBack(1, 2, 3)
+    await until('the second is being read', async () => (await reading()).includes('slow2') && slow.asked[2])
+    assert.ok(await read(1), 'the first was read before it')
+    assert.deepEqual([slow.asked, slow.most], [{ 1: 1, 2: 1 }, 1], 'and the third waits for it')
+    // Cancelled, it is over, and the next one has its turn
+    await api('POST', '/api/sources/slow2/cancel')
+    await until('the third is read', () => read(3))
+    assert.deepEqual(slow.asked, { 1: 1, 2: 1, 3: 1 })
+    // The timer looks again: what was cancelled is still old, and is left alone all the same
+    await putBack(4)
+    await until('the fourth is read', () => read(4))
+    await until('nothing is being read', async () => !(await reading()).length)
+    await sleep(500)
+    assert.deepEqual([slow.asked[2], await read(2)], [1, undefined])
+    // Somebody who asks for it gets it at once
+    slow.wait[2] = 0
+    await api('POST', '/api/sources/slow2/refresh')
+    await until('the second is read', () => read(2))
+    assert.equal(slow.asked[2], 2)
+  } finally {
+    for (const n of [1, 2, 3, 4]) await api('DELETE', `/api/sources/slow${n}`).catch(() => undefined)
+  }
+})
+
+test('what is being read in is one list: a library that has been looked through takes no playlist off it', async () => {
+  const gone = new AbortController()
+  const heard = []
+  const events = await fetch(base + '/api/events', { headers: { cookie }, signal: gone.signal })
+  void (async () => {
+    let text = ''
+    for await (const part of events.body.pipeThrough(new TextDecoderStream())) {
+      text += part
+      for (let i; (i = text.indexOf('\n\n')) >= 0; text = text.slice(i + 2)) {
+        const m = /^data: (.*)$/m.exec(text.slice(0, i))
+        if (m && JSON.parse(m[1]).type === 'imports') heard.push(Object.keys(JSON.parse(m[1]).imports))
+      }
+    }
+  })().catch(() => undefined)
+  slow.wait[5] = 60_000
+  let lib
+  try {
+    await api('POST', '/api/sources', { ...slowList(5), refresh: true })
+    await until('the playlist is being read', async () => (await reading()).includes('slow5') && slow.asked[5])
+    await until('the page is told', () => heard.some((keys) => keys.includes('slow5')))
+    heard.length = 0
+    const folder = join(dir, 'no films yet')
+    mkdirSync(folder)
+    lib = await api('POST', '/api/libraries', { name: 'None', kind: 'movies', paths: [folder], enabled: true, watch: false })
+    await until('the library is looked through', async () =>
+      (await api('GET', '/api/libraries')).find((l) => l.id === lib.id)?.lastScan && heard.length >= 2)
+    await sleep(200)
+    assert.ok(heard.some((keys) => keys.includes('lib:' + lib.id)), 'the scan was told of')
+    assert.deepEqual(heard.filter((keys) => !keys.includes('slow5')), [], 'and the playlist with it, every time')
+    assert.deepEqual(await reading(), ['slow5'])
+  } finally {
+    gone.abort()
+    if (lib) await api('DELETE', `/api/libraries/${lib.id}`).catch(() => undefined)
+    await api('DELETE', '/api/sources/slow5').catch(() => undefined)
+  }
 })
 
 test('a show goes on with the episode after the last one finished', async () => {

@@ -1,6 +1,7 @@
 // Settings: how the app looks, what it shows, the guide, and the app this page runs in.
 
-import { useEffect } from 'react'
+import { setStartsLive, startsLive } from '../../app/startLive'
+import { useEffect, useState } from 'react'
 import { tvScreen, shell } from '../../shell/shell'
 import { useSticky } from '../../lib/hooks'
 import { useStore } from '../../lib/store'
@@ -54,6 +55,20 @@ function CouchRow () {
   )
 }
 
+/** A device that is there for television starts where it left off (app/startLive.ts) */
+function StartRow () {
+  const [on, setOn] = useState(startsLive)
+  return (
+    <Row
+      label="Start on the last channel"
+      scope="device"
+      hint="When the app opens, the channel you watched last plays at once, as on a TV that is switched on. A browser may wait for a first click before it plays sound."
+    >
+      <Toggle label="Start on the last channel" checked={on} onChange={(v) => { setStartsLive(v); setOn(v) }} />
+    </Row>
+  )
+}
+
 /** For cheap TV boxes and old phones: less to draw, less to keep (lib/light.ts) */
 function LightRow () {
   const { on, choice } = useStore(lightStore, (s) => s)
@@ -91,6 +106,7 @@ export function GeneralSettings () {
         {tvScreen && <TvSize />}
         {!shell?.tv && <CouchRow />}
         <LightRow />
+        <StartRow />
       </Group>
       <Group title="What is shown">
         <Row

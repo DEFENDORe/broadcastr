@@ -13,7 +13,7 @@
 
 import { STREAM_EPOCH } from '@broadcastr/core/together'
 import { mkdirSync, rmSync, existsSync, readFileSync, createReadStream, statSync } from 'node:fs'
-import { statfs } from 'node:fs/promises'
+import { rm, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { App } from '../app'
@@ -262,7 +262,9 @@ export class HlsSessions {
     try { s.stop() } catch { /* ignore */ }
     this.byId.delete(s.id)
     if (this.byKey.get(s.key) === s) this.byKey.delete(s.key)
-    setTimeout(() => { try { rmSync(s.dir, { recursive: true, force: true }) } catch { /* ignore */ } }, 5000).unref?.()
+    // (not while everything else waits: a film is some thousands of segments, which took half a second to remove
+    // on a fast disk, and channels are written to their buffers by the same thread)
+    setTimeout(() => { void rm(s.dir, { recursive: true, force: true }).catch(() => undefined) }, 5000).unref?.()
   }
 
   private sweep () {

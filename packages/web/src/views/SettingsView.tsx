@@ -30,6 +30,7 @@ import { ServerArtwork } from './settings/ArtworkPanel'
 import { SportsSettings } from './settings/SportsPanel'
 import { ChannelsSettings } from './settings/ChannelsManager'
 import { VersionsDialog } from './settings/VersionsDialog'
+import { ChannelLookDialog } from './settings/ChannelLookDialog'
 import { TeamsDialog } from './settings/TeamsDialog'
 import { GuideSettings } from './settings/GuidePanel'
 
@@ -328,6 +329,7 @@ export function SettingsView () {
       {dialog?.kind === 'source' && <SourceDialog id={dialog.id} />}
       {dialog?.kind === 'filter' && <FilterDialog id={dialog.id} />}
       {dialog?.kind === 'versions' && <VersionsDialog id={dialog.id} />}
+      {dialog?.kind === 'channelLook' && <ChannelLookDialog id={dialog.id} />}
       {dialog?.kind === 'teams' && <TeamsDialog league={dialog.league} />}
     </div>
   )

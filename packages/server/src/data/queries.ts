@@ -13,15 +13,19 @@ import { channelNames } from '@broadcastr/core/lib/epgMatch'
 import { freeGuide, guideSuits } from '@broadcastr/core/lib/freeGuides'
 import { isDated } from '@broadcastr/core/lib/eventName'
 import { sportyChannel } from '@broadcastr/core/sports/match'
-import { baseName, mergeVariants, versionKey, type ChannelWithVariants } from '@broadcastr/core/lib/variants'
+import {
+  baseName, givenName, mergeVariants, versionKey, type ChannelWithVariants,
+} from '@broadcastr/core/lib/variants'
 import type { Joins } from './joins'
+import { asGiven } from './looks'
+import type { GuideShifts } from './guideShift'
 import { archiveDays } from '@broadcastr/core/lib/catchup'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import { mergeVod, vodKey, sortVersions, setPreferredLang } from '@broadcastr/core/lib/vodVersions'
 import type { App } from '../app'
 import type { Catalog } from './catalog'
 import {
-  CHANNEL_COLS, MOVIE_COLS, SERIES_COLS, EPISODE_COLS, PROGRAMME_COLS, toChannel, toMovie, toSeries,
+  CHANNEL_COLS, MOVIE_COLS, SERIES_COLS, EPISODE_COLS, PROGRAMME_COLS, toChannel, lookOf, toMovie, toSeries,
   toEpisode, toGroup, toProgramme, copyRow,
 } from '../db/rows'
 import { HttpError } from '../http/router'
@@ -62,6 +66,8 @@ export class Queries {
 
   /** Set by the server: locks and kids-profile ratings */
   parental!: Parental
+  /** Set by the server: channels of a guide whose times are off */
+  shifts?: GuideShifts
 
   constructor (private app: App, readonly catalog: Catalog, private joins: Joins) {}
 
@@ -114,7 +120,9 @@ export class Queries {
    * one that has the channel but no programmes for it is passed over. The loosest names ("~") are
    * tried only when no guide knows a surer one.
    */
-  private findGuide (c: Channel): string | undefined {
+  private findGuide (shown: Channel): string | undefined {
+    // (by what its provider calls it: a name somebody gave it says how it is listed, not what it is)
+    const c = asGiven(shown)
     const { list, events } = this.guideMaps()
     // What an event channel's own name says is the most exact there is
     if (events.has('event|' + c.id)) return 'event|' + c.id
@@ -169,7 +177,8 @@ export class Queries {
 
   /** How many channels have a guide chosen by hand (the versions of one are one channel) */
   pinnedCount () {
-    return new Set(this.channelsByIds([...this.pins().keys()]).map((c) => c.sourceId + '|' + baseName(c.name))).size
+    return new Set(this.channelsByIds([...this.pins().keys()])
+      .map((c) => c.sourceId + '|' + baseName(givenName(c)))).size
   }
 
   /** The guide of a channel, given with its versions: its own, else the first that one of them has */
@@ -243,7 +252,7 @@ export class Queries {
     const key = [
       'manage',
       viewer.id,
-      this.app.v('channels', 'chanPrefs:' + viewer.id, 'epg', 'pins', 'sources', 'joins'),
+      this.app.v('channels', 'chanPrefs:' + viewer.id, 'epg', 'pins', 'sources', 'joins', 'looks', 'shifts'),
       p.combineVariants,
       p.qualityPref,
       p.hideAdult,
@@ -263,6 +272,7 @@ export class Queries {
       const first = this.firstSet(viewer.id)
       const hidden = this.hiddenSet(viewer.id)
       const pins = this.pins()
+      const shifts = this.shifts?.all()
       const names = on.size > 1 ? this.sourceNames() : undefined
       const rows: ChannelWithVariants[] = p.combineVariants
         ? mergeVariants(this.withGuide(list), p.qualityPref, first, this.joins.key)
@@ -283,9 +293,14 @@ export class Queries {
         // Of a channel joined by hand: which of the joined channels each version is of, by their names
         const joined = versions.length > 1 && versions.some((v) => this.joins.joined(v))
         const parts = joined ? [...new Set(versions.map(versionKey))] : []
+        const look = versions.map((v) => lookOf(asGiven(v))).find(Boolean)
+        const shift = c.epgKey ? shifts?.get(c.epgKey) : undefined
         return {
           id: c.id,
           name: c.name,
+          ...(c.given ? { given: c.given } : {}),
+          ...(look?.logo ? { ownLogo: true } : {}),
+          ...(shift ? { shift } : {}),
           group: c.group,
           source: names?.get(c.sourceId),
           logo: c.logo,
@@ -296,8 +311,8 @@ export class Queries {
           versions: versions.length > 1
             ? versions.map((v) => ({
               id: v.id,
-              label: (v as ChannelWithVariants).quality || v.name,
-              name: v.name,
+              label: (v as ChannelWithVariants).quality || givenName(v),
+              name: givenName(v),
               group: v.group,
               source: names?.get(v.sourceId),
               ...(joined ? { part: parts.indexOf(versionKey(v)) } : {}),
@@ -317,7 +332,7 @@ export class Queries {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
     const all = await this.managed(viewer)
     let found = !words.length ? all : all.filter((c) => {
-      const text = (c.name + ' ' + c.group).toLowerCase()
+      const text = (c.name + ' ' + (c.given ?? '') + ' ' + c.group).toLowerCase()
       return words.every((w) => text.includes(w))
     })
     // What was searched for is looked at from the top, and a provider's own order puts its event channels where
@@ -334,7 +349,8 @@ export class Queries {
     const kinds: Record<ManagedFilter, (c: ManagedChannel) => boolean> = {
       all: () => true,
       hidden: (c) => c.hidden,
-      guide: (c) => c.guideBy !== 'auto',
+      guide: (c) => c.guideBy !== 'auto' || !!c.shift,
+      look: (c) => !!c.given || !!c.ownLogo,
       version: (c) => !!c.first,
       // (made of several, by their names or by hand, or one that was taken out of such a channel)
       joined: (c) => !!c.versions || !!c.alone,
@@ -428,7 +444,8 @@ export class Queries {
         'SELECT * FROM groups WHERE source_id = ? AND kind = ? AND count > 0 ORDER BY sort',
         s.id, kind
       ).map(toGroup)
-      all.push(...gs.filter((g) => !(hideAdult && ADULT.test(g.name))))
+      // (each source's groups in the order somebody put them in)
+      all.push(...this.inOrder(viewer.id, 'groups:' + kind, gs.filter((g) => !(hideAdult && ADULT.test(g.name)))))
     }
     const favCount = Number(
       this.db.get<{ c: number }>('SELECT COUNT(*) c FROM favorites WHERE user_id = ? AND kind = ?', viewer.id, kind)?.c
@@ -480,7 +497,12 @@ export class Queries {
         name: mine.length ? 'Edit groups…' : 'New group…',
         icon: mine.length ? 'edit' : 'plus',
         action: true,
-      }
+      },
+      // (the order of the groups, and of the channels in one: views/groups/Arrange.tsx)
+      ...(all.length > 1 || kind === 'live'
+        ? [{ key: MY_GROUP + 'arrange', name: kind === 'live' ? 'Arrange groups and channels…' : 'Arrange groups…',
+          icon: 'sort', action: true }]
+        : [])
     )
     if (own.length) out.push({ key: 'h:own', name: 'Your library', heading: true }, ...own.map(entry))
     const rest = all.filter((g) => !own.includes(g))
@@ -631,6 +653,22 @@ export class Queries {
     ].join('|')
   }
 
+  /** The order somebody put a list in (data/userdata.ts `setOrder`): item → place */
+  private orderOf (userId: string, list: string) {
+    return new Map(this.db.all<{ item_id: string, sort: number }>(
+      'SELECT item_id, sort FROM list_order WHERE user_id = ? AND list = ?', userId, list
+    ).map((r) => [r.item_id, r.sort]))
+  }
+
+  /** A list in the order somebody put it in. What they never placed stays behind the rest, in the order it has. */
+  private inOrder<T extends { id: string }> (userId: string, list: string, items: T[]): T[] {
+    const order = this.orderOf(userId, list)
+    if (!order.size) return items
+    const place = new Map(items.map((x, i) => [x, i]))
+    return [...items].sort((a, b) =>
+      (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9) || place.get(a)! - place.get(b)!)
+  }
+
   private buildChannels (viewer: Viewer, groupKey: string, sort: 'provider' | 'name'): Channel[] {
     const ids = new Set(this.catalog.enabledIds())
     const p = viewer.prefs
@@ -681,6 +719,8 @@ export class Queries {
       // (in the order somebody put them there, unless names were asked for)
       if (sort === 'name') list.sort((a, b) => collator.compare(a.name, b.name))
     } else if (groupKey !== 'recent') list.sort(sort === 'name' ? (a, b) => collator.compare(a.name, b.name) : byNum)
+    // The order somebody put this list in goes before the provider's (what isn't in it comes after, as it was)
+    if (groupKey !== 'recent' && (sort !== 'name' || groupKey === 'fav')) list = this.inOrder(viewer.id, groupKey, list)
     if (p.combineVariants && this.joins.any) {
       // What was joined by hand may be listed elsewhere (another group, another provider): it is of the row all
       // the same, so the row has every version wherever one of them is listed
@@ -815,7 +855,7 @@ export class Queries {
           if (this.kidsOk(viewer, x)) { list.push(x); if (list.length >= 300) break }
         }
       }
-      return p.combineVariants ? mergeVod(list, p.qualityPref, this.tmdbOf(kind)) : list
+      return this.asTitles(viewer, kind, list)
     } else if (groupKey === 'all' || groupKey === 'mine') {
       list = []
       const mine = groupKey === 'mine'
@@ -858,31 +898,53 @@ export class Queries {
     }
     if (sort === 'name') list.sort((a, b) => collator.compare(a.name, b.name))
     else if (sort === 'added') list.sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
-    return p.combineVariants ? mergeVod(list, p.qualityPref, this.tmdbOf(kind)) : list
+    return this.asTitles(viewer, kind, list)
   }
 
-  /** TMDB matches by title id, and the titles per match (copies TMDB says are the same film or show) */
-  private tmdb = new Map<string, { v: string, byId: Map<string, number>, byTmdb: Map<number, string[]> }>()
+  /**
+   * TMDB matches by title id, and the titles per match (copies TMDB says are the same film or show). `alone`:
+   * those somebody matched by themselves, which go by their match and not by what they are called.
+   */
+  private tmdb = new Map<string, {
+    v: string, byId: Map<string, number>, byTmdb: Map<number, string[]>, alone: Set<string>
+  }>()
+
   private tmdbIndex (kind: 'movie' | 'series') {
     const v = this.app.v('matches', kind === 'movie' ? 'movies' : 'series')
     const hit = this.tmdb.get(kind)
     if (hit?.v === v) return hit
-    const byId = new Map<string, number>(), byTmdb = new Map<number, string[]>()
+    const byId = new Map<string, number>(), byTmdb = new Map<number, string[]>(), alone = new Set<string>()
     const table = kind === 'movie' ? 'movies' : 'series'
     for (const r of this.db.stmt(
-      `SELECT a.id AS id, json_extract(a.data, '$.tmdbId') AS t, json_extract(a.data, '$.manual') AS m FROM art a JOIN ${table} x ON x.id = a.id WHERE json_extract(a.data, '$.tmdbId') IS NOT NULL`
-    ).iterate() as Iterable<{ id: string, t: number, m: unknown }>) {
+      `SELECT a.id AS id, json_extract(a.data, '$.tmdbId') AS t, json_extract(a.data, '$.manual') AS m,
+        json_extract(a.data, '$.alone') AS own
+      FROM art a JOIN ${table} x ON x.id = a.id
+      WHERE json_extract(a.data, '$.tmdbId') IS NOT NULL OR json_extract(a.data, '$.alone')`
+    ).iterate() as Iterable<{ id: string, t: number | null, m: unknown, own: unknown }>) {
+      if (r.own) alone.add(r.id)
       if (r.m === 'none' || !r.t) continue
       byId.set(r.id, r.t)
       const l = byTmdb.get(r.t); if (l) l.push(r.id); else byTmdb.set(r.t, [r.id])
     }
-    const idx = { v, byId, byTmdb }
+    const idx = { v, byId, byTmdb, alone }
     this.tmdb.set(kind, idx)
     return idx
   }
+
   private tmdbOf (kind: 'movie' | 'series') {
     const m = this.tmdbIndex(kind).byId
     return (x: { id: string }) => m.get(x.id)
+  }
+
+  private aloneOf (kind: 'movie' | 'series') {
+    const own = this.tmdbIndex(kind).alone
+    return (x: { id: string }) => own.has(x.id)
+  }
+
+  /** Copies of the same title made one card, as the lists show them */
+  private asTitles<T extends Movie | Series> (viewer: Viewer, kind: 'movie' | 'series', list: T[]) {
+    if (!viewer.prefs.combineVariants) return list
+    return mergeVod(list, viewer.prefs.qualityPref, this.tmdbOf(kind), this.aloneOf(kind))
   }
 
   /** Every copy of this movie/show across enabled sources (this one included), best first. */
@@ -910,11 +972,13 @@ export class Queries {
       this.vodIndex.set(kind, idx)
     }
     const enabled = new Set(this.catalog.enabledIds())
-    const same = (idx.map.get(title) ?? []).filter((e) =>
-      enabled.has(e.sourceId) && (!e.year || !year || Math.abs(Number(e.year) - Number(year)) <= 1))
+    const tm = this.tmdbIndex(kind)
+    // (one matched by itself is a title of its own: it goes by its match alone, and those of its name without it)
+    const same = tm.alone.has(item.id) ? [] : (idx.map.get(title) ?? []).filter((e) =>
+      enabled.has(e.sourceId) && !tm.alone.has(e.id)
+      && (!e.year || !year || Math.abs(Number(e.year) - Number(year)) <= 1))
     // …and every copy TMDB matched to the same film or show as any of those, whatever its name
     const ids = new Set(same.map((e) => e.id))
-    const tm = this.tmdbIndex(kind)
     for (const id of [item.id, ...ids]) {
       const t = tm.byId.get(id)
       if (t) for (const other of tm.byTmdb.get(t) ?? []) ids.add(other)
@@ -945,7 +1009,9 @@ export class Queries {
     for (const r of this.db.stmt(
       `SELECT id, name, source_id FROM ${table}`
     ).iterate() as Iterable<{ id: string, name: string, source_id: string }>) {
-      rows.push([r.id, r.name.toLowerCase(), r.source_id])
+      // (a channel is found by what an admin called it as well)
+      const named = table === 'channels' ? lookOf({ id: r.id, sourceId: r.source_id, name: r.name })?.name : undefined
+      rows.push([r.id, (named ? named + ' ' + r.name : r.name).toLowerCase(), r.source_id])
     }
     this.index.set(table, { v, rows })
     return rows
@@ -983,14 +1049,8 @@ export class Queries {
       !(hideAdult && ADULT.test(c.group))))
     return {
       channels: this.parental.markChannels(this.offerArchive(channels)),
-      movies: this.parental.markVod(
-        'movie',
-        p.combineVariants ? mergeVod(movies, p.qualityPref, this.tmdbOf('movie')) : movies
-      ),
-      series: this.parental.markVod(
-        'series',
-        p.combineVariants ? mergeVod(series, p.qualityPref, this.tmdbOf('series')) : series
-      ),
+      movies: this.parental.markVod('movie', this.asTitles(viewer, 'movie', movies)),
+      series: this.parental.markVod('series', this.asTitles(viewer, 'series', series)),
     }
   }
 
@@ -1012,7 +1072,7 @@ export class Queries {
     const sporty: Channel[] = []
     for (const c of this.withGuide(all)) {
       if (!c.epgKey) {
-        if (sportyChannel(c) && !isDated(c.name)) sporty.push(c)
+        if (sportyChannel(asGiven(c)) && !isDated(givenName(c))) sporty.push(c)
         continue
       }
       const l = byKey.get(c.epgKey); if (l) l.push(c); else byKey.set(c.epgKey, [c])

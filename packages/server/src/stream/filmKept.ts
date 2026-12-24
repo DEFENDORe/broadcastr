@@ -8,7 +8,9 @@
 // stops. A film's address has the login in it: the file is named by a hash of it, and nothing here is logged.
 
 import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, read, readdirSync, rmSync, statfsSync, write } from 'node:fs'
+import {
+  closeSync, fstatSync, mkdirSync, openSync, read, readdirSync, rmSync, statfsSync, write, writeSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -18,6 +20,8 @@ const GB = 1024 ** 3
 /** All of it together, at most; and so much of the disk stays free whatever happens */
 const ROOM = 20 * GB
 const FREE = 5 * GB
+/** Where the one byte is written that shows whether the disk leaves a hole before it */
+const FAR = 16 * 1024 * 1024
 /** Not read for this long (ms), a film goes */
 const KEEP_FOR = 10 * 60_000
 /** How often the disk is asked how full it is (bytes written in between) */
@@ -55,18 +59,41 @@ export const keepsFilms = () => !!dir && wanted() && !full
 let sinceLook = 0
 let tidying: ReturnType<typeof setInterval> | undefined
 
-/** Where the files go. Whatever an earlier run left there is removed. */
-export function keepFilmsIn (folder: string, on: () => boolean = () => true) {
+/** Where the files go. Whatever an earlier run left there is removed. False: nothing can be kept there. */
+export function keepFilmsIn (folder: string, on: () => boolean = () => true): boolean {
   forgetAllKept()
   dir = folder
   wanted = on
   try {
     mkdirSync(dir, { recursive: true })
     for (const left of readdirSync(dir)) try { rmSync(join(dir, left), { force: true }) } catch { /* next start */ }
+    if (!makesHoles(dir)) dir = ''
   } catch { dir = '' }
   clearInterval(tidying)
   tidying = setInterval(tidy, 60_000)
   tidying.unref?.()
+  return !!dir
+}
+
+/**
+ * Whether a file in this folder may have holes. Where it may not (NTFS unless it is asked for, exFAT, HFS+), a
+ * film's index, read from its end before anything plays, costs the whole film in zeros: ten gigabytes of disk and of
+ * writing for one film, none of which the limits here would count. Nothing is kept there.
+ */
+function makesHoles (folder: string): boolean {
+  const file = join(folder, 'holes')
+  let fd: number | undefined
+  try {
+    fd = openSync(file, 'w+')
+    writeSync(fd, Buffer.from([1]), 0, 1, FAR)
+    // (in blocks of 512 bytes, whatever the disk's own are)
+    return fstatSync(fd).blocks * 512 < FAR / 2
+  } catch {
+    return false
+  } finally {
+    try { if (fd !== undefined) closeSync(fd) } catch { /* closed */ }
+    try { rmSync(file, { force: true }) } catch { /* the next start removes it */ }
+  }
 }
 
 /** The server is stopping, or starting: nothing is kept across that */

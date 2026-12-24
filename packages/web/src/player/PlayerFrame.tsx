@@ -253,7 +253,7 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
       return
     }
     const toBar = () => {
-      const first = host.current?.querySelector<HTMLElement>('.player-error button, .pc-bar .pbtn')
+      const first = host.current?.querySelector<HTMLElement>('.pc-error-card button, .pc-bar .pbtn')
       if (first) { first.focus({ preventScroll: true }); took() }
     }
     // (the button that is there by itself says it is A)

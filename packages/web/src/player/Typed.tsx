@@ -39,6 +39,8 @@ export function typeDigit (digit: string) {
 export async function goToTyped () {
   clearTimeout(timer)
   const { digits } = typedStore.get()
+  // (a number is typed over a picture: closed since, it tunes nothing. The timer opened the player again.)
+  if (!playerStore.get().item) { forgetTyped(); return }
   if (!Number(digits)) {
     forgetTyped()
     void toLastChannel()
@@ -52,7 +54,8 @@ export async function goToTyped () {
     return
   }
   forgetTyped()
-  void player.play({ kind: 'live', channel: to.channel }, { lineup: to.lineup })
+  if (!playerStore.get().item) return
+  void player.play({ kind: 'live', channel: to.channel }, { lineup: to.lineup, here: true })
 }
 
 export function TypedNumber () {

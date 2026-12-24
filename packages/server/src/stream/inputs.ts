@@ -439,7 +439,9 @@ export class DerivedInput implements Input {
             const part = end < 0 ? chunk : chunk.subarray(0, end)
             offset += part.length
             if (!p.stdin!.write(part)) await canWrite(p.stdin!, over.signal)
-            if (p.exitCode !== null || p.signalCode !== null) break
+            // (stopped while it waited: the lease that was just given back is not taken again, which kept a
+            // channel nobody watched open for another minute)
+            if (this.stopped || p.exitCode !== null || p.signalCode !== null) break
             if (end >= 0) { done = true; break }
             this.parent.addViewer(lease, { streaming: true })
           }

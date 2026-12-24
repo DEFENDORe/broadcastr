@@ -6,6 +6,8 @@ import type { SystemStats } from '../../net/system'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import type { Parental } from '../../data/parental'
 import type { Joins } from '../../data/joins'
+import type { Looks } from '../../data/looks'
+import type { GuideShifts } from '../../data/guideShift'
 import type { MyGroups } from '../../data/myGroups'
 import type { App } from '../../app'
 import { Router, HttpError, type Ctx } from '../../http/router'
@@ -34,7 +36,10 @@ import type { Images } from '../../http/images'
 import { isLoopback } from '../../net/fetch'
 
 /** Headers a reverse proxy adds to what it passes on */
-const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded', 'via']
+const PROXY_HEADERS = [
+  'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip',
+  'cf-connecting-ip', 'forwarded', 'via',
+]
 /** The Host header of a request made to this computer as itself */
 const OWN_NAME = /^(([\w-]+\.)*localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i
 
@@ -54,6 +59,8 @@ export interface Services {
   servers: MediaServers
   parental: Parental
   joins: Joins
+  looks: Looks
+  shifts: GuideShifts
   myGroups: MyGroups
   outputs: Outputs
   images: Images
@@ -69,6 +76,7 @@ export interface Services {
 /** The channel a recording was made from, as it was then (one from before that was kept: as much as is known) */
 const channelOf = (r: Recording): Channel => ({
   id: r.channelId, name: r.channelName, sourceId: r.sourceId ?? r.channelId.split(':')[0], group: r.group ?? '',
+  ...(r.given ? { given: r.given } : {}),
 })
 
 export function makeApi (app: App, s: Services) {
@@ -87,6 +95,11 @@ export function makeApi (app: App, s: Services) {
   }
   /** Who an unlock (the parental PIN) belongs to: this sign-in */
   const unlockKey = (ctx: Ctx) => ctx.token ?? `user:${ctx.user?.id ?? ctx.ip}`
+  /**
+   * Whose wrong PINs are counted together: a profile's, from one address. (Counted for each sign-in, signing in
+   * again was five more tries, and a PIN of four digits a matter of patience.)
+   */
+  const pinTries = (ctx: Ctx) => `pin:${ctx.user?.id ?? ''}:${ctx.ip}`
   const secure = (ctx: Ctx) =>
     ctx.req.headers['x-forwarded-proto'] === 'https' || (ctx.req.socket as { encrypted?: boolean }).encrypted === true
   const setSession = (ctx: Ctx, token: string) => ctx.res.setHeader('set-cookie', sessionCookie(token, secure(ctx)))
@@ -139,7 +152,9 @@ export function makeApi (app: App, s: Services) {
       throw new HttpError(403, `Only the person who set this up (or an admin) can ${what}.`)
     }
   }
-  return { r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, secure, setSession, client, local, checkParental }
+  return {
+    r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, pinTries, secure, setSession, client, local, checkParental,
+  }
 }
 
 export type Api = ReturnType<typeof makeApi>

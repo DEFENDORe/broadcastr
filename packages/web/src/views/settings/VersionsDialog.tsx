@@ -14,7 +14,9 @@ import { SearchField } from '../../ui/SearchField'
 import { searchName } from '../programme/findGuide'
 import { CloseX } from '../../ui/CloseX'
 
-const NOTHING: ManagedChannels = { rows: [], counts: { all: 0, hidden: 0, guide: 0, version: 0, joined: 0 }, hand: 0 }
+const NOTHING: ManagedChannels = {
+  rows: [], counts: { all: 0, hidden: 0, guide: 0, version: 0, joined: 0, look: 0 }, hand: 0,
+}
 type Version = NonNullable<ManagedChannel['versions']>[number]
 
 /** Where a version is listed, and its quality when its name is told apart by that */
@@ -23,7 +25,7 @@ const about = (v: Version) =>
 
 /** Other channels to join to this one: found by name, as the same channel is usually called something like it */
 function Others ({ c }: { c: ManagedChannel }) {
-  const [typed, setTyped] = useState(() => searchName(c.name))
+  const [typed, setTyped] = useState(() => searchName(c.given ?? c.name))
   const [q, setQ] = useState(typed)
   useEffect(() => {
     const t = setTimeout(() => setQ(typed.trim()), 200)

@@ -26,7 +26,7 @@ export function ErrorCard ({ item, message, busy }: {
       const r = await fetch(`/api/channels/${encodeURIComponent(id)}`, { credentials: 'same-origin' })
       if (!r.ok) throw new Error()
       const ch = await r.json() as Channel
-      player.play({ kind: 'live', channel: ch })
+      void player.play({ kind: 'live', channel: ch }, { here: true })
     } catch { toast("Couldn't open that channel.", 'error') }
   }
   return (

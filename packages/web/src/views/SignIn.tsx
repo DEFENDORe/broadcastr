@@ -136,7 +136,8 @@ export function ProfilePicker () {
               />
             </label>
             <div className="row center">
-              <button type="button" className="btn ghost" onClick={() => setPicked(null)}>Back</button>
+              {/* (a remote's Back and a controller's B press it: without that they offered to leave the app) */}
+              <button type="button" className="btn ghost" data-nav-back onClick={() => setPicked(null)}>Back</button>
               <button className="btn" disabled={busy || !pw}>Sign in</button>
             </div>
           </form>

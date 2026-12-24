@@ -50,19 +50,24 @@ export class Parental {
 
   private hash (pin: string, salt: string) { return scryptSync(pin, salt, 32).toString('base64') }
 
-  /** Checks a PIN, with a short lock-out after several wrong tries (a 4-digit PIN is easy to guess otherwise) */
+  /**
+   * Checks a PIN, with a short lock-out after several wrong tries (a 4-digit PIN is easy to guess otherwise).
+   * `who`: whose tries are counted together. Not a sign-in: signing in again would be five more tries.
+   */
   verify (pin: string | undefined, who: string): boolean {
     const rec = this.db.kvGet<PinRecord>('parental:pin')
     if (!rec) return true
+    // (tries that no longer count are forgotten, or one would be kept for everybody who ever mistyped)
+    for (const [k, x] of this.fails) if (Date.now() - x.at >= 5 * 60_000) this.fails.delete(k)
     const f = this.fails.get(who)
-    if (f && f.n >= 5 && Date.now() - f.at < 5 * 60_000) {
+    if (f && f.n >= 5) {
       throw new HttpError(429, 'Too many wrong PINs. Wait a few minutes and try again.', 'pin_wait')
     }
     const ok = !!pin
       && /^\d{4,8}$/.test(pin)
       && timingSafeEqual(Buffer.from(this.hash(pin, rec.salt)), Buffer.from(rec.hash))
     if (ok) this.fails.delete(who)
-    else this.fails.set(who, { n: (f && Date.now() - f.at < 5 * 60_000 ? f.n : 0) + 1, at: Date.now() })
+    else this.fails.set(who, { n: (f?.n ?? 0) + 1, at: Date.now() })
     return ok
   }
 
@@ -83,10 +88,11 @@ export class Parental {
   /**
    * A right PIN unlocks locked channels and categories for this sign-in for an hour. Streams that
    * an external player opens with the profile's stream link (no sign-in of their own) go by the profile.
+   * `tries`: whose wrong PINs are counted together (see `verify`).
    */
-  unlock (pin: string, who: string, userId: string) {
+  unlock (pin: string, who: string, userId: string, tries: string) {
     if (!this.pinSet) return { until: 0 }
-    if (!this.verify(pin, who)) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
+    if (!this.verify(pin, tries)) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
     const until = Date.now() + UNLOCK_MS
     this.unlocked.set(who, until)
     this.unlocked.set(`user:${userId}`, until)

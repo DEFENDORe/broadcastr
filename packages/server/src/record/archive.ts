@@ -305,6 +305,7 @@ export class ArchiveCopies {
       id: uid(), title: s.title, sub: s.sub, desc: s.desc, channelName: s.channelName, channelId: s.channelId,
       started: c.from, ended: c.to, bytes: statSync(to).size, file, status: 'done', archive: true, duration, error,
       sourceId: c.channel.sourceId, group: c.channel.group,
+      ...(c.channel.given ? { given: c.channel.given } : {}),
       userId: s.userId, scheduleId: s.id, ruleId: s.ruleId, programmeStart: s.start, programmeStop: s.stop,
     }
     this.recorder.add(rec)

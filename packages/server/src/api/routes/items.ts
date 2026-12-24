@@ -2,7 +2,7 @@
 
 import type { Channel, Recording } from '@broadcastr/core/types'
 import { HttpError, type Ctx } from '../../http/router'
-import type { VodItem, VodKind } from '../../stream/vod'
+import type { VodItem } from '../../stream/vod'
 import type { Api, Services } from './context'
 
 /** A recording, and a programme from a provider's archive, as what they are to the converter: files */
@@ -23,8 +23,11 @@ export const archived = (ch: Channel, input: string, duration?: number): VodItem
 
 /** With the same checks as Play, so a locked or kids-hidden title can't be fetched by its address either */
 export const vodItem = ({ s, checkParental }: Api, ctx: Ctx) => {
-  checkParental(ctx, ctx.params.kind, ctx.params.id)
-  return s.vod.item(ctx.params.kind as VodKind, ctx.params.id)
+  const { kind, id } = ctx.params
+  // (any other word was looked up as an episode, and checked as nothing: a locked episode played at /api/vod/x/…)
+  if (kind !== 'movie' && kind !== 'episode') throw new HttpError(404, 'Not found')
+  checkParental(ctx, kind, id)
+  return s.vod.item(kind, id)
 }
 
 export const recordingOf = ({ s, checkParental }: Api, ctx: Ctx) => {

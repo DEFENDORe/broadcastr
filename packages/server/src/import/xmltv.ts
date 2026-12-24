@@ -3,7 +3,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { eventOf } from '@broadcastr/core/lib/eventName'
 import { channelCountry } from '@broadcastr/core/lib/region'
-import { HOUR } from '@broadcastr/core/lib/util'
+import { HOUR, MINUTE } from '@broadcastr/core/lib/util'
 import { genreOf, kindOfCategories, nothingOn } from '@broadcastr/core/lib/genre'
 import { guideSuits, freeGuide } from '@broadcastr/core/lib/freeGuides'
 import { channelNames, epgChannelNames, MATCHING } from '@broadcastr/core/lib/epgMatch'
@@ -103,6 +103,15 @@ async function forgetPast (db: Db, keepFrom: number, keepSport: number) {
   }
 }
 
+/** By how much each of a guide's channels is off, in milliseconds, by its id in the guide */
+function shiftsOf (db: Db, eid: string) {
+  const out = new Map<string, number>()
+  for (const r of db.all<{ key: string, minutes: number }>(
+    'SELECT key, minutes FROM epg_shifts WHERE key >= ? AND key < ?', eid + '|', eid + '|\uffff'
+  )) out.set(r.key.slice(eid.length + 1), r.minutes * MINUTE)
+  return out
+}
+
 export async function importXmltv (
   db: Db,
   src: EpgSource & { filePath?: string },
@@ -145,6 +154,9 @@ export async function importXmltv (
   )
   let batch: unknown[][] = []
   let chanBatch: unknown[][] = []
+  // A guide whose times are off is put right as it is read: all of it (`shift`), and one channel of it more
+  const shifts = shiftsOf(db, eid)
+  const whole = (Number(src.shift) || 0) * MINUTE
 
   const flush = () => {
     const b = batch, c = chanBatch
@@ -202,11 +214,13 @@ export async function importXmltv (
       let ok = keep.get(id)
       if (ok === undefined) ok = decide(id, epgChannelNames(id, []))
       if (!ok) { skipped++; return }
-      const stop = sp.stop ?? sp.start + HOUR
-      if (stop < keepSport || sp.start > keepUntil) return
+      const by = whole + (shifts.get(id) ?? 0)
+      const start = sp.start + by
+      const stop = (sp.stop ?? sp.start + HOUR) + by
+      if (stop < keepSport || start > keepUntil) return
       const title = sp.title || 'Untitled'
       const genre = (nothingOn(title) ? undefined : kindOfCategories(sp.categories))
-        ?? known.of(title, sp.start, stop) ?? null
+        ?? known.of(title, start, stop) ?? null
       if (stop < keepFrom && !sportyProgramme(title, sp.secondaryTitle, genre)) return
       const ex: Record<string, unknown> = {}
       if (sp.episodeNum) ex.ep = sp.episodeNum
@@ -214,10 +228,10 @@ export async function importXmltv (
       if (sp.icon) ex.icon = sp.icon
       const extra = Object.keys(ex).length ? JSON.stringify(ex) : null
       const key = `${eid}|${id}`
-      if (sp.start < (begins.get(key) ?? Infinity)) begins.set(key, sp.start)
+      if (start < (begins.get(key) ?? Infinity)) begins.set(key, start)
       batch.push([
         key,
-        sp.start,
+        start,
         stop,
         title,
         sp.description ?? null,

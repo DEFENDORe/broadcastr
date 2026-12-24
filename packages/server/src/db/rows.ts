@@ -1,7 +1,18 @@
 // Row <-> object mapping for the content tables.
 
 import type { Channel, Movie, Series, Episode, Group, Programme } from '@broadcastr/core/types'
+import { versionKey } from '@broadcastr/core/lib/variants'
 import { j, pj, type Row } from './sqlite'
+
+/** What an admin calls a channel and the picture it has (data/looks.ts keeps them, and hands them over here) */
+export interface Look { name?: string, logo?: string }
+let looks: { byId: ReadonlyMap<string, Look>, byKey: ReadonlyMap<string, Look> } | undefined
+export function setLooks (byId: ReadonlyMap<string, Look>, byKey: ReadonlyMap<string, Look>) {
+  looks = byId.size ? { byId, byKey } : undefined
+}
+/** (a version the provider adds later has the look of the channel it is a version of) */
+export const lookOf = (c: Pick<Channel, 'id' | 'sourceId' | 'name'>): Look | undefined =>
+  looks && (looks.byId.get(c.id) ?? looks.byKey.get(versionKey(c)))
 
 export const CHANNEL_COLS = 'id, source_id, name, grp, logo, tvg_id, url, stream_id, num, archive_days, catchup, extra'
 export function toChannel (r: Row): Channel {
@@ -20,6 +31,11 @@ export function toChannel (r: Row): Channel {
   if (r.catchup) c.catchup = pj(r.catchup)
   if (r.extra) Object.assign(c, pj(r.extra))
   if (c.catchup) hide(c.catchup, 'source')
+  // Every channel is made here, so here it gets the name and the picture an admin gave it. What it is called by
+  // its provider stays with it (`given`): which channels are one, their quality and their guide go by that.
+  const look = looks && lookOf(c)
+  if (look?.name && look.name !== c.name) { c.given = c.name; c.name = look.name }
+  if (look?.logo) c.logo = look.logo
   return hide(c, 'url')
 }
 export function channelParams (c: Channel & { extra?: Record<string, unknown> }) {

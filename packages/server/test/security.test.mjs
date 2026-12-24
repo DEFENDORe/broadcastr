@@ -112,8 +112,11 @@ test('a viewer without a password still opens anywhere (pick-your-profile)', asy
   assert.equal(made.status, 200)
   const remote = await call('POST', '/api/login', { userId: made.body.id }, REMOTE)
   assert.equal(remote.status, 200)
-  // …and a viewer gets no admin pages
-  assert.equal((await call('GET', '/api/fs', null, { cookie: remote.cookie, ...REMOTE })).status, 403)
+  // …and a viewer gets no admin pages, nor is told where on the server's disk the libraries are
+  for (const path of ['/api/fs', '/api/libraries']) {
+    assert.equal((await call('GET', path, null, { cookie: remote.cookie, ...REMOTE })).status, 403, path)
+  }
+  assert.equal((await call('GET', '/api/libraries', null, { cookie: adminCookie })).status, 200)
 })
 
 test('with a password the admin signs in from other devices, and cannot drop it from there', async () => {
@@ -135,11 +138,33 @@ test('with a password the admin signs in from other devices, and cannot drop it 
   assert.equal((await call('POST', '/api/login', { userId: admin.id }, REMOTE)).status, 401)
 })
 
+test('a profile without a password that is made an admin is signed out wherever it was open', async () => {
+  const signedIn = async (cookie) => (await call('GET', '/api/me', null, { cookie, ...REMOTE })).status
+  const promote = (id) => call('PATCH', '/api/users/' + id, { role: 'admin' }, { cookie: adminCookie })
+  const open = (await call('POST', '/api/users', { name: 'Robin' }, { cookie: adminCookie })).body
+  const away = (await call('POST', '/api/login', { userId: open.id }, REMOTE)).cookie
+  assert.equal(await signedIn(away), 200)
+  assert.equal((await promote(open.id)).body.role, 'admin')
+  assert.equal(await signedIn(away), 401, 'or it would be an admin without a password on another device')
+  assert.equal((await call('POST', '/api/login', { userId: open.id }, REMOTE)).body.code, 'admin_needs_password')
+  // One with a password is nobody's to open, and stays
+  const shut = (await call('POST', '/api/users', { name: 'Sam', password: 'pw' }, { cookie: adminCookie })).body
+  const kept = (await call('POST', '/api/login', { userId: shut.id, password: 'pw' }, REMOTE)).cookie
+  assert.equal((await promote(shut.id)).body.role, 'admin')
+  assert.equal(await signedIn(kept), 200)
+  for (const u of [open, shut]) await call('DELETE', '/api/users/' + u.id, null, { cookie: adminCookie })
+  assert.equal(await signedIn(kept), 401, 'gone with its profile')
+})
+
 test('a stream link opens streams and nothing else', async () => {
   const { body } = await call('GET', '/api/me', null, { cookie: adminCookie })
   const st = '?st=' + encodeURIComponent(body.streamToken)
   assert.equal((await call('GET', '/api/playlist.m3u' + st)).status, 200, 'what it is for still works')
   for (const path of ['/api/me', '/api/backup', '/api/sources', '/api/users', '/api/admin/settings', '/api/out/info']) {
+    assert.equal((await call('GET', path + st)).status, 401, path)
+  }
+  // Nor what only begins like a stream's address: with nothing after it, that is the list of every film
+  for (const path of ['/api/vod', '/api/vod/', '/api/vod//', '/api/recordings/']) {
     assert.equal((await call('GET', path + st)).status, 401, path)
   }
   assert.equal((await call('PATCH', '/api/me' + st, { password: 'taken over' })).status, 401)
@@ -178,6 +203,37 @@ test('a new password ends every other sign-in, the stream links made before it a
   const again = await login('third one')
   await call('PATCH', '/api/me', { name: 'Kim K' }, { cookie: again })
   assert.equal((await call('GET', '/api/me', null, { cookie: again })).status, 200)
+})
+
+test('wrong PINs are counted for the profile: signing in again is not five more tries', async () => {
+  const asAdmin = { cookie: adminCookie }
+  assert.equal((await call('POST', '/api/parental/pin', { pin: '4821' }, asAdmin)).status, 200)
+  const made = (await call('POST', '/api/users', { name: 'Noor', password: 'pw' }, asAdmin)).body
+  const signIn = async () => (await call('POST', '/api/login', { userId: made.id, password: 'pw' })).cookie
+  const guess = async (cookie, pin) => {
+    const r = await call('POST', '/api/parental/unlock', { pin }, { cookie })
+    return `${r.status} ${r.body.code}`
+  }
+  try {
+    const first = await signIn()
+    for (let i = 0; i < 5; i++) assert.equal(await guess(first, '000' + i), '403 bad_pin')
+    assert.equal(await guess(first, '0005'), '429 pin_wait')
+    const again = await signIn()
+    assert.equal(await guess(again, '0006'), '429 pin_wait', 'the sixth try, with a new sign-in')
+    assert.equal(await guess(again, '4821'), '429 pin_wait', 'the right one has to wait too')
+    // Nobody else waits for it
+    assert.equal((await call('POST', '/api/parental/unlock', { pin: '4821' }, asAdmin)).status, 200)
+  } finally {
+    assert.equal((await call('POST', '/api/parental/pin', { pin: null, current: '4821' }, asAdmin)).status, 200)
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin)
+  }
+})
+
+test('a request from a page that is no site at all is refused like any other site, without a fault', async () => {
+  const relock = async (origin) =>
+    (await call('POST', '/api/parental/relock', null, { cookie: adminCookie, origin })).status
+  for (const origin of ['null', 'not an address', 'http://elsewhere.example']) assert.equal(await relock(origin), 403, origin)
+  assert.equal(await relock(base), 200, 'a page of its own')
 })
 
 test('proxied pictures and API answers are sandboxed', async () => {
@@ -277,6 +333,12 @@ test('"this computer" means asked for as this computer, with nothing a proxy add
   assert.equal((await raw('/api/status', { host: 'tv.example.com' })).body.local, false)
   assert.equal((await raw('/api/status', { 'x-real-ip': '203.0.113.9' })).body.local, false)
   assert.equal((await raw('/api/status', { forwarded: 'for=203.0.113.9' })).body.local, false)
+  for (const [header, value] of [
+    ['x-forwarded-proto', 'https'], ['x-forwarded-port', '443'], ['x-forwarded-server', 'proxy.example.com'],
+    ['cf-connecting-ip', '203.0.113.9'],
+  ]) {
+    assert.equal((await raw('/api/status', { [header]: value })).body.local, false, header)
+  }
   // …and a page elsewhere whose name was pointed at 127.0.0.1 gets no further than any other device
   const login = await new Promise((resolve, reject) => {
     const req = http.request(

@@ -3,7 +3,9 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
-import { makeBackup, prune, unpack, writeWhole, isDamaged, type BackupFile, type BackupKind } from './file'
+import {
+  clearHalves, makeBackup, prune, unpack, writeWhole, isDamaged, type BackupFile, type BackupKind,
+} from './file'
 
 export type BackupJob =
   | { job: 'make', dbPath: string, dir: string, tmpDir: string, kind: BackupKind, copyDir?: string }
@@ -20,6 +22,8 @@ function run (j: BackupJob): BackupDone {
   // The second folder may be on a drive that isn't there tonight: the backup itself has been made
   try {
     mkdirSync(j.copyDir, { recursive: true })
+    // (here and not when the server starts: a drive that doesn't answer would hold everything up)
+    clearHalves(j.copyDir, made.serverId)
     writeWhole(join(j.copyDir, made.name), readFileSync(join(j.dir, made.name)))
     prune(j.copyDir, made.serverId)
     return { ok: true, made }

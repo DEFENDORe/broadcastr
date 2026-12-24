@@ -120,21 +120,42 @@ export class UserData {
     this.changed(userId, ['chanPrefs', 'channels'])
   }
 
+  /** One place up or down in Favourites, given as they are listed now */
   moveInOrder (userId: string, ids: string[], id: string, dir: -1 | 1) {
     const i = ids.indexOf(id)
     const j = i + dir
     if (i < 0 || j < 0 || j >= ids.length) return
     const next = [...ids]
     ;[next[i], next[j]] = [next[j], next[i]]
-    this.db.tx(() => next.forEach((cid, k) => {
-      this.writePref(userId, cid, { order: k })
-    }))
-    this.changed(userId, ['chanPrefs', 'channels'])
+    this.setOrder(userId, 'fav', next)
+  }
+
+  /**
+   * The order somebody put a list in: the channels of a group (the list is its key, 'fav' for Favourites), or the
+   * groups themselves ('groups:live', 'groups:movie', 'groups:series'). None: the provider's order again.
+   */
+  setOrder (userId: string, list: string, ids: string[]) {
+    this.db.tx(() => {
+      this.db.run('DELETE FROM list_order WHERE user_id = ? AND list = ?', userId, list)
+      ids.forEach((id, k) => this.db.run(
+        'INSERT OR REPLACE INTO list_order (user_id, list, item_id, sort) VALUES (?, ?, ?, ?)', userId, list, id, k
+      ))
+    })
+    this.changed(userId, list.startsWith('groups:') ? ['groups'] : ['chanPrefs', 'channels'])
+  }
+
+  /** Which lists somebody put in an order of their own */
+  ordered (userId: string): string[] {
+    return this.db.all<{ list: string }>('SELECT DISTINCT list FROM list_order WHERE user_id = ?', userId)
+      .map((r) => r.list)
   }
 
   resetChannelPrefs (userId: string, what: 'hidden' | 'order' | 'version' | 'all') {
     if (what === 'hidden') this.db.run('UPDATE chan_prefs SET hidden = NULL WHERE user_id = ?', userId)
-    else if (what === 'order') this.db.run('UPDATE chan_prefs SET sort = NULL WHERE user_id = ?', userId)
+    else if (what === 'order') {
+      this.db.run('UPDATE chan_prefs SET sort = NULL WHERE user_id = ?', userId)
+      this.db.run("DELETE FROM list_order WHERE user_id = ? AND list NOT LIKE 'groups:%'", userId)
+    }
     else if (what === 'version') this.db.run('UPDATE chan_prefs SET first = NULL WHERE user_id = ?', userId)
     else this.db.run('DELETE FROM chan_prefs WHERE user_id = ?', userId)
     this.db.run(
@@ -172,6 +193,28 @@ export class UserData {
   }
 
   progressChanged (userId: string) { this.changed(userId, ['progress']) }
+
+  /**
+   * Said by hand: these were seen to the end, or not at all. For what was watched somewhere else, and for what only
+   * looks watched because somebody skipped to its end.
+   */
+  mark (userId: string, kind: 'movie' | 'episode', ids: string[], watched: boolean) {
+    this.db.tx(() => {
+      for (const id of ids) {
+        if (!watched) {
+          this.db.run('DELETE FROM progress WHERE user_id = ? AND item_id = ?', userId, id)
+          continue
+        }
+        const item = kind === 'movie' ? this.queries.movie(id) : this.queries.episode(id)
+        if (!item) continue
+        // (as long as it is, where that is known: what shows how far somebody got then shows all of it)
+        const length = Math.max(1, Math.round(item.duration ?? 0))
+        const title = kind === 'movie' ? (item as { name: string }).name : (item as { title: string }).title
+        this.saveProgress(userId, { itemId: id, kind, position: length, duration: length, updated: 0, title })
+      }
+    })
+    this.changed(userId, ['progress'])
+  }
 
   continueItems (userId: string, kinds: ('movie' | 'episode')[] = ['movie', 'episode'], limit = 24): ContinueItem[] {
     const rows = this.db.all<any>('SELECT * FROM progress WHERE user_id = ? ORDER BY updated DESC LIMIT 400', userId)
@@ -279,6 +322,9 @@ export class UserData {
       prefs: this.prefs(userId),
       favorites: this.favorites(userId),
       chanPrefs: this.queries.chanPrefs(userId),
+      order: this.db.all<{ list: string, item_id: string }>(
+        'SELECT list, item_id FROM list_order WHERE user_id = ? ORDER BY list, sort', userId
+      ).map((r) => [r.list, r.item_id]),
       progress: this.db.all(
         'SELECT item_id, kind, position, duration, updated, title, hidden FROM progress WHERE user_id = ?',
         userId
@@ -291,7 +337,14 @@ export class UserData {
     favorites?: { itemId: string, kind: ItemKind, added: number }[]
     progress?: any[]
     chanPrefs?: { id: string, hidden?: boolean, order?: number, first?: boolean }[]
+    order?: unknown
   }) {
+    // (lists somebody put in an order of their own: each as it was, in place of the one here)
+    const lists = new Map<string, string[]>()
+    for (const pair of Array.isArray(data.order) ? data.order.slice(0, 50_000) : []) {
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue
+      lists.set(pair[0], [...(lists.get(pair[0]) ?? []), pair[1]])
+    }
     this.db.tx(() => {
       if (data.prefs) this.setPrefs(userId, data.prefs)
       for (const f of data.favorites ?? []) {
@@ -318,7 +371,8 @@ export class UserData {
         }
       }
     })
-    this.changed(userId, ['favorites', 'progress', 'chanPrefs', 'channels', 'movies', 'series'])
+    for (const [list, ids] of lists) this.setOrder(userId, list, ids)
+    this.changed(userId, ['favorites', 'progress', 'chanPrefs', 'channels', 'movies', 'series', 'groups'])
   }
 }
 

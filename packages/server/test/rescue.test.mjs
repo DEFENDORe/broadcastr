@@ -198,15 +198,18 @@ test('two at the same time: the one without an archive is recorded, the other fe
 })
 
 test('somebody would rather keep watching: the recording is not lost', { skip }, async () => {
-  const s = await book(news, 300, 600, 'Not now')
-  assert.deepEqual(
-    await api('POST', `/api/schedules/${encodeURIComponent(s.id)}/answer`, { record: false }),
-    { catchup: true }
-  )
+  const leave = await watch(kids)
+  const s = await book(news, 40, 600, 'Not now')
+  const answer = () => api('POST', `/api/schedules/${encodeURIComponent(s.id)}/answer`, { record: false })
+  // (only whoever was asked has a say, and that is the one watching, within a minute of the programme)
+  assert.deepEqual(await until('to be asked', async () => { const a = await answer(); return a.catchup && a }), {
+    catchup: true,
+  })
   const wanted = await booked(s.id)
   assert.equal(wanted.status, 'pending')
   assert.match(wanted.instead, /keep watching/)
   await api('DELETE', '/api/schedules/' + encodeURIComponent(s.id))
+  await leave()
 })
 
 test('the provider was down the whole time: saved when it is back', { skip }, async () => {

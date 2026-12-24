@@ -27,9 +27,13 @@ const change = (what: Promise<unknown>) => what.catch((e) => { toast(errMsg(e), 
 /** A name, and the button that makes a group of it */
 function NewGroup ({ kind, items, onMade }: { kind: ItemKind, items?: string[], onMade?: (id: string) => void }) {
   const [name, setName] = useState('')
+  // (a second press, or Enter again, while it is made would make another of the same name)
+  const [busy, setBusy] = useState(false)
   const make = () => {
-    if (!name.trim()) return
+    if (!name.trim() || busy) return
+    setBusy(true)
     void change(backend.makeGroup(kind, name, items).then((id) => { setName(''); onMade?.(id) }))
+      .then(() => setBusy(false))
   }
   return (
     <div className="row nowrap mg-new">
@@ -41,7 +45,7 @@ function NewGroup ({ kind, items, onMade }: { kind: ItemKind, items?: string[], 
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') make() }}
       />
-      <button className="btn" disabled={!name.trim()} onClick={make}><Icon name="plus" size={16} />Add</button>
+      <button className="btn" disabled={!name.trim() || busy} onClick={make}><Icon name="plus" size={16} />Add</button>
     </div>
   )
 }

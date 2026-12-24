@@ -1,58 +1,86 @@
-// Telling broadcastr which title on TMDB this is, when it guessed wrong.
+// Telling broadcastr which title on TMDB this is, when it guessed wrong. A title may be several files, and two films
+// that were taken for one are told apart here: a file matched by itself is a title of its own from then on.
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { errMsg } from '@broadcastr/core/lib/util'
 import type { Movie, Series } from '@broadcastr/core/types'
 import { createStore } from '../../lib/store'
 import { useIsAdmin, toast } from '../../app/state'
+import { detailContext } from '../../app/nav'
+import { useCouch } from '../../input/couch'
 import { Icon } from '../../ui/Icon'
+import { CloseX } from '../../ui/CloseX'
 import { get, post } from '../../backend/http'
-import { filesInWords, useFiles } from './files'
+import { usePlaces } from './files'
 
 export const matchStore = createStore({ n: 0 })
 
+type Title = Movie | Series
+const isLocal = (x: Title) => x.sourceId.startsWith('lib:')
+
 /**
  * Admins, titles from your own folders: point it at the right TMDB entry (Plex, Jellyfin and Emby keep their
- * own details)
+ * own details). `copies`: every copy this title is shown as, the files of your own among them.
  */
-export function MatchButton ({ kind, item, matched }: {
+export function MatchButton ({ kind, item, copies, matched }: {
   kind: 'movie' | 'series'
-  item: Movie | Series
+  item: Title
+  copies: Title[]
   matched: boolean
 }) {
   const admin = useIsAdmin()
   const [open, setOpen] = useState(false)
-  if (!admin || !item.sourceId.startsWith('lib:')) return null
+  const all = copies.length ? copies : [item]
+  if (!admin || !all.some(isLocal)) return null
   return (
     <>
       <button
         className="btn ghost"
         onClick={() => setOpen(true)}
-        title="The artwork and details come from TMDB, matched by the file's name. Pick the right title when the match is wrong or missing."
+        title="The artwork and details come from TMDB, matched by the file's name. Pick the right title when the match is wrong or missing, or when two different films were taken for one."
       >
         <Icon name="search" size={16} />
         {matched ? 'Fix match' : 'Find a match'}
       </button>
-      {open && createPortal(<MatchDialog kind={kind} item={item} onClose={() => setOpen(false)} />, document.body)}
+      {open && createPortal(<MatchDialog kind={kind} copies={all} onClose={() => setOpen(false)} />, document.body)}
     </>
   )
 }
 
 interface MatchHit { tmdbId: number, title: string, original: string, year: string, poster?: string, overview: string }
 
-function MatchDialog ({ kind, item, onClose }: {
+/** The whole title, or one file of it by itself */
+const ALL = 'all'
+
+function MatchDialog ({ kind, copies, onClose }: {
   kind: 'movie' | 'series'
-  item: Movie | Series
+  copies: Title[]
   onClose: () => void
 }) {
-  const [q, setQ] = useState(() => cleanTitle(item.name))
-  const [year, setYear] = useState(item.year ?? '')
-  const [busy, setBusy] = useState<number | 'none' | null>(null)
+  const couch = useCouch()
+  const mine = copies.filter(isLocal)
+  // (one file and nothing else: there is nothing to choose between)
+  const several = copies.length > 1
+  const [forId, setFor] = useState(several ? ALL : mine[0].id)
+  const places = usePlaces(kind, mine)
+  const one = mine.find((c) => c.id === forId)
+  const [q, setQ] = useState(() => cleanTitle(mine[0].name))
+  const [year, setYear] = useState(mine[0].year ?? '')
+  // What is looked for begins as the file's own name says, not as the match that is to be put right calls it,
+  // until somebody types: one file by itself by its own name, which is what tells it from the others
+  const typed = useRef(false)
+  const file = kind === 'movie' ? places[(one ?? mine[0]).id] : undefined
+  useEffect(() => {
+    if (typed.current) return
+    const seed = file ? fromFile(file, !one) : undefined
+    setQ(seed?.q || cleanTitle((one ?? mine[0]).name))
+    setYear(seed?.q ? seed.year : (one ?? mine[0]).year ?? '')
+  }, [file, forId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [busy, setBusy] = useState<number | 'none' | 'auto' | null>(null)
   const [hits, setHits] = useState<MatchHit[]>([])
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
-  const file = filesInWords(useFiles(kind, item))
   useEffect(() => {
     const t = q.trim()
     if (t.length < 2) { setHits([]); return }
@@ -68,48 +96,76 @@ function MatchDialog ({ kind, item, onClose }: {
     }, 350)
     return () => { live = false; clearTimeout(timer) }
   }, [q, year, kind])
-  const pick = async (tmdbId: number | null) => {
-    setBusy(tmdbId ?? 'none')
+  const choose = (id: string) => { typed.current = false; setFor(id) }
+  const pick = async (what: number | 'none' | 'auto') => {
+    setBusy(what)
+    const alone = several && !!one
     try {
-      await post('/api/meta/match', { kind, id: item.id, tmdbId })
-      toast(tmdbId ? 'Matched. Details updated.' : "It won't be matched automatically any more.")
+      await post('/api/meta/match', {
+        kind,
+        id: (one ?? mine[0]).id,
+        ids: (one ? [one] : mine).map((c) => c.id),
+        tmdbId: typeof what === 'number' ? what : null,
+        alone,
+        auto: what === 'auto',
+      })
+      toast(
+        what === 'auto' ? 'It is matched by its name again.'
+          : alone && what === 'none' ? 'It is a title of its own now, under its own name.'
+          : alone ? 'Matched, as a title of its own.'
+          : what === 'none' ? "It won't be matched automatically any more."
+          : 'Matched. Details updated.'
+      )
+      // (which copies are this title's has changed: what the list it was opened from said of them no longer holds)
+      detailContext.set({ from: null })
       matchStore.set({ n: matchStore.get().n + 1 })
       onClose()
     } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(null) }
   }
+  const noun = kind === 'movie' ? 'movie' : 'show'
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div
-        className="dialog match-dialog"
-        role="dialog"
-        aria-label="Fix match"
-        data-nav-scope
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="row">
-          <h2 className="grow">Which {kind === 'movie' ? 'movie' : 'show'} is this?</h2>
-          <button title="Close" className="ib" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
-        </div>
+    <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="dialog match-dialog" role="dialog" aria-label="Fix match" data-nav-scope>
+        <CloseX onClose={onClose} />
+        <h2>Which {noun} is this?</h2>
         <p className="muted small">
-          Read from its name: {item.name}
-          {item.year ? ` (${item.year})` : ''}
-          . Pick the right one and the poster, description and cast
+          Pick the right one and the poster, description and cast
           {kind === 'series' ? ' (and episode details)' : ''} come from it.
         </p>
-        {file && <p className="file-line">{file.label}: <code>{file.text}</code></p>}
+        {several
+          ? (
+            <div className="match-for" role="radiogroup" aria-label="What to match">
+              <ForRow on={forId === ALL} onPick={() => choose(ALL)}>
+                <b>The whole title</b>
+                <span className="muted small">
+                  {mine.length > 1 ? `All ${mine.length} of your files` : 'Your file'}
+                  {copies.length > mine.length ? ', and the copies listed with it' : ''}
+                </span>
+              </ForRow>
+              {mine.map((c) => (
+                <ForRow key={c.id} on={forId === c.id} onPick={() => choose(c.id)}>
+                  <b className="match-file">{places[c.id] || c.name}</b>
+                  <span className="muted small">
+                    Only this {kind === 'movie' ? 'file' : 'folder'}: it becomes a title of its own
+                  </span>
+                </ForRow>
+              ))}
+            </div>
+          )
+          : places[mine[0].id] && <p className="file-line"><code>{places[mine[0].id]}</code></p>}
         <div className="row match-search">
           <input
             className="grow"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { typed.current = true; setQ(e.target.value) }}
             placeholder="Title"
             aria-label="Title"
-            autoFocus
+            autoFocus={!couch}
           />
           <input
             className="match-year"
             value={year}
-            onChange={(e) => setYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            onChange={(e) => { typed.current = true; setYear(e.target.value.replace(/\D/g, '').slice(0, 4)) }}
             placeholder="Year"
             aria-label="Year"
             inputMode="numeric"
@@ -121,8 +177,14 @@ function MatchDialog ({ kind, item, onClose }: {
           {!loading && !err && q.trim().length >= 2 && !hits.length && (
             <p className="muted small">Nothing found on TMDB. Try a shorter title, or leave out the year.</p>
           )}
-          {hits.map((h) => (
-            <button key={h.tmdbId} className="match-row" disabled={busy !== null} onClick={() => void pick(h.tmdbId)}>
+          {hits.map((h, i) => (
+            <button
+              key={h.tmdbId}
+              className="match-row"
+              data-nav-default={(couch && !several && i === 0) || undefined}
+              disabled={busy !== null}
+              onClick={() => void pick(h.tmdbId)}
+            >
               <span className="match-poster">
                 {h.poster
                   ? <img src={h.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />
@@ -140,11 +202,43 @@ function MatchDialog ({ kind, item, onClose }: {
             </button>
           ))}
         </div>
-        <button className="linkish small" disabled={busy !== null} onClick={() => void pick(null)}>
-          None of these: don't match it (keep the file's own name and artwork)
-        </button>
+        <div className="row end gm-end">
+          <button
+            className="btn ghost"
+            disabled={busy !== null}
+            title="Forget what was chosen here: it is matched by the file's name again, and listed with the copies of that name"
+            onClick={() => void pick('auto')}
+          >
+            Automatic
+          </button>
+          <button
+            className="btn ghost"
+            disabled={busy !== null}
+            title="None of these: keep the file's own name and artwork, and don't match it automatically"
+            onClick={() => void pick('none')}
+          >
+            No match
+          </button>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+        </div>
       </div>
     </div>
+  )
+}
+
+function ForRow ({ on, onPick, children }: { on: boolean, onPick: () => void, children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      className={'match-for-row' + (on ? ' on' : '')}
+      data-nav-default={on || undefined}
+      onClick={onPick}
+    >
+      <span className="match-for-text">{children}</span>
+      <span className={'vers-check' + (on ? ' on' : '')} aria-hidden><Icon name="check" size={14} /></span>
+    </button>
   )
 }
 
@@ -155,3 +249,15 @@ const cleanTitle = (s: string) =>
     .replace(/\b(1080p|720p|2160p|4k|bluray|web-?dl|x26[45]|hevc)\b.*$/i, '')
     .trim()
     || s
+
+/**
+ * What to look for, read from where a file is. A whole title: from its folder's name when that has the year, as
+ * that is usually the cleanest. One file by itself: from its own name, which is what tells it from the others.
+ */
+function fromFile (file: string, whole: boolean): { q: string, year: string } {
+  const parts = file.split(/[\\/]/)
+  const base = (parts.pop() ?? '').replace(/\.[a-z0-9]{2,5}$/i, '')
+  const folder = parts.pop() ?? ''
+  const from = whole && /\b(19|20)\d{2}\b/.test(folder) ? folder : base
+  return { q: cleanTitle(from), year: from.match(/\b((?:19|20)\d{2})\b/)?.[1] ?? '' }
+}

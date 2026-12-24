@@ -74,7 +74,10 @@ function UserDialog ({ user, self, onClose }: {
 }) {
   const [u, setU] = useState({ ...user, password: '' })
   const [clearPw, setClearPw] = useState(false)
+  // (a second press while it is saved was told that there is a profile of that name already: the first one's)
+  const [busy, setBusy] = useState(false)
   const save = async () => {
+    setBusy(true)
     try {
       const kids = { kids: !!u.kids, maxRating: u.kids ? u.maxRating ?? null : null, allowUnrated: !!u.allowUnrated }
       if (user.id) {
@@ -87,7 +90,7 @@ function UserDialog ({ user, self, onClose }: {
       } else await post('/api/users', { name: u.name, role: u.role, ...kids, password: u.password || undefined })
       bump(['users'])
       onClose()
-    } catch (e) { toast(errMsg(e), 'error') }
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -184,7 +187,7 @@ function UserDialog ({ user, self, onClose }: {
           )}
           <span className="grow" />
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={save} disabled={!u.name?.trim()}>Save</button>
+          <button className="btn" onClick={save} disabled={!u.name?.trim() || busy}>Save</button>
         </div>
       </div>
     </div>

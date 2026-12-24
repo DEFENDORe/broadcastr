@@ -41,15 +41,31 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
       throw new HttpError(400, (e as Error).message)
     }
   }, 'admin')
+  // `ids`: the copies it is for, when a title is several files (else `id` alone). `alone`: they are a title of their
+  // own from now on, apart from the others it was listed with. `auto`: by their names again, as before anybody chose.
   r.post('/api/meta/match', async (ctx) => {
-    const b = await ctx.body<{ kind: 'movie' | 'series', id: string, tmdbId: number | null }>()
+    const b = await ctx.body<{
+      kind: 'movie' | 'series', id: string, ids?: unknown, tmdbId: number | null, alone?: boolean, auto?: boolean
+    }>()
     const kind = b.kind === 'series' ? 'series' : 'movie'
-    const item = kind === 'movie' ? s.queries.movie(b.id) : s.queries.series(b.id)
-    if (!item) throw new HttpError(404, 'Not found')
-    if (!item.sourceId.startsWith('lib:')) {
-      throw new HttpError(400, 'Only Local titles can be matched here. Plex, Jellyfin and Emby keep their own details.')
+    const ids = Array.isArray(b.ids) && b.ids.length ? [...new Set(b.ids.map(String))].slice(0, 100) : [String(b.id)]
+    const items = ids.map((id) => {
+      const item = kind === 'movie' ? s.queries.movie(id) : s.queries.series(id)
+      if (!item) throw new HttpError(404, 'Not found')
+      if (!item.sourceId.startsWith('lib:')) {
+        throw new HttpError(
+          400, 'Only Local titles can be matched here. Plex, Jellyfin and Emby keep their own details.'
+        )
+      }
+      return item
+    })
+    const tmdbId = Number(b.tmdbId) > 0 ? Math.floor(Number(b.tmdbId)) : null
+    let first
+    for (const item of items) {
+      const art = b.auto ? await s.meta.matchByName(kind, item) : await s.meta.setMatch(kind, item, tmdbId, !!b.alone)
+      first ??= art
     }
-    return ctx.json(await s.meta.setMatch(kind, item, b.tmdbId ? Number(b.tmdbId) : null))
+    return ctx.json(first)
   }, 'admin')
   r.post(
     '/api/tmdb/clear',

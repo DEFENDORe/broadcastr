@@ -74,6 +74,9 @@ let used = Date.now()
 function letGoIdle () {
   const s = remotesStore.get()
   const there = drivenOf(s)
+  // (while something plays there it is in use, however long ago anything was last asked of it: a film watched
+  // to its end without touching the phone had it let go the moment the film was over)
+  if (there?.state?.item) used = Date.now()
   if (!there || there.state?.item || Date.now() - used < IDLE) return
   stopDriving()
   toast(`No longer controlling ${there.name}, as nothing has been on there for a while. What you pick plays here.`)

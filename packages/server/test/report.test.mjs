@@ -85,6 +85,34 @@ test('a line keeps what it says and loses whom it is about', () => {
   ]) assert.equal(m(before + gone + after), before + '<title>' + after)
   assert.equal(m('player (Al, X (Y) Z): the app hit an error: x'), 'player (Al, X (Y) Z): the app hit an error: x')
   assert.equal(m('[error] Error: Heat failed after 24 s'), '[error] Error: <title> failed after 24 s')
+  // (what an IPTV app asks at has its username and password in it: in logs from before those were left out)
+  assert.equal(
+    m('2026-12-23T18:06:37.000Z [error] request failed: GET /movie/kim/s3cret99/12.mkv: Error: no'),
+    '2026-12-23T18:06:37.000Z [error] request failed: GET /movie/<user>/<password>/12.mkv: Error: no'
+  )
+  assert.equal(
+    m('request failed: GET /timeshift/kim/s3cret99/60/2026-12-23:18-00/7.ts: Error: no'),
+    'request failed: GET /timeshift/<user>/<password>/60/2026-12-23:18-00/7.ts: Error: no'
+  )
+})
+
+test('a request that failed is logged without the username and password an IPTV app asks with', async () => {
+  const { sendError, setHttpErrorLog } = await import('data:text/javascript,' + encodeURIComponent((await esbuild.build({
+    entryPoints: [join(root, 'packages/server/src/http/router.ts')], bundle: true, format: 'esm', platform: 'node', write: false,
+  })).outputFiles[0].text))
+  const logged = []
+  setHttpErrorLog((line) => logged.push(line))
+  const failed = (path, status) => sendError(
+    { req: { method: 'GET' }, res: { headersSent: false, writeHead () {}, end () {} }, url: new URL(path, 'http://tv') },
+    Object.assign(new Error('no'), { status })
+  )
+  for (const kind of ['live', 'movie', 'series', 'timeshift']) failed(`/${kind}/kim/s3cret99/60/12.mkv`, 500)
+  failed('/api/vod/movie/12/file', 502)
+  failed('/movie/kim/s3cret99/13.mkv', 404)
+  assert.deepEqual(logged.map((l) => l.split(': ')[0]), [
+    'GET /live/<user>/<password>/60/12.mkv', 'GET /movie/<user>/<password>/60/12.mkv',
+    'GET /series/<user>/<password>/60/12.mkv', 'GET /timeshift/<user>/<password>/60/12.mkv', 'GET /api/vod/movie/12/file',
+  ], 'only a fault of the server\'s is logged, with where it was')
 })
 
 const note = (more) => ({

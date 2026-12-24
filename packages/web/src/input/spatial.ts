@@ -45,8 +45,16 @@ import { shift } from './feel'
 import { distance, readFirst, type Dir, type Rect } from './nearest'
 
 const FOCUSABLE =
-  '[data-nav], button:not([disabled]):not([tabindex="-1"]), a[href], input:not([type=hidden]):not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
+  '[data-nav], button:not([disabled]):not([tabindex="-1"]), a[href], summary, input:not([type=hidden]):not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
 
+/**
+ * Under a <details> that is closed (its <summary> is not: that is what opens it). Newer browsers keep its
+ * place for it, so it has a size all the same, but it can't be seen and won't take the focus.
+ */
+function folded (el: HTMLElement) {
+  const box = el.closest('details, summary')
+  return box instanceof HTMLDetailsElement && !box.open
+}
 
 /** Where a control is on screen. A switch is a hidden checkbox inside its label: the label stands in for it. */
 function rectOf (el: HTMLElement): DOMRect {
@@ -66,7 +74,7 @@ function shown (el: HTMLElement) {
 function visible (el: HTMLElement) {
   const r = rectOf(el)
   if (r.width === 0 || r.height === 0) return false
-  return getComputedStyle(el).visibility !== 'hidden'
+  return getComputedStyle(el).visibility !== 'hidden' && !folded(el)
 }
 
 const inView = (r: DOMRect) => r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
@@ -144,7 +152,12 @@ function remember (el: HTMLElement) {
   if (sec) sections.set(sec, stop)
   if (trail[trail.length - 1]?.el === el) return
   trail.push(stop)
-  if (trail.length > 16) trail.shift()
+  if (trail.length <= 16) return
+  // One that was in a dialog goes before one on the page. A long stay in a dialog (a list of teams, or typing on
+  // the on-screen keyboard, where every key is a stop) pushed out the place Back returns to, and closing it put
+  // the highlight at the top of the page.
+  const inDialog = trail.findIndex((s, i) => s.scoped && i < trail.length - 1)
+  trail.splice(Math.max(0, inDialog), 1)
 }
 
 function find (stop: Stop, sc: HTMLElement | Document): HTMLElement | null {

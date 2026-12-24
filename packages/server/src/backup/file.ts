@@ -97,6 +97,35 @@ export function prune (dir: string, serverId: string) {
   }
 }
 
+/** The copy a backup is packed from, in the folder for what is only needed for a moment */
+const COPY = /^backup-\d+-\d+\.db(-wal|-shm|-journal)?$/
+
+/**
+ * A backup that is cut short (the server stopped or was updated, the power went) takes nothing away after itself:
+ * the copy it was packed from, most of the database, stayed for good. Gone when the server starts, as nothing is
+ * being made then.
+ */
+export function clearCopies (tmpDir: string) {
+  let names: string[] = []
+  try { names = readdirSync(tmpDir) } catch { return }
+  for (const name of names) {
+    if (COPY.test(name)) try { rmSync(join(tmpDir, name), { force: true }) } catch { /* the next time */ }
+  }
+}
+
+/**
+ * …and the backups this server only wrote half of. Never another server's: a folder may be shared, and that one
+ * may be writing it now.
+ */
+export function clearHalves (dir: string, serverId: string) {
+  let names: string[] = []
+  try { names = readdirSync(dir) } catch { return }
+  for (const name of names) {
+    if (!name.endsWith('.part') || NAME.exec(name.slice(0, -'.part'.length))?.[1] !== serverId) continue
+    try { rmSync(join(dir, name), { force: true }) } catch { /* the next time */ }
+  }
+}
+
 /** Writes a file so that it is either there completely or not at all */
 export function writeWhole (path: string, data: Uint8Array) {
   const part = path + '.part'

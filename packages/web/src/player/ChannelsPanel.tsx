@@ -108,7 +108,7 @@ export function ChannelsPanel ({ close }: { close: () => void }) {
     // (from a programme of the past, its own channel is a choice too: what is on there now)
     const { item } = playerStore.get()
     if (item?.kind === 'live' && sameChannel(item.channel, channel)) return
-    void player.play({ kind: 'live', channel }, { lineup: list })
+    void player.play({ kind: 'live', channel }, { lineup: list, here: true })
   }
 
   return (

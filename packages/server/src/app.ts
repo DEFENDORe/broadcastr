@@ -27,7 +27,7 @@ export class App {
   readonly paths: Paths
   readonly db: Db
   readonly auth: Auth
-  readonly events = new EventBus()
+  readonly events = new EventBus((token) => this.auth.signedIn(token))
   readonly limiter: ConnectionLimiter
   readonly log: LogFn
   readonly serverId: string
@@ -161,4 +161,15 @@ export class App {
   toast (text: string, kind: 'info' | 'error' = 'info', userId?: string | null) {
     this.events.send({ type: 'toast', text, kind }, userId)
   }
+
+  // ---- What is being read in is one list for the pages, and a page replaces the one it had. Playlists and guides,
+  // library folders and media servers each add their part here, and none sends its own alone: a library scan that
+  // ended took a playlist's progress off the screen.
+  private reading: (() => Record<string, unknown>)[] = []
+  /** Adds one's own part to what is being read in */
+  reads (part: () => Record<string, unknown>) { this.reading.push(part) }
+  /** Everything that is being read in, and how far it is */
+  imports (): Record<string, unknown> { return Object.assign({}, ...this.reading.map((part) => part())) }
+  /** Tells the pages that it is another now */
+  importsChanged () { this.events.send({ type: 'imports', imports: this.imports() }) }
 }

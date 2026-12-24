@@ -3,20 +3,45 @@
 
 import { appStore, bump, toast } from '../app/state'
 import type { Backend } from './backend'
-import { serverLine } from './line'
+import { get } from './http'
+import { serverLine, type Line } from './line'
 
 let reminderHandler: (r: { title: string, channelId: string, channelName: string }) => void = () => undefined
 export const onReminder = (fn: typeof reminderHandler) => { reminderHandler = fn }
 
+/** The page's one connection, however often somebody signs in */
+let kept: Line | undefined
+
 export function connectEvents (backend: Backend) {
-  const line = serverLine('/api/events', {
-    online: (online) => { if (appStore.get().online !== online) appStore.set({ online }) },
+  // Signed in again on a page that never started anew (the sign-in had ended: a new password on another device).
+  // The connection it has calls again at once; a second one beside it had everything the server says heard twice.
+  if (kept) { kept.open(); return }
+  const line = kept = serverLine('/api/events', {
+    online: (online) => {
+      if (appStore.get().online !== online) appStore.set({ online })
+      // Not there, or is this page's sign-in over (a new password on another device ends its connection, and the
+      // next one is refused)? A small question tells: told to sign in, the page goes there (http.ts) and doesn't
+      // say for minutes that the server can't be reached.
+      if (!online) void get('/api/remotes/clock').catch(() => undefined)
+    },
     // Reconnected after a gap: refresh everything once
     open: (again) => {
       if (!again) return
+      // What the app keeps itself is fetched at sign-in and when the server says it changed, and what it said in
+      // the gap was never heard: a phone put away while its channels loaded said "Loading… 62%" for ever
+      const missed = () => undefined
+      void backend.refreshSources().catch(missed)
+      void backend.refreshEpgSources().catch(missed)
+      void backend.refreshTmdb().catch(missed)
+      // (unless the server has said how the imports stand meanwhile: that is newer than this answer)
+      const had = appStore.get().imports
+      void get('/api/imports').then((imports) => {
+        if (appStore.get().imports === had) appStore.set({ imports })
+      }).catch(missed)
       bump([
         'channels', 'movies', 'series', 'groups', 'programmes', 'epg', 'sources', 'schedules', 'recordings',
-        'favorites', 'progress', 'chanPrefs',
+        'favorites', 'progress', 'chanPrefs', 'mygroups', 'rules', 'pins', 'parental', 'libraries', 'picks', 'plays',
+        'users', 'matches', 'serverSettings', 'tuners', 'devices', 'update', 'backups', 'shifts',
       ])
     },
     message: (data) => hear(backend, data),

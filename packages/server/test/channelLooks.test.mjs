@@ -1,0 +1,221 @@
+// What people put right by hand about channels: a name and a picture of an admin's choosing (src/data/looks.ts),
+// a guide whose times are off (src/data/guideShift.ts, import/xmltv.ts), and lists in an order of one's own
+// (`setOrder` in src/data/userdata.ts).
+//   npm test   (npm run build first)
+
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { cleanUp } from './cleanUp.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const dir = mkdtempSync(join(tmpdir(), 'bcr-looks-'))
+const SERVER = 7791
+const FILES = 9983
+const base = `http://127.0.0.1:${SERVER}`
+const HOUR = 3600_000
+const MINUTE = 60_000
+let server, files, cookie = ''
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function call (path, body, method = body ? 'POST' : 'GET') {
+  const r = await fetch(base + path, {
+    method,
+    headers: { 'content-type': 'application/json', cookie },
+    body: body && JSON.stringify(body),
+  })
+  const set = r.headers.getSetCookie()
+  if (set.length) cookie = set.map((c) => c.split(';')[0]).join('; ')
+  return r.json()
+}
+const stamp = (t) => new Date(t).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000'
+/** On the hour, so that what is asked for is what was written */
+const NOW = Math.floor(Date.now() / HOUR) * HOUR
+const guide = (id, name, title) => `<channel id="${id}"><display-name>${name}</display-name></channel>`
+  + `<programme channel="${id}" start="${stamp(NOW)}" stop="${stamp(NOW + 2 * HOUR)}"><title>${title}</title></programme>`
+const PAGES = {
+  '/list.m3u': `#EXTM3U url-tvg="http://127.0.0.1:${FILES}/own.xml"\n` + [
+    ['US| NEWS', 'US| NEWS ONE HD', 'http://127.0.0.1/provider.png'],
+    ['US| NEWS', 'US| NEWS ONE SD', ''],
+    ['US| MIX', 'US| ALPHA HD', ''],
+    ['US| MIX', 'US| BRAVO HD', ''],
+    ['US| MIX', 'US| CHARLIE HD', ''],
+    ['US| KIDS', 'US| KIDS ONE HD', ''],
+    ['UK| NEWS', 'UK| NEWS ONE', 'http://127.0.0.1/other.png'],
+  ].map(([group, name, logo], i) =>
+    `#EXTINF:-1 group-title="${group}"${logo ? ` tvg-logo="${logo}"` : ''},${name}\nhttp://127.0.0.1:${FILES}/${i}.ts\n`)
+    .join(''),
+  '/own.xml': `<tv>${guide('n1', 'News One', 'The news')}${guide('k1', 'Kids One', 'A cartoon')}</tv>`,
+}
+
+before(async () => {
+  files = createServer((req, res) =>
+    res.writeHead(PAGES[req.url] ? 200 : 404).end(PAGES[req.url])).listen(FILES, '127.0.0.1')
+  server = spawn(
+    process.execPath,
+    [join(root, 'packages/server/dist/server.mjs'), '--port', String(SERVER), '--host', '127.0.0.1', '--data',
+      join(dir, 'data')],
+    { stdio: 'ignore' }
+  )
+  for (let i = 0; i < 60; i++) {
+    if (await fetch(base + '/api/status').then((r) => r.ok).catch(() => false)) break
+    await sleep(250)
+  }
+  await call('/api/setup', { name: 'Admin' })
+  await call('/api/me/prefs', { combineVariants: true }, 'PATCH')
+  source = await call('/api/sources', {
+    name: 'List', type: 'm3u', url: `http://127.0.0.1:${FILES}/list.m3u`, enabled: true, refresh: true,
+  })
+  await read()
+})
+after(async () => {
+  files?.close()
+  await cleanUp(server, dir)
+})
+
+let source
+const guideOf = async () => (await call('/api/epg')).find((e) => e.ownerSourceId === source.id)
+/** Waits for the guide to be read (again, when it was read before) */
+async function read (since) {
+  for (let i = 0; i < 100; i++) {
+    const g = await guideOf()
+    if (g?.lastSync && g.lastSync !== since) return g
+    await sleep(150)
+  }
+  assert.fail('the guide was never read')
+}
+const all = () => call('/api/channels?group=all')
+const rowOf = async (name) => (await all()).find((c) => c.name === name)
+const names = async (group = 'all') => (await call('/api/channels?group=' + encodeURIComponent(group))).map((c) => c.name)
+
+test('a channel gets a name and a picture by hand, and is the same channel in every other way', async () => {
+  const news = await rowOf('US| NEWS ONE HD')
+  const ids = news.variants.map((v) => v.id)
+  assert.equal(ids.length, 2)
+  assert.ok(news.epgKey?.endsWith('|n1'))
+  // A lock on one version holds for the channel, by what the provider calls it: also once it is called otherwise
+  await call('/api/parental/pin', { pin: '1234' })
+  await call('/api/parental/lock', { kind: 'channel', id: ids[1], locked: true })
+  assert.equal((await rowOf('US| NEWS ONE HD')).locked, true)
+
+  assert.match((await call('/api/manage/look', { ids, logo: 'file:///etc/passwd' })).error, /http/)
+  const picture = `http://127.0.0.1:${FILES}/mine.png`
+  assert.deepEqual(await call('/api/manage/look', { ids, name: ' Channel 1 ', logo: picture }), { ok: true })
+  assert.equal(await rowOf('US| NEWS ONE HD'), undefined)
+  const mine = await rowOf('Channel 1')
+  assert.equal(mine.logo, picture)
+  assert.equal(mine.given, 'US| NEWS ONE HD')
+  assert.equal(mine.locked, true)
+  assert.equal(mine.epgKey, news.epgKey)
+  assert.deepEqual(
+    mine.variants.map((v) => [v.name, v.quality, v.id]), [['Channel 1', 'HD', ids[0]], ['Channel 1', 'SD', ids[1]]]
+  )
+  // Found by either name, and by itself it is called the new one
+  for (const q of ['channel 1', 'news one hd']) {
+    assert.ok((await call('/api/search?q=' + encodeURIComponent(q))).channels.some((c) => c.id === ids[0]), q)
+  }
+  assert.equal((await call('/api/channels/' + encodeURIComponent(ids[1]))).name, 'Channel 1')
+  // Settings → Channels says which they are, and offers the pictures of channels called the same
+  const managed = await call('/api/manage/channels?show=look')
+  assert.deepEqual(managed.rows.map((c) => [c.name, c.given, c.ownLogo]), [['Channel 1', 'US| NEWS ONE HD', true]])
+  assert.deepEqual(managed.rows[0].versions.map((v) => v.name), ['US| NEWS ONE HD', 'US| NEWS ONE SD'])
+  const offered = await call('/api/manage/pictures?id=' + encodeURIComponent(ids[0]))
+  // (its provider's own among them: the way back to that one alone)
+  assert.deepEqual(offered, [picture, 'http://127.0.0.1/provider.png', 'http://127.0.0.1/other.png'])
+
+  // Kept when the playlist is read again
+  const before = (await guideOf()).lastSync
+  await call(`/api/sources/${source.id}/refresh`, {})
+  await read(before)
+  assert.equal((await rowOf('Channel 1')).logo, picture)
+
+  // Only the name back: the picture stays. Then all of it
+  await call('/api/manage/look', { ids, name: '' })
+  assert.equal((await rowOf('US| NEWS ONE HD')).logo, picture)
+  await call('/api/manage/look', { ids, name: 'Again' })
+  await call('/api/chanprefs/reset', { what: 'look' })
+  const back = await rowOf('US| NEWS ONE HD')
+  assert.equal(back.logo, 'http://127.0.0.1/provider.png')
+  assert.equal(back.given, undefined)
+  assert.equal(back.locked, true)
+  await call('/api/parental/lock', { kind: 'channel', id: ids[1], locked: false, pin: '1234' })
+})
+
+test('a guide whose times are off is moved: one channel at once, a whole guide as it is read again', async () => {
+  const g = await guideOf()
+  const [news, kids] = [`${g.id}|n1`, `${g.id}|k1`]
+  const starts = async () => {
+    const got = await call('/api/programmes', { keys: [news, kids], from: NOW - 6 * HOUR, to: NOW + 6 * HOUR })
+    return [news, kids].map((k) => (got[k][0].start - NOW) / MINUTE)
+  }
+  assert.deepEqual(await starts(), [0, 0])
+  assert.deepEqual(await call('/api/guide/shift', { epgKey: news, minutes: 60 }), { ok: true })
+  assert.deepEqual(await starts(), [60, 0])
+  assert.deepEqual(await call('/api/guide/shift?key=' + encodeURIComponent(news)), { minutes: 60 })
+  assert.match((await call('/api/guide/shift', { epgKey: 'nobody|knows', minutes: 60 })).error, /no longer there/)
+  const row = (await call('/api/manage/channels?show=guide')).rows
+  // (said of every channel that has this guide channel: it is the guide's times that moved)
+  assert.deepEqual(row.map((c) => [c.name, c.shift]), [['US| NEWS ONE HD', 60], ['UK| NEWS ONE', 60]])
+
+  // Read again, it is moved as it is read
+  await call(`/api/epg/${g.id}/refresh`, {})
+  await read(g.lastSync)
+  assert.deepEqual(await starts(), [60, 0])
+
+  // The whole guide half an hour earlier: read again by itself, and the one channel keeps its own hour on top
+  const was = (await guideOf()).lastSync
+  await call('/api/epg', { ...(await guideOf()), shift: -30 })
+  await read(was)
+  assert.deepEqual(await starts(), [30, -30])
+
+  // Everything on time again
+  await call('/api/guide/shift', { epgKey: news, minutes: 0 })
+  assert.deepEqual(await starts(), [-30, -30])
+  const then = (await guideOf()).lastSync
+  await call('/api/epg', { ...(await guideOf()), shift: 0 })
+  await read(then)
+  assert.deepEqual(await starts(), [0, 0])
+  assert.equal((await guideOf()).shift, undefined)
+})
+
+test('lists in an order of one’s own: the channels of a group, Favourites, and the groups', async () => {
+  const groups = async () => (await call('/api/groups?kind=live')).filter((x) => x.key.includes(':live:'))
+  const mix = (await groups()).find((x) => x.name === 'US| MIX').key
+  assert.deepEqual(await names(mix), ['US| ALPHA HD', 'US| BRAVO HD', 'US| CHARLIE HD'])
+  const id = async (name) => (await rowOf(name)).id
+  const [a, b, c] = [await id('US| ALPHA HD'), await id('US| BRAVO HD'), await id('US| CHARLIE HD')]
+  // What was placed comes first, what never was after it, as the provider has it
+  assert.deepEqual(await call('/api/order', { list: mix, ids: [c, a] }), { ok: true })
+  assert.deepEqual(await names(mix), ['US| CHARLIE HD', 'US| ALPHA HD', 'US| BRAVO HD'])
+  assert.deepEqual(await call('/api/order'), [mix])
+  // (from A to Z is from A to Z all the same)
+  const byName = (await call(`/api/channels?group=${encodeURIComponent(mix)}&sort=name`)).map((x) => x.name)
+  assert.deepEqual(byName, ['US| ALPHA HD', 'US| BRAVO HD', 'US| CHARLIE HD'])
+
+  // Favourites, a place at a time
+  for (const x of [a, b]) await call('/api/favorites/toggle', { itemId: x, kind: 'live' })
+  const favs = await names('fav')
+  await call('/api/chanprefs/move', { ids: [a, b], id: b, dir: -1 })
+  assert.deepEqual(await names('fav'), [...favs].reverse())
+
+  // The groups
+  const had = (await groups()).map((x) => x.name)
+  const keys = (await groups()).map((x) => x.key)
+  await call('/api/order', { list: 'groups:live', ids: [...keys].reverse() })
+  assert.deepEqual((await groups()).map((x) => x.name), [...had].reverse())
+  // (the list has the way to it, which other apps are not offered as a category)
+  assert.ok((await call('/api/groups?kind=live')).some((x) => x.action && x.key === 'my:arrange'))
+
+  // Back to the provider's: a list by itself, or all the lists of channels at once
+  await call('/api/order', { list: 'groups:live', ids: [] })
+  assert.deepEqual((await groups()).map((x) => x.name), had)
+  await call('/api/chanprefs/reset', { what: 'order' })
+  assert.deepEqual(await names(mix), ['US| ALPHA HD', 'US| BRAVO HD', 'US| CHARLIE HD'])
+  assert.deepEqual(await call('/api/order'), [])
+  assert.match((await call('/api/order', { ids: [a] })).error, /Which list/)
+})

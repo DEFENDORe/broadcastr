@@ -47,8 +47,9 @@ export class Db {
   private depth = 0
   tx<T> (fn: () => T): T {
     if (this.depth > 0) return fn()
-    this.depth++
+    // (counted only once it has begun: a database that stayed locked would leave every later one without its own)
     this.raw.exec('BEGIN IMMEDIATE')
+    this.depth++
     try {
       const out = fn()
       this.raw.exec('COMMIT')

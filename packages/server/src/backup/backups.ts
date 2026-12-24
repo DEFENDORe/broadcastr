@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads'
 import type { BackupInfo, BackupStatus } from '@broadcastr/core/types'
 import type { App } from '../app'
 import { HttpError } from '../http/router'
-import { listBackups, type BackupKind } from './file'
+import { clearCopies, clearHalves, listBackups, removeDb, type BackupKind } from './file'
 import { restoreFile } from './open'
 import type { BackupDone, BackupJob } from './worker'
 
@@ -47,10 +47,17 @@ export class Backups {
   }
 
   constructor (private app: App, private workerFile: string) {
+    // What one that was cut short left behind the last time (see file.ts), and one that was being looked at
+    clearCopies(app.paths.tmp)
+    clearHalves(app.paths.backups, app.serverId)
+    try { removeDb(this.checked) } catch { /* the next time */ }
     this.timer = setInterval(() => void this.nightly(), 10 * 60_000)
     this.timer.unref?.()
     setTimeout(() => void this.nightly(), 3 * 60_000).unref?.()
   }
+
+  /** Where a backup somebody chose is unpacked and looked at */
+  private get checked () { return join(this.app.paths.tmp, 'restore-check.db') }
 
   private get copyDir () {
     return this.app.settings.backupCopyDir.trim() ? resolve(this.app.settings.backupCopyDir.trim()) : ''
@@ -126,7 +133,7 @@ export class Backups {
     const dir = [this.app.paths.backups, this.copyDir].find((d) => d && listBackups(d).some((b) => b.name === name))
     if (!dir) throw new HttpError(404, 'That backup is gone.')
     const ready = restoreFile(this.app.paths)
-    const checked = join(this.app.paths.tmp, 'restore-check.db')
+    const { checked } = this
     try {
       await this.work({ job: 'unpack', file: join(dir, name), to: checked })
     } catch (e) { throw new HttpError(400, (e as Error).message) }

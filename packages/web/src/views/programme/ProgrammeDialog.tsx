@@ -11,6 +11,7 @@ import { closeDialog, useNav } from '../../app/nav'
 import { useCouch } from '../../input/couch'
 import { RemoteDialog } from '../../ui/Remote'
 import { MyGroupsDialog, PutInGroupsDialog } from '../groups/MyGroups'
+import { ArrangeDialog } from '../groups/Arrange'
 import { GuideMatchDialog } from './GuideMatchDialog'
 import { ProgrammeCard, usePlace } from './ProgrammeCard'
 import { ProgrammeMenu } from './ProgrammeMenu'
@@ -70,6 +71,7 @@ export function GlobalDialogs () {
       {dialog?.kind === 'guideMatch' && <GuideMatchDialog />}
       {dialog?.kind === 'remote' && <RemoteDialog />}
       {dialog?.kind === 'myGroups' && <MyGroupsDialog of={dialog.of} />}
+      {dialog?.kind === 'arrange' && <ArrangeDialog of={dialog.of} list={dialog.list} />}
       {dialog?.kind === 'putInGroups' && <PutInGroupsDialog of={dialog.of} ids={dialog.ids} name={dialog.name} />}
     </>
   )

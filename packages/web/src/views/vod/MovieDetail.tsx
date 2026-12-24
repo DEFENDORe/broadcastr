@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fmtDuration } from '@broadcastr/core/lib/util'
+import { isFinished } from '@broadcastr/core/lib/episodes'
 import type { Movie, Progress } from '@broadcastr/core/types'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { backend } from '../../backend'
@@ -16,6 +17,7 @@ import { Versions } from './Versions'
 import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
+import { SeenButton, markSeen } from './Seen'
 import { FileLine, useFiles } from './files'
 
 export function MovieDetail ({ id }: { id: string }) {
@@ -112,10 +114,18 @@ export function MovieDetail ({ id }: { id: string }) {
           kind="movie"
           name={d?.title ?? art?.title ?? lead.name}
         />
-        <MatchButton kind="movie" item={lead} matched={!!(art?.tmdbId || d)} />
+        <SeenButton
+          seen={!!best && isFinished(best)}
+          onToggle={() => {
+            const seen = !!best && isFinished(best)
+            // (seen: said of the copy that plays. Not seen: of every copy, as where one stopped counts for all.)
+            void markSeen('movie', seen ? versions.map((v) => v.id).concat(id, movie.id) : [movie.id], !seen)
+          }}
+        />
+        <MatchButton kind="movie" item={lead} copies={versions} matched={!!(art?.tmdbId || d)} />
       </div>
       <FileLine files={files} />
-      <Versions item={movie} list={versions} onPick={setPick} />
+      <Versions kind="movie" item={movie} list={versions} onPick={setPick} />
       <Facts art={art} d={d} />
       <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />
       <Videos d={d} onPlay={setVideo} />

@@ -52,3 +52,15 @@ export function useFullscreen () {
   }, [])
   return fs
 }
+
+/**
+ * The full-screen player is what is in front: no dialog and no on-screen keyboard over it (a PIN asked for over the
+ * picture, a question about a recording), which have the keys and buttons then. Its own panels are part of it.
+ */
+export function fullPlayerOnTop (): boolean {
+  const full = document.querySelector('.player-frame.full')
+  if (!full) return false
+  const scopes = document.querySelectorAll('[data-nav-scope]')
+  const top = scopes[scopes.length - 1]
+  return !top || top === full || full.contains(top)
+}

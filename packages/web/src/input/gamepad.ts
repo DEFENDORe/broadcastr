@@ -51,6 +51,7 @@ import { askForFocus, followFocus } from './focusEvents'
 import { FRAME_COUNTS, HOLD_AFTER, STICK_HOLD_AFTER, holdEvery, stickReader } from './feel'
 import { openPicker, openTimes } from './picker'
 import { isTextBox, openKeyboard, write } from './keyboard'
+import { fullPlayerOnTop } from '../player/fullscreen'
 
 const MAP: Record<number, string> = {
   0: 'Enter', 1: 'Escape', 2: 'i', 3: 'Y',
@@ -138,7 +139,9 @@ function keyFor (button: string): string {
     default: return button
   }
 }
-const inPlayer = () => !!document.querySelector('.player-frame.full')
+// (not while a dialog or the on-screen keyboard is in front of it: channel up and down changed the channel behind a
+// PIN that was being asked for)
+const inPlayer = fullPlayerOnTop
 /** The list of channels over the picture has pages (player/ChannelsPanel.tsx) */
 const overPicture = () => !!document.querySelector('.chp')
 
@@ -203,6 +206,12 @@ export function installGamepad () {
   }
   const send = (key: string, repeat: boolean): boolean => {
     const target = (document.activeElement as HTMLElement) || document.body
+    // OK on a box is how its keyboard opens. The box itself is not told of an Enter: where Enter saves or
+    // searches, a guide was saved with the typo somebody had come back to put right.
+    if (key === 'Enter' && isTextBox(target)) {
+      if (!repeat) openKeyboard(target)
+      return true
+    }
     // false: something in the app took the key
     if (!target.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }))) {
       return true

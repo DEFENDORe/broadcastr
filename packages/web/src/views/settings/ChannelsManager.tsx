@@ -3,7 +3,7 @@
 // which channels it is made of, by their names or by hand. Searching finds any channel, so the same list is
 // where such a choice is made for one that hasn't got one yet.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Channel, ItemKind, ManagedChannel, ManagedChannels, ManagedFilter } from '@broadcastr/core/types'
 import type { MyGroup } from '@broadcastr/core/prefs'
 import { errMsg } from '@broadcastr/core/lib/util'
@@ -13,6 +13,8 @@ import { updateSettings } from '../../app/actions'
 import { openDialog } from '../../app/nav'
 import { backend } from '../../backend'
 import { Logo } from '../../ui/Logo'
+import { Icon } from '../../ui/Icon'
+import { shiftWords } from '../../ui/TimeShift'
 import { SearchField } from '../../ui/SearchField'
 import { ask } from '../../ui/ask'
 import { programmeStore } from '../programme/store'
@@ -22,19 +24,22 @@ import { Group, Pick, Row, Toggle } from './parts'
 /** So many at a time, and so many at most: a list of thousands is searched, not scrolled */
 const STEP = 60
 const MOST = 480
-const NONE: ManagedChannels = { rows: [], counts: { all: 0, hidden: 0, guide: 0, version: 0, joined: 0 }, hand: 0 }
+const NONE: ManagedChannels = {
+  rows: [], counts: { all: 0, hidden: 0, guide: 0, version: 0, joined: 0, look: 0 }, hand: 0,
+}
 const KINDS: [ManagedFilter, string][] = [
   ['all', 'All'],
   ['hidden', 'Hidden'],
   ['guide', 'Custom guide'],
   ['version', 'Custom default stream'],
   ['joined', 'Merged'],
+  ['look', 'Custom name'],
 ]
 /** Putting everything of one kind back: what is asked, the button that does it, and what it is called */
 const RESET: Partial<Record<ManagedFilter, { ask: string, yes: string, button: string, admin?: boolean }>> = {
   hidden: { ask: 'Show every hidden channel again?', yes: 'Show them', button: 'Show all again' },
   guide: {
-    ask: 'Let broadcastr match every channel to a guide by itself again?',
+    ask: 'Let broadcastr match every channel to a guide by itself again, with every guide on time?',
     yes: 'Back to automatic',
     button: 'All back to automatic',
     admin: true,
@@ -43,6 +48,12 @@ const RESET: Partial<Record<ManagedFilter, { ask: string, yes: string, button: s
     ask: 'Let the “Default stream” setting pick which stream plays, for every channel?',
     yes: 'Back to automatic',
     button: 'All back to automatic',
+  },
+  look: {
+    ask: 'Give every channel the name and the picture your provider has for it again?',
+    yes: 'Provider’s own',
+    button: 'All back to the provider’s',
+    admin: true,
   },
   joined: {
     ask: 'Undo every custom merge and every split? Channels are one by their names again, as at the start.',
@@ -57,6 +68,7 @@ const EMPTY: Record<ManagedFilter, string> = {
   guide: 'No channel has a custom guide: each has the one broadcastr matched it to. Search for one under All to give it another.',
   version: 'No channel has a custom default stream. Search for one under All to choose which of its streams plays.',
   joined: 'No channel has more than one stream. Search for one under All and open its streams to merge another into it.',
+  look: 'Every channel has the name and the picture your provider gave it. Search for one under All and pick its name to change them.',
 }
 
 /** How channels are listed everywhere: in the guide, the channel list, and over the picture */
@@ -104,6 +116,14 @@ function ListOptions () {
           </select>
         </Row>
       )}
+      <Row
+        label="Your order"
+        hint="Put the groups, or the channels of a group, in an order of your own. Movies and Series have theirs in their group lists."
+      >
+        <Pick title="Arrange the groups of Live TV, or the channels in one" onClick={() => openDialog({ kind: 'arrange', of: 'live' })}>
+          Arrange…
+        </Pick>
+      </Row>
       <Row label="Hide channels without a guide">
         <Toggle
           label="Hide channels without a guide"
@@ -175,6 +195,15 @@ async function chooseGuide (c: ManagedChannel) {
 
 const change = (what: Promise<unknown>) => { what.catch((e) => toast(errMsg(e), 'error')) }
 
+/** A channel's name: for an admin, the way to give it another, and a picture */
+function Who ({ admin, title, onClick, children }: {
+  admin: boolean, title: string, onClick: () => void, children: ReactNode
+}) {
+  return admin
+    ? <button className="cm-name cm-who" title={title} onClick={onClick}>{children}</button>
+    : <div className="cm-name">{children}</div>
+}
+
 function ChannelRow ({ c, admin, combined }: { c: ManagedChannel, admin: boolean, combined: boolean }) {
   // Told apart by what differs ("FHD", "HD"), or by their names when that says nothing
   const plain = new Set(c.versions?.map((v) => v.label)).size === c.versions?.length
@@ -182,18 +211,24 @@ function ChannelRow ({ c, admin, combined }: { c: ManagedChannel, admin: boolean
   return (
     <div className={'cm-row' + (c.hidden ? ' off' : '')}>
       <Logo src={c.logo} name={c.name} />
-      <div className="cm-name">
-        <b>{c.name}</b>
+      <Who
+        admin={admin}
+        title={`Give ${c.name} another name or picture`}
+        onClick={() => openDialog({ kind: 'channelLook', id: c.id })}
+      >
+        <b>{c.name}{admin && <Icon name="edit" size={13} />}</b>
         <small>
           {c.group}{c.source ? ' · ' + c.source : ''}
+          {c.given && <span className="cm-tag" title={`Your provider calls it ${c.given}`}>custom name</span>}
           {c.joined && <span className="cm-tag" title="Somebody merged channels to make this one">custom merge</span>}
           {c.alone && <span className="cm-tag" title="Somebody took this stream out of its channel">split off</span>}
         </small>
-      </div>
+      </Who>
       <div className="cm-cell">
         <small>
           Guide
           {c.guideBy !== 'auto' && <span className="cm-tag" title="Chosen here, not matched by broadcastr">custom</span>}
+          {!!c.shift && <span className="cm-tag" title="Its guide’s times were moved">{shiftWords(c.shift)}</span>}
         </small>
         {admin
           ? (
@@ -273,9 +308,9 @@ function EachChannel () {
     <section className="card-section cm">
       <div className="section-head"><h3>Each channel</h3></div>
       <p className="muted small cm-about">
-        Find a channel to hide it or bring it back{admin ? ', give it another guide' : ''}
+        Find a channel to hide it or bring it back{admin ? ', give it another name, picture or guide' : ''}
         {combined ? `, choose which of its streams plays by default${admin ? ', take one out, or merge the same channel under another name in' : ''}` : ''}.
-        What you hide and which stream plays is for your profile{admin ? '; a guide or a merge is for everybody' : ''}.
+        What you hide and which stream plays is for your profile{admin ? '; a name, a guide or a merge is for everybody' : ''}.
       </p>
       <div className="cm-top">
         <SearchField value={typed} onChange={setTyped} placeholder="Search channels" label="Search channels" />

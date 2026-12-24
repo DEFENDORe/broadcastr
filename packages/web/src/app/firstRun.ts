@@ -11,13 +11,20 @@ interface State {
   sourceId?: string
   /** When that source was last loaded before now (tried again with other answers) */
   before?: number
+  /**
+   * Why the step that is shown was come back to. Kept here because the step that asked is off the page by the
+   * time it is known, and put there anew: what it had to say itself was never seen.
+   */
+  problem?: string
 }
 
 const store = createStore<State>({ step: 'what' })
 export const useFirstRun = () => useStore(store, (s) => s)
 
 export const firstRun = {
-  go: (step: FirstRunStep) => store.set({ step }),
-  loading: (sourceId: string, before?: number) => store.set({ step: 'loading', sourceId, before }),
-  done: () => store.set({ step: 'what', sourceId: undefined }),
+  go: (step: FirstRunStep, problem?: string) => store.set({ step, problem }),
+  loading: (sourceId: string, before?: number) => {
+    store.set({ step: 'loading', sourceId, before, problem: undefined })
+  },
+  done: () => store.set({ step: 'what', sourceId: undefined, problem: undefined }),
 }

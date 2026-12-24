@@ -18,6 +18,8 @@ export interface NavState {
     | { kind: 'programme' }
     | { kind: 'guideMatch' }
     | { kind: 'versions', id: string }
+    | { kind: 'channelLook', id: string }
+    | { kind: 'arrange', of: ItemKind, list?: string }
     | { kind: 'teams', league: string }
     | { kind: 'myGroups', of: ItemKind }
     | { kind: 'putInGroups', of: ItemKind, ids: string[], name: string }
@@ -36,6 +38,8 @@ export const navStore = createStore<NavState>({ view: initialView, detail: null,
 export const useNav = <S>(sel: (s: NavState) => S) => useStore(navStore, sel)
 
 let depth = 0
+/** How many steps into the app's own history the page on screen is: Back to a page finds it at the same number */
+export const stepsIn = () => depth
 
 function push (state: NavState) {
   navStore.set(state)

@@ -93,6 +93,11 @@ export interface Channel {
   sourceId: string
   name: string
   group: string
+  /**
+   * What its provider calls it, where an admin gave it another name: which channels are versions of each other,
+   * their quality and their guide go by this one. Ask `givenName`.
+   */
+  given?: string
   /** Behind the parental PIN */
   locked?: boolean
   logo?: string
@@ -201,6 +206,8 @@ export interface EpgSource {
   programmes?: number
   /** Which version of the matching rules it was last read with (MATCHING in epgMatch.ts) */
   matching?: number
+  /** Its times are off by so many minutes (a guide made for another time zone): added as it is read */
+  shift?: number
 }
 
 export interface Programme {
@@ -237,6 +244,12 @@ export interface ChannelPref {
 export interface ManagedChannel {
   id: string
   name: string
+  /** What its provider calls it, where an admin gave it another name */
+  given?: string
+  /** An admin gave it its picture */
+  ownLogo?: boolean
+  /** Its guide's times are moved by so many minutes */
+  shift?: number
   group: string
   /** Where it comes from, when there is more than one source */
   source?: string
@@ -264,7 +277,7 @@ export interface ManagedChannel {
   home?: { ids: string[], name: string }
 }
 /** Which of them Settings → Channels shows */
-export type ManagedFilter = 'all' | 'hidden' | 'guide' | 'version' | 'joined'
+export type ManagedFilter = 'all' | 'hidden' | 'guide' | 'version' | 'joined' | 'look'
 export interface ManagedChannels {
   rows: ManagedChannel[]
   /** How many there are of each kind, with what was searched for */
@@ -366,6 +379,8 @@ export interface Recording {
   /** Where the channel was when this was recorded: a lock holds also once the channel is gone */
   sourceId?: string
   group?: string
+  /** What the provider called the channel, where an admin had given it another name (the lock goes by this one) */
+  given?: string
   /** Seconds of video, once finished */
   duration?: number
   /** Saved afterwards, from the provider's catch-up archive */

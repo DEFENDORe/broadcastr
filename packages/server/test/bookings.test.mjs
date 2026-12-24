@@ -6,10 +6,10 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
 import { cleanUp } from './cleanUp.mjs'
 
@@ -19,6 +19,24 @@ const skip = spawnSync('ffmpeg', ['-version']).status !== 0 && 'needs ffmpeg'
 const path = (p) => fileURLToPath(new URL(p, import.meta.url))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const MIN = 60_000, HOUR = 60 * MIN
+
+// Everything that is waited for comes before the first test: one that is there already runs meanwhile, and when
+// those there are have finished, what is tidied up after the last test goes, the folder this is written to included.
+const unit = mkdtempSync(join(tmpdir(), 'bcr-bookings-unit-'))
+after(() => rmSync(unit, { recursive: true, force: true }))
+await esbuild.build({
+  stdin: {
+    contents: `export * from './record/scheduler'; export * from './db/sqlite'`,
+    resolveDir: path('../src'),
+    loader: 'ts',
+  },
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  outfile: join(unit, 'scheduler.mjs'),
+  logLevel: 'silent',
+})
+const { Scheduler, Db } = await import(pathToFileURL(join(unit, 'scheduler.mjs')).href)
 
 // ---------------------------------------------------------------- finding a programme again
 
@@ -59,6 +77,77 @@ test('titles are compared in any alphabet', () => {
   assert.notEqual(normTitle('Вести 24'), normTitle('Россия 24'))
   assert.notEqual(normTitle('نشرة الأخبار'), '')
   assert.equal(normTitle('New: The Café'), 'the cafe')
+})
+
+// ---------------------------------------------------------------- a guide is read
+//
+// The scheduler by itself, with a database of its own and a guide that is a list: a booking that can't be read, and a
+// database that fails half-way, can't be had from a server that runs.
+
+// (the scheduler itself is bundled at the top of this file, before any test is there to finish without it)
+/** `listed`: what the guide has, in hours from now on (the titles of `on`) */
+function scheduler (t, name, listed) {
+  // (its own clocks stand still: nothing is due, and nothing fires)
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const from = Date.now()
+  const db = new Db(join(unit, name + '.db'))
+  const logged = []
+  const told = []
+  const s = new Scheduler(
+    { db, log: (level, msg) => logged.push(`${level}: ${msg}`), changed: (tables) => told.push(...tables) },
+    {
+      channel: (id) => ({ id, name: 'One', sourceId: 'src', group: 'All', epgKey: 'g|one' }),
+      between: (key, a, b) => listed.map((p) => ({ ...p, start: from + p.start, stop: from + p.stop }))
+        .filter((p) => p.start >= a && p.start <= b),
+    },
+    { list: () => [], bookings: () => [] }, {}, { drop () {} }
+  )
+  const book = (title, at) => {
+    const start = from + at * HOUR
+    s.save({
+      id: `record:one:${start}`, kind: 'record', channelId: 'one', channelName: 'One', title, start, stop: start + HOUR,
+      status: 'pending', userId: 'u',
+    })
+  }
+  /** What is booked, as "title at hours" */
+  const booked = () => s.list().map((x) => `${x.title}@${(x.start - from) / HOUR}`).join()
+  t.after(() => { s.close(); db.close() })
+  return { s, db, book, booked, logged, told, id: (at) => `record:one:${from + at * HOUR}` }
+}
+
+test('a booking that can not be read does not keep the others from following the guide', (t) => {
+  const { s, book, booked, logged } = scheduler(t, 'unread', [
+    on('Match', 3), on('Big Film', 4), on('News', 5), on('Talk', 6), on('Quiz', 7),
+  ])
+  book('Big Film', 3)
+  // (from before a title had to be a text: one of these kept every booking where it was, for everybody)
+  book(7, 5)
+  book('Quiz', 6)
+  s.guideRead()
+  assert.equal(booked(), 'Big Film@4,7@5,Quiz@7')
+  s.guideRead()
+  assert.equal(logged.filter((l) => /^warn: booking record:one:\d+ could not be looked up/.test(l)).length, 1, 'said once')
+})
+
+test('what is booked moves with the guide all at once, or stays where it was', (t) => {
+  const { s, db, book, booked, logged, told, id } = scheduler(t, 'whole', [
+    on('Match', 3), on('Big Film', 4), on('News', 6), on('Quiz', 7),
+  ])
+  book('Big Film', 3)
+  book('Quiz', 6)
+  // The second can't be written where it goes: the disk is full
+  db.exec(`CREATE TRIGGER full BEFORE INSERT ON schedules WHEN NEW.id = '${id(7)}'
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+  told.length = 0
+  s.guideRead()
+  assert.equal(booked(), 'Big Film@3,Quiz@6', 'neither has left')
+  assert.deepEqual(told, [], 'and no page is told of anything')
+  assert.ok(logged.some((l) => /^warn: what is booked could not go with the guide: .*disk is full/.test(l)), logged.join())
+  // With the next guide they go
+  db.exec('DROP TRIGGER full')
+  s.guideRead()
+  assert.equal(booked(), 'Big Film@4,Quiz@7')
+  assert.deepEqual(told, ['schedules'])
 })
 
 // ---------------------------------------------------------------- the server
@@ -231,6 +320,17 @@ test('asked to record what is booked already, it stays booked', { skip }, async 
   assert.equal((await toggle('record', 'Evening News', 3)).on, false, 'the button takes it off')
 })
 
+test('what makes no sense is not booked as it came', { skip }, async () => {
+  const no = (p) => assert.rejects(p, /: 400 .*start and end/)
+  await no(toggle('remind', 'Evening News', 3, { start: 'soon' }))
+  await no(toggle('record', 'Evening News', 3, { stop: null }))
+  await no(toggle('remind', 'Evening News', 3, { stop: hour }))
+  // A title is a text whatever was sent, and a kind there isn't is a reminder: by it, a recording skipped the lock
+  const odd = (await toggle('later', 7, 3, { sub: { no: 'text' } })).schedule
+  assert.deepEqual([odd.kind, odd.title, odd.sub], ['remind', '7', undefined])
+  await api('DELETE', '/api/schedules/' + encodeURIComponent(odd.id))
+})
+
 test('a rule remembers what it recorded, also once that is deleted', { skip }, async () => {
   const now = { title: 'Night Show', at: begun(), ep: 'S1E1' }
   // (on now: the hour that began up to an hour ago)
@@ -263,6 +363,11 @@ test('what one profile set up another leaves alone, and a locked channel is not 
     await no(api('POST', `/api/recordings/${rec.id}/stop`))
     await no(api('POST', `/api/recordings/${rec.id}/extend`, { minutes: 5 }))
     await no(api('PATCH', '/api/recordings/' + rec.id, { title: 'Mine' }))
+    // Whether a recording gets the stream of whoever is watching is for them to say, and they were not asked
+    const [late] = await schedules('Late Film')
+    const answer = (record) => api('POST', `/api/schedules/${encodeURIComponent(late.id)}/answer`, { record })
+    assert.deepEqual([await answer(false), await answer(true)], [{}, {}])
+    assert.equal(await booked('Late Film'), '@4', 'still booked')
     // One's own is one's own
     const own = await api('POST', '/api/rules', { title: 'Early Film', channelId: one.id, channelName: 'One' })
     await api('DELETE', '/api/rules/' + own.id)

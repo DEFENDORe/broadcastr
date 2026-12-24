@@ -47,7 +47,9 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
   })
   r.get('/api/vod', async (ctx) => {
     const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
-    const sort = (ctx.query.get('sort') || 'provider') as 'provider' | 'name' | 'added'
+    // (one of the three there are: the lists are kept by it, and not under whatever somebody sends)
+    const asked = ctx.query.get('sort')
+    const sort = asked === 'name' || asked === 'added' ? asked : 'provider'
     const who = viewer(ctx)
     const group = ctx.query.get('group') || 'all'
     const plots = ctx.query.get('plots') === '1'
@@ -120,6 +122,13 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     if (!channels.length) throw new HttpError(400, 'Which channel?')
     s.queries.setPins(channels, typeof b.epgKey === 'string' ? b.epgKey : undefined)
     s.scheduler.rules.guideChanged(channels)
+    return ctx.json({ ok: true })
+  }, 'admin')
+  // One channel of a guide whose times are off, by so many minutes: for everybody who has that guide channel
+  r.get('/api/guide/shift', (ctx) => ctx.json({ minutes: s.shifts.of(ctx.query.get('key') ?? '') }), 'admin')
+  r.post('/api/guide/shift', async (ctx) => {
+    const b = await ctx.body<{ epgKey?: unknown, minutes?: unknown }>()
+    s.shifts.set(typeof b.epgKey === 'string' ? b.epgKey : '', b.minutes)
     return ctx.json({ ok: true })
   }, 'admin')
   r.get('/api/guide/sports-now', (ctx) => {

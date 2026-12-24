@@ -216,6 +216,34 @@ test('a second folder gets a copy, and one that cannot be reached does not cost 
   assert.equal(readdirSync(backups).length, had + 1)
 })
 
+test('what a backup that was cut short left behind is gone when the server starts, and nothing else is', async () => {
+  const { serverId } = await status()
+  const tmp = join(data, 'tmp')
+  const shared = join(dir, 'shared drive')
+  mkdirSync(shared)
+  const half = `broadcastr-${serverId}-20260101T040000-nightly.db.gz.part`
+  const theirs = 'broadcastr-another1-20260101T040000-nightly.db.gz.part'
+  const left = () => [tmp, backups, shared].map((d) => readdirSync(d).filter((f) => !f.endsWith('.gz')).sort())
+  await stop()
+  for (const f of ['backup-4711-1767240000000.db', 'backup-4711-1767240000000.db-journal', 'restore-check.db']) {
+    writeFileSync(join(tmp, f), 'a copy of the database')
+  }
+  for (const f of ['backup-notes.db', 'backup-1-2.db.txt']) writeFileSync(join(tmp, f), "somebody's own")
+  for (const d of [backups, shared]) {
+    for (const f of [half, theirs, 'holiday.part']) writeFileSync(join(d, f), 'half a backup')
+  }
+  const kept = left()[0].filter((f) => !/^backup-4711|^restore-check/.test(f))
+  await start()
+  assert.deepEqual(left(), [kept, ['holiday.part', theirs].sort(), ['holiday.part', half, theirs].sort()])
+  // A folder that may be on another drive is looked at when the next copy goes there, not when the server starts
+  await api('PATCH', '/api/admin/settings', { backupCopyDir: shared })
+  await api('POST', '/api/admin/backups')
+  assert.deepEqual(left(), [kept, ['holiday.part', theirs].sort(), ['holiday.part', theirs].sort()])
+  assert.equal(readdirSync(shared).filter((f) => f.endsWith('.gz')).length, 1)
+  for (const f of ['holiday.part', theirs]) rmSync(join(backups, f))
+  for (const f of ['backup-notes.db', 'backup-1-2.db.txt']) rmSync(join(tmp, f))
+})
+
 test('a broken database: the server starts with the latest good backup and keeps the broken file', async () => {
   await stop()
   const db = join(data, 'broadcastr.db')
@@ -257,6 +285,42 @@ test('a database or a backup from before the first release is turned down, and l
   const kept = new DatabaseSync(join(theirs, 'broadcastr.db'))
   assert.equal(kept.prepare('PRAGMA user_version').get().user_version, 12)
   kept.close()
+})
+
+test('a database from an earlier release is backed up as it was, then brought up to date', async () => {
+  const [good] = (await list()).filter((b) => b.kind === 'manual')
+  const theirs = join(dir, 'earlier server')
+  mkdirSync(theirs)
+  const db = join(theirs, 'broadcastr.db')
+  writeFileSync(db, gunzipSync(readFileSync(join(backups, good.name))))
+  // As the first release left it: without what came since
+  const old = new DatabaseSync(db)
+  for (const t of ['chan_looks', 'epg_shifts', 'list_order']) old.exec(`DROP TABLE ${t}`)
+  old.exec('PRAGMA user_version = 13')
+  old.close()
+  const later = spawn(process.execPath, [
+    path('../dist/server.mjs'), '--port', String(SERVER + 100), '--host', '127.0.0.1', '--data', theirs,
+  ])
+  try {
+    await until('the server with the earlier database', async () =>
+      (await fetch(`http://127.0.0.1:${SERVER + 100}/api/status`)).ok)
+  } finally {
+    const gone = new Promise((r) => later.once('exit', r))
+    later.kill()
+    await gone
+  }
+  const [kept] = readdirSync(join(theirs, 'backups')).filter((f) => f.endsWith('-update.db.gz'))
+  assert.ok(kept, 'no backup was made before the database was changed')
+  const copy = join(dir, 'kept.db')
+  writeFileSync(copy, gunzipSync(readFileSync(join(theirs, 'backups', kept))))
+  const before = new DatabaseSync(copy)
+  assert.equal(before.prepare('PRAGMA user_version').get().user_version, 13)
+  assert.deepEqual(before.prepare('SELECT name FROM users').all().map((u) => u.name).sort(), await names())
+  before.close()
+  const now = new DatabaseSync(db)
+  assert.ok(now.prepare('PRAGMA user_version').get().user_version > 13)
+  for (const t of ['chan_looks', 'epg_shifts', 'list_order']) now.prepare(`SELECT * FROM ${t}`).all()
+  now.close()
 })
 
 test('moving to another computer: a new server takes over from the backups of the old one', async () => {

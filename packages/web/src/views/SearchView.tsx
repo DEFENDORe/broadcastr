@@ -16,11 +16,18 @@ import { Icon } from '../ui/Icon'
 import { Logo, Poster } from '../ui/Logo'
 import { SearchField } from '../ui/SearchField'
 import { player } from '../player/controller'
-import { navigate, openTitle } from '../app/nav'
+import { navigate, openTitle, stepsIn } from '../app/nav'
 import { useApp } from '../app/state'
 
 type Results = Awaited<ReturnType<typeof search>>
 const NO_RESULTS = { channels: [], movies: [], series: [] } as Results
+
+/**
+ * What was last opened from the results, and how far into the history this page was then. Back from a title's page
+ * finds it there again, and the highlight belongs on that title: from the box at the top it is many presses of a
+ * remote away.
+ */
+let opened: { id: string, steps: number } | undefined
 
 /** How many channels and programmes are shown at first, so that each kind of result is in sight */
 const CHANNELS_FIRST = 6
@@ -67,6 +74,8 @@ export function SearchView () {
   const [dq, setDq] = useState(q)
   useEffect(() => { const t = setTimeout(() => setDq(q), q ? 220 : 0); return () => clearTimeout(t) }, [q])
   const input = useRef<HTMLInputElement>(null)
+  const view = useRef<HTMLDivElement>(null)
+  const back = useRef<{ id: string, q: string } | undefined>(undefined)
   // What was searched for before, on this device: a word is long to type on a TV
   const profile = useApp((s) => s.user?.id) ?? ''
   const [recent, setRecent] = useState(() => recentSearches(profile))
@@ -74,6 +83,11 @@ export function SearchView () {
   useEffect(() => {
     const box = input.current
     box?.focus()
+    // Back from something found here, with a keyboard, a controller or a remote: on to that, once it is found again
+    // (below). The box has the focus until then: with nothing to hold it, it goes looking for a place by itself.
+    const was = opened
+    opened = undefined
+    if (was && was.steps === stepsIn() && keysMode() && q.trim()) back.current = { id: was.id, q }
     // With a controller and nothing searched for yet, what you came for is the keyboard: unless there are
     // earlier searches to pick from, which are a press away from it
     if (padMode() && box && !box.value && !recentSearches(profile).length) openKeyboard(box)
@@ -102,6 +116,19 @@ export function SearchView () {
     [term],
     [] as ProgrammeHit[]
   )
+  // What somebody came back from is found again: the highlight goes there, with the page around it
+  useEffect(() => {
+    const to = back.current
+    if (!to || loading || tvLoading) return
+    back.current = undefined
+    // (not for somebody who has typed or gone elsewhere meanwhile)
+    if (to.q !== q || document.activeElement !== input.current) return
+    const hit = [...(view.current?.querySelectorAll<HTMLElement>('[data-nav-id]') ?? [])]
+      .find((el) => el.dataset.navId === to.id)
+    if (!hit) return
+    hit.focus({ preventScroll: true })
+    hit.scrollIntoView({ block: 'center' })
+  }, [loading, tvLoading]) // eslint-disable-line react-hooks/exhaustive-deps
   const empty = dq.trim().length >= 2
     && !loading
     && !tvLoading
@@ -114,7 +141,13 @@ export function SearchView () {
   return (
     <div
       className="search-view"
-      onClickCapture={(e) => { if ((e.target as Element).closest('section:not(.searched) [data-nav]')) remember() }}
+      ref={view}
+      onClickCapture={(e) => {
+        const hit = (e.target as Element).closest<HTMLElement>('section:not(.searched) [data-nav]')
+        if (!hit) return
+        remember()
+        opened = hit.dataset.navId ? { id: hit.dataset.navId, steps: stepsIn() } : undefined
+      }}
     >
       <SearchField
         ref={input}
@@ -164,6 +197,7 @@ export function SearchView () {
             key={c.id}
             className="chip"
             data-nav
+            data-nav-id={'channel ' + c.id}
             onClick={() => {
               player.play({ kind: 'live', channel: c }, { mode: 'dock', lineup: res.channels })
               navigate('live')
@@ -190,6 +224,7 @@ export function SearchView () {
               key={p.epgKey + p.start}
               className="tv-hit"
               data-nav
+              data-nav-id={'programme ' + p.epgKey + p.start}
               onClick={() => {
                 if (live) {
                   player.play({ kind: 'live', channel: ch }, { mode: 'dock', lineup: channels })
@@ -221,7 +256,13 @@ export function SearchView () {
           <h3>Movies</h3>
           <div className="shelf-row wrap">
             {res.movies.map((m) => (
-              <button key={m.id} className="shelf-item" data-nav onClick={() => openTitle('movie', m.id)}>
+              <button
+                key={m.id}
+                className="shelf-item"
+                data-nav
+                data-nav-id={'movie ' + m.id}
+                onClick={() => openTitle('movie', m.id)}
+              >
                 <Poster src={m.poster} name={displayTitle(m.name)} fallback={() => fallbackPoster('movie', m)} />
                 <span title={m.name}>
                   {displayTitle(m.name)}
@@ -239,7 +280,13 @@ export function SearchView () {
           <h3>Series</h3>
           <div className="shelf-row wrap">
             {res.series.map((s) => (
-              <button key={s.id} className="shelf-item" data-nav onClick={() => openTitle('series', s.id)}>
+              <button
+                key={s.id}
+                className="shelf-item"
+                data-nav
+                data-nav-id={'series ' + s.id}
+                onClick={() => openTitle('series', s.id)}
+              >
                 <Poster
                   src={s.poster}
                   name={displayTitle(s.name)}

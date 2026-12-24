@@ -97,6 +97,8 @@ const FULL_WAITS = 10
 const FULL_WAIT_MS = 30_000
 /** What a picture that is too much for this device is converted to */
 const EASED = '720p'
+/** After the server couldn't make that smaller picture, it isn't asked for again for this long (ms) */
+const CANT_EASE_FOR = 15 * 60_000
 
 /** What somebody did to what plays: pause or play, a skip (seconds), a place on the bar (as it counts), live */
 /** Three segments of an iPhone's channel, which is where its player begins by itself */
@@ -492,12 +494,15 @@ class PlayerController {
         const heard = () => {
           if (this.remote !== src) return
           const rec = src.recordings[0]
+          // (the same one as a second ago is the same object: the controls draw again for a new one)
+          const was = get().recording
+          const same = !!rec && !!was && was.id === rec.id && was.until === rec.until && was.title === rec.title
           set({
             waiting: src.waiting,
             serverRecordings: src.recordings,
-            recording: rec && item.kind === 'live'
-              ? { id: rec.id, channelId: item.channel.id, started: rec.started, until: rec.until, title: rec.title }
-              : null,
+            recording: !rec || item.kind !== 'live' ? null
+              : same ? was
+              : { id: rec.id, channelId: item.channel.id, started: rec.started, until: rec.until, title: rec.title },
           })
           const m = src.media
           if (m.videoCodec || m.audioCodec) this.setMedia({ videoCodec: m.videoCodec, audioCodec: m.audioCodec }, token)
@@ -1486,9 +1491,12 @@ class PlayerController {
     const { channel } = s.item
     const i = s.lineup.findIndex((c) => sameChannel(c, channel))
     const next = s.lineup[(i + dir + s.lineup.length) % s.lineup.length]
-    if (!next) return
+    // (a list of one: the next channel is the one that plays, and asking for it opened its stream again)
+    if (!next || sameChannel(next, channel)) return
     this.stepped = performance.now()
-    void this.play({ kind: 'live', channel: next }, since < STEP_RUN ? { settle: STEP_SETTLE } : {})
+    // (here: it is this device's own picture that moves on, also while it is the remote of another)
+    const settle = since < STEP_RUN ? { settle: STEP_SETTLE } : {}
+    void this.play({ kind: 'live', channel: next }, { here: true, ...settle })
   }
 
   /** Resolves once the server knows how far it was watched */
@@ -1639,7 +1647,7 @@ class PlayerController {
     void this.play({
       kind: 'live',
       channel: { ...v, variants, epgKey: v.epgKey ?? epgKey, archiveDays: v.archiveDays ?? archiveDays },
-    }, { auto })
+    }, { auto, here: true })
   }
 
   /** An admin stopped what's playing: stop for good (no reconnecting) and say so */
@@ -1775,8 +1783,11 @@ class PlayerController {
       const { programme } = it
       const from = programmeFrom(programme, programme.start + at * 1000, n)
       if (programme.stop > Date.now() && from > Date.now() - NEARLY_NOW) this.toLive()
-      else if (from >= programme.stop) this.onEnded()
-      else void this.play({ ...it, from }, { auto: true })
+      else if (from >= programme.stop) {
+        // (it was "getting it going again": over, it says so, not that for ever)
+        set({ status: 'paused', reconnecting: 0 })
+        this.onEnded()
+      } else void this.play({ ...it, from }, { auto: true })
     }
   }
 
@@ -1787,11 +1798,13 @@ class PlayerController {
   private fail (message: string, detail = message, passing = true, away = false) {
     const it = get().item
     this.away = away
-    // The smaller picture was our idea, and the server can't make it now: the full one, jerky or not
-    if (it && this.eased) {
+    // The smaller picture was our idea, and the server can't make it now: the full one, jerky or not. For a
+    // while, not for good: a TV app's page lives for days, and what failed may have been the channel. And not
+    // when nothing answered at all, which says nothing of what the server can make.
+    if (it && this.eased && !away) {
       this.report('no smaller picture', detail)
       this.eased = false
-      this.cantEase = true
+      this.cantEase = Date.now() + CANT_EASE_FOR
       tooMuch.drop(itemId(it))
       const at = it.kind === 'live' ? undefined : this.currentSeconds()
       void this.play(it, { quality: '', auto: true, at, here: true })
@@ -1887,7 +1900,9 @@ class PlayerController {
     const next = i < 0 ? undefined : eps[i + dir]
     if (!next) return false
     toast(`${dir > 0 ? 'Up next' : 'Back to'}: S${next.season}E${next.episode} ${next.title}`)
-    void this.play({ kind: 'episode', episode: next, series })
+    // (here: what ends on this device goes on here. Without it, a phone that was also the TV's remote sent its
+    // next episode to the TV, which dropped what it was showing.)
+    void this.play({ kind: 'episode', episode: next, series }, { here: true })
     return true
   }
 
@@ -2072,11 +2087,11 @@ class PlayerController {
   /** Somebody chose a quality for what plays: it stays that */
   private chosen = false
   /** The server couldn't make a smaller picture: not asked again until the page starts again */
-  private cantEase = false
+  private cantEase = 0
   /** Another device keeps in step with this one (app/together.ts): two qualities have two clocks */
   leads = false
   private mayEase () {
-    return modest() && !this.cantEase && !nativeHlsOnly() && !this.led && !this.leads
+    return modest() && Date.now() > this.cantEase && !nativeHlsOnly() && !this.led && !this.leads
       && /^(original|1080p)$/.test(settingsStore.get().streamQuality)
   }
 
@@ -2089,6 +2104,8 @@ class PlayerController {
     // (asked all the same while it may not help, or the count would begin in the middle of something)
     const behind = !!q && this.keeps.look({ now, total: q.totalVideoFrames, lost: q.droppedVideoFrames, steady })
     if (!behind || !s.item || this.chosen || s.quality === EASED || s.height <= 720 || !this.mayEase()) return
+    // (a programme from the archive and a recording come as they are: asked for in 720p, they only began again)
+    if (!/^(live|movie|episode)$/.test(s.item.kind)) return
     this.keeps.reset()
     this.report('too much for this device', `${s.width} × ${s.height}: ${q.droppedVideoFrames} of ${q.totalVideoFrames} pictures not shown`)
     tooMuch.add(itemId(s.item))
@@ -2440,7 +2457,11 @@ export function leaveFull () {
 
 /** Closes the video, wherever on the page it is. False when there was none. */
 export function closeVideo (): boolean {
-  if (!playerStore.get().item) return false
+  const { item, mode } = playerStore.get()
+  if (!item) return false
+  // (out of the browser's full screen too, which was for the picture: left on, the next thing played small had a
+  // full-screen button that only left it. Not in the TV layout, where the whole app may be full screen.)
+  if (mode === 'full' && !isCouch() && document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
   void player.stop()
   player.setMode('dock')
   return true

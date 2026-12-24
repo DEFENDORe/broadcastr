@@ -37,7 +37,7 @@ const newSource = (type: 'xtream' | 'm3u'): Source => ({
 const nameOf = (address: string) => { try { return new URL(address).hostname } catch { return 'My IPTV' } }
 
 export function FirstRun () {
-  const { step, sourceId, before } = useFirstRun()
+  const { step, sourceId, before, problem } = useFirstRun()
   const admin = useIsAdmin()
   const view = useNav((s) => s.view)
   const [openedOn] = useState(view)
@@ -58,7 +58,7 @@ export function FirstRun () {
         <Steps step={step} />
         {step === 'what' && <What onIptv={start} />}
         {step === 'login' && <Login draft={draft} onChange={setDraft} />}
-        {step === 'taste' && <Taste draft={draft} onChange={setDraft} />}
+        {step === 'taste' && <Taste draft={draft} onChange={setDraft} problem={problem} />}
         {step === 'loading' && <Loading id={sourceId} before={before} />}
       </div>
     </div>
@@ -158,6 +158,8 @@ function Login ({ draft, onChange }: DraftProps) {
   const up = (patch: Partial<Source>) => { setProblem(''); onChange({ ...draft, ...patch }) }
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    // (the button isn't dead meanwhile, or the highlight would leave it: a second press is not another try)
+    if (busy) return
     const address = (xtream ? draft.server : draft.url)?.trim()
     if (!address || (xtream && (!draft.username?.trim() || !draft.password?.trim()))) {
       setProblem(
@@ -271,19 +273,17 @@ function Login ({ draft, onChange }: DraftProps) {
   )
 }
 
-function Taste ({ draft, onChange }: DraftProps) {
+/** `problem`: why the last try came to nothing (the guide keeps it: see `load`) */
+function Taste ({ draft, onChange, problem }: DraftProps & { problem?: string }) {
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
   const load = async () => {
     if (busy) return
     setBusy(true)
     // (first: the source being there would otherwise end the guide here and now)
     firstRun.loading(draft.id, appStore.get().sources.find((x) => x.id === draft.id)?.lastSync)
-    try { await saveSource(draft, { refresh: true }) } catch (err) {
-      firstRun.go('taste')
-      setProblem(errMsg(err))
-      setBusy(false)
-    }
+    // That took this step off the page. Should it come to nothing, it is put there anew, with the reason:
+    // told to this one, nobody saw it, only "Loading…" for a moment and the same step again
+    try { await saveSource(draft, { refresh: true }) } catch (err) { firstRun.go('taste', errMsg(err)) }
   }
   return (
     <>
@@ -368,17 +368,22 @@ function Loading ({ id, before }: { id?: string, before?: number }) {
 function FreeGuide () {
   const guides = useApp((s) => s.epgSources)
   const [problem, setProblem] = useState('')
+  const [busy, setBusy] = useState(false)
   const country = userCountry()
   const guide = FREE_GUIDES.find((g) => g.country === country && !g.backup)
   if (!guide) return null
   const on = guides.some((g) => g.url === guide.url)
   const add = async () => {
-    if (on) return
+    // (it is `on` only once the list of guides has come again: pressed twice before that, it was added twice)
+    if (on || busy) return
+    setBusy(true)
     const order = Math.min(0, ...guides.map((g) => g.order)) - 1
     try {
       await saveEpgSource({ id: uid(), name: guide.name, enabled: true, order, url: guide.url }, { refresh: true })
     } catch (err) {
       setProblem(errMsg(err))
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -391,7 +396,7 @@ function FreeGuide () {
             || `The free guide for ${new Intl.DisplayNames(['en'], { type: 'region' }).of(country)}, made by volunteers: often more complete than a provider's. Fetched once a day.`}
         </p>
       </div>
-      <button className="btn ghost" aria-disabled={on} onClick={() => void add()}>
+      <button className="btn ghost" aria-disabled={on || busy} onClick={() => void add()}>
         <Icon name={on ? 'check' : 'plus'} size={16} />
         {on ? 'Added' : 'Add it'}
       </button>

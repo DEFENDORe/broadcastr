@@ -596,6 +596,17 @@ test('parental controls: PIN, locks, kids profiles and switching profiles', asyn
     (await fetch(`${base}/api/vod/movie/${encodeURIComponent(lockedMovie.id)}/file`, { headers: { cookie } })).status,
     423
   )
+  // …and so is an episode's, whatever kind its address says it is: any word but "movie" was looked up as an
+  // episode, and checked as nothing
+  const showGroup = (await api('GET', '/api/groups?kind=series')).find((g) =>
+    g.count > 0 && g.key.startsWith(provider.id + ':'))
+  await api('POST', '/api/parental/lock', { kind: 'group', id: showGroup.key, locked: true })
+  const lockedShow = (await api('GET', `/api/vod?kind=series&group=${encodeURIComponent(showGroup.key)}`))[0]
+  const [episode] = await api('GET', `/api/series/${encodeURIComponent(lockedShow.id)}/episodes`)
+  const asked = async (kind) =>
+    (await fetch(`${base}/api/vod/${kind}/${encodeURIComponent(episode.id)}/file`, { headers: { cookie } })).status
+  assert.deepEqual([await asked('episode'), await asked('x'), await asked('series')], [423, 404, 404])
+  await api('POST', '/api/parental/lock', { kind: 'group', id: showGroup.key, locked: false, pin: '2468' })
   await assert.rejects(api('POST', '/api/parental/unlock', { pin: '1357' }), /Wrong PIN/)
   await api('POST', '/api/parental/unlock', { pin: '2468' })
   assert.equal((await api('GET', '/api/parental')).unlocked, true)

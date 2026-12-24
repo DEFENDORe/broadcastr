@@ -34,7 +34,11 @@ async function watchedBefore (): Promise<Place | null> {
 }
 
 export async function toLastChannel () {
+  const playing = !!playerStore.get().item
   const to = trail.last ?? await watchedBefore()
+  // (closed while the list was fetched: a player that is gone asks for nothing)
+  if (playing && !playerStore.get().item) return
   if (!to) { toast('There is no other channel to go back to yet.'); return }
-  void player.play({ kind: 'live', channel: to.channel }, { lineup: to.lineup })
+  // (here: it is this device's own picture that goes back, also while it is the remote of another)
+  void player.play({ kind: 'live', channel: to.channel }, { lineup: to.lineup, here: playing })
 }

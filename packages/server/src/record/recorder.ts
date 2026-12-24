@@ -36,9 +36,28 @@ interface Active {
   seen: { bytes: number, since: number, told?: boolean }
 }
 
+/**
+ * As long as a name gets, in bytes. A file's name may have 255 of them on Linux, the date and `.ts` come after it,
+ * and a letter is two of them in Cyrillic, Greek, Arabic or Hebrew, three in Chinese, Japanese or Thai: cut at
+ * 120 letters, a long title in those could not be written, and its recording failed before it began.
+ */
+const NAME_BYTES = 200
+
+/** The beginning of a name: 120 letters at most, as many as fit in `NAME_BYTES`, and never half a letter */
+function cut (s: string) {
+  let out = ''
+  let bytes = 0
+  for (const letter of s) {
+    bytes += Buffer.byteLength(letter)
+    if (bytes > NAME_BYTES || out.length + letter.length > 120) break
+    out += letter
+  }
+  return out
+}
+
 /** A name that is safe as one folder or file name (never "..", never a path) */
 const safeName = (s: string) =>
-  s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim().slice(0, 120)
+  cut(s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim())
     || 'Recording'
 const stamp = (t: number) => {
   const d = new Date(t)
@@ -74,6 +93,25 @@ export function writable (out: WriteStream): Promise<void> {
 
 /** Smaller than this is no video */
 export const NOTHING = 188 * 100
+/** The longest a timer can wait (24.8 days): told to wait longer, it goes off the next moment */
+const LONGEST_TIMER = 2 ** 31 - 1
+/** The longest a recording may be asked to be or to go on for, in minutes */
+const MOST_MINUTES = 24 * 60
+/** …which no recording goes past by itself (ms), whatever a guide says of when its programme ends */
+export const LONGEST = MOST_MINUTES * 60_000
+
+/**
+ * The minutes somebody asked a recording to be, or to go on for. Undefined: none were given. Anything but a
+ * sensible number is refused: an end that is no time at all, or too far off for a timer, ended it as it began.
+ */
+export function minutesAsked (n: unknown): number | undefined {
+  if (!n) return undefined
+  const minutes = Number(n)
+  if (!(minutes >= 1 && minutes <= MOST_MINUTES)) {
+    throw new HttpError(400, 'A recording can be between 1 minute and 24 hours long.')
+  }
+  return minutes
+}
 /** Less than this missing from a programme isn't worth a word (guides aren't that exact) */
 const MISSED = 60
 
@@ -233,6 +271,7 @@ export class Recorder {
       channelId: channel.id,
       sourceId: channel.sourceId,
       group: channel.group,
+      ...(channel.given ? { given: channel.given } : {}),
       started,
       bytes: 0,
       file: rel,
@@ -255,7 +294,7 @@ export class Recorder {
       seen: { bytes: 0, since: Date.now() },
       onDone: o.onDone,
       firm: o.firm,
-      timer: setTimeout(() => this.stop(id), Math.max(1000, o.until - Date.now())),
+      timer: this.endAt(id, o.until),
     }
     this.active.set(id, a)
     // Disk full, drive unplugged: stop now and say why, rather than "recording" an empty file to the end
@@ -315,8 +354,21 @@ export class Recorder {
     a.until += minutes * 60_000
     a.firm = true
     clearTimeout(a.timer)
-    a.timer = setTimeout(() => this.stop(id), Math.max(1000, a.until - Date.now()))
+    a.timer = this.endAt(id, a.until)
     return a.until
+  }
+
+  /**
+   * The timer that ends a recording at its time. An end further off than a timer can wait (a guide may say
+   * anything) is waited for in parts: set as it is, the recording ended the moment it began, with nothing in it.
+   */
+  private endAt (id: string, until: number): ReturnType<typeof setTimeout> {
+    const wait = Math.max(1000, until - Date.now())
+    if (wait <= LONGEST_TIMER) return setTimeout(() => this.stop(id), wait)
+    return setTimeout(() => {
+      const a = this.active.get(id)
+      if (a) a.timer = this.endAt(id, a.until)
+    }, LONGEST_TIMER)
   }
 
   stop (id: string, byHand = false) {

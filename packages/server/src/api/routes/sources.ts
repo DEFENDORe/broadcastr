@@ -2,6 +2,7 @@
 
 import type { Source, EpgSource } from '@broadcastr/core/types'
 import { HttpError } from '../../http/router'
+import { minutesOff } from '../../data/guideShift'
 import { publicSource } from '../../data/catalog'
 import { xtreamFor, checkLogins } from '../../import/xtream'
 import { upstream } from '../../net/fetch'
@@ -90,8 +91,12 @@ export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
   r.post('/api/epg', async (ctx) => {
     const b = await ctx.body<EpgSource & { refresh?: boolean }>()
     const { refresh, ...e } = b
+    const was = e.id ? s.catalog.epg(e.id) : undefined
+    if ('shift' in e) e.shift = minutesOff(e.shift) || undefined
     const saved = s.catalog.saveEpg(e)
-    if (refresh && saved.url) void s.catalog.importEpg(saved.id).catch(() => undefined)
+    // (a guide whose times were moved is read again: they are put right as it is read)
+    const moved = !!was && (was.shift ?? 0) !== (saved.shift ?? 0)
+    if ((refresh && saved.url) || moved) void s.catalog.importEpg(saved.id).catch(() => undefined)
     return ctx.json(saved)
   }, 'admin')
   r.del('/api/epg/:id', (ctx) => { s.catalog.deleteEpg(ctx.params.id); return ctx.json({ ok: true }) }, 'admin')
@@ -122,6 +127,5 @@ export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
     return ctx.json({ ok: true })
   }, 'admin')
 
-  r.get('/api/imports', (ctx) =>
-    ctx.json({ ...s.catalog.imports, ...s.library.importsState(), ...s.servers.importsState() }))
+  r.get('/api/imports', (ctx) => ctx.json(app.imports()))
 }

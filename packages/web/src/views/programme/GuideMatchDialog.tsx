@@ -16,6 +16,7 @@ import { closeDialog } from '../../app/nav'
 import { SearchField } from '../../ui/SearchField'
 import { findGuides, idOf, searchable, searchName, type GuideChannel } from './findGuide'
 import { programmeStore } from './store'
+import { ShiftSelect, shiftWords } from '../../ui/TimeShift'
 import { CloseX } from '../../ui/CloseX'
 
 /** The programme's panel may be underneath: it goes on about what the new guide has at that time */
@@ -48,7 +49,7 @@ function OnNowLine ({ on }: { on: OnNow[string] | undefined }) {
 export function GuideMatchDialog () {
   const couch = useCouch()
   const ch = useStore(programmeStore, (s) => s.ch)
-  const [q, setQ] = useState(() => searchName(ch?.name ?? ''))
+  const [q, setQ] = useState(() => searchName(ch?.given ?? ch?.name ?? ''))
   const [list, listing] = useAsync(() => backend.guideChannels(), [], [] as GuideChannel[])
   const guides = useApp((s) => s.epgSources.length)
   // What is on everywhere comes a little later than the names, which can be searched meanwhile
@@ -65,6 +66,12 @@ export function GuideMatchDialog () {
   const minute = useNow(60_000)
   const keys = [...new Set([...(current ? [current] : []), ...shown.map((g) => g.key)])]
   const [onNow] = useAsync(() => backend.guideNow(keys), [keys.join('\n'), matches, minute], {} as OnNow)
+  // A guide that is the right one, an hour off (a "+1" channel, another time zone): moved, for this guide channel
+  const shifts = useDataVersion('shifts')
+  const movable = !!current && !current.startsWith('event|')
+  const [shift] = useAsync(
+    () => (movable ? backend.guideShift(current).catch(() => 0) : Promise.resolve(0)), [current, movable, shifts], 0
+  )
   if (!ch) return null
   const pick = async (epgKey: string | undefined) => {
     try { await backend.setGuide(versionIds(ch), epgKey) } catch (e) { toast(errMsg(e), 'error'); return }
@@ -79,6 +86,12 @@ export function GuideMatchDialog () {
     showNewGuide(ch).catch(() => undefined)
   }
   const currentOn = current && onNow[current]
+  const move = (minutes: number) => {
+    if (!current) return
+    backend.setGuideShift(current, minutes)
+      .then(() => toast(minutes ? `This guide is shown ${shiftWords(minutes).toLowerCase()}` : 'This guide is on time'))
+      .catch((e) => toast(errMsg(e), 'error'))
+  }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
       <div className="dialog" data-nav-scope>
@@ -114,6 +127,17 @@ export function GuideMatchDialog () {
             </p>
           )}
         </div>
+        {movable && (
+          <label className="gm-shift">
+            <span>
+              Times of this guide
+              <small className="muted"> Right programmes at the wrong time? Move them, for every channel that has
+                this guide.
+              </small>
+            </span>
+            <ShiftSelect value={shift} onChange={move} label="Times of this guide" />
+          </label>
+        )}
         <div className="row end gm-end">
           <button
             title="Let broadcastr match this channel to a guide by its id and name"

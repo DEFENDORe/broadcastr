@@ -190,8 +190,12 @@ export class Tuners {
         )
         return this.app.limiter.limitError(ch.sourceId, others).message
       },
-      // Someone is waiting for a stream on this source: no keeping it for later, then
-      onIdle: (tt) => { if (this.app.limiter.wanted(tt.sourceId) && this.watching(tt) === 0) this.closeTree(tt) },
+      // Someone is waiting for a stream on this source: no keeping it for later, then. (Not while the channel is
+      // being recorded: a recording is no viewer, and a lower quality that nobody watched any more closed it.)
+      onIdle: (tt) => {
+        if (!this.app.limiter.wanted(tt.sourceId) || this.watching(tt) > 0) return
+        if (this.tree(tt).every((d) => d.recordings.size === 0)) this.closeTree(tt)
+      },
       onClose: (tt) => {
         // An input that fails the moment it starts (ffmpeg missing) closes the tuner inside its constructor
         if (!this.byId.has(tt.id)) {

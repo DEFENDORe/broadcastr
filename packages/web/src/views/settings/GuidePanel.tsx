@@ -3,6 +3,7 @@
 import { useState, useRef } from 'react'
 import { FREE_GUIDES, type FreeGuide } from '@broadcastr/core/lib/freeGuides'
 import { uid } from '@broadcastr/core/lib/util'
+import { ShiftSelect, shiftWords } from '../../ui/TimeShift'
 import type { EpgSource } from '@broadcastr/core/types'
 import { toast, useApp } from '../../app/state'
 import {
@@ -144,6 +145,20 @@ export function GuideSettings () {
                   ? `${(g.channels ?? 0).toLocaleString()} of your channels · ${(g.programmes ?? 0).toLocaleString()} programmes · updated ${new Date(g.lastSync).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${g.lastImportMs ? ` · loaded in ${fmtSecs(g.lastImportMs)}` : ''}`
                   : 'Not loaded yet'}
               </div>
+              <label className="gp-shift small">
+                Times
+                <ShiftSelect
+                  value={g.shift ?? 0}
+                  label={`Times of ${g.name}`}
+                  disabled={!!imp}
+                  onChange={(shift) => void saveEpgSource({ ...g, shift })}
+                />
+                {!!g.shift && (
+                  <span className="muted">
+                    Every programme of this guide is shown {shiftWords(g.shift).toLowerCase()}.
+                  </span>
+                )}
+              </label>
               {g.status && !imp && <div className="error-text small">{g.status}</div>}
               {imp && (
                 <div className="import-progress">

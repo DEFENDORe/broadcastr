@@ -16,8 +16,11 @@ import { App, STOPPED, VERSION } from './app'
 import { DEFAULT_PORT, type ServerOptions, type ServerSettings } from './config'
 import { makeCtx, sendError, HttpError, setHttpErrorLog, pipeFile } from './http/router'
 import { Catalog } from './data/catalog'
+import { withoutLogin } from './data/mask'
 import { Parental } from './data/parental'
 import { Joins } from './data/joins'
+import { Looks } from './data/looks'
+import { GuideShifts } from './data/guideShift'
 import { Kinds } from './data/kinds'
 import { MyGroups } from './data/myGroups'
 import { Picks } from './data/picks'
@@ -81,6 +84,14 @@ const MIME: Record<string, string> = {
 }
 
 const here = () => { try { return dirname(fileURLToPath(import.meta.url)) } catch { return process.cwd() } }
+
+/**
+ * Does a request come from a page of this server? An Origin that is no address ("null": a page in a sandbox, or
+ * opened from a file) is somebody else's.
+ */
+const sameSite = (origin: string, host: string | undefined) => {
+  try { return new URL(origin).host === host } catch { return false }
+}
 
 /** The ffmpeg broadcastr ships (npm run ffmpeg): beside the server in the Docker image, in vendor/ in a checkout */
 function shippedFfmpeg (): string | undefined {
@@ -166,7 +177,12 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const workerFile = join(here(), 'import-worker.mjs')
   const catalog = new Catalog(app, workerFile)
   const joins = new Joins(app)
+  const looks = new Looks(app)
+  catalog.afterContent.add(() => looks.read())
+  const shifts = new GuideShifts(app)
+  shifts.reading = (guideId) => !!catalog.imports['epg:' + guideId]
   const queries = new Queries(app, catalog, joins)
+  queries.shifts = shifts
   const parental = new Parental(app, joins)
   queries.parental = parental
   const userdata = new UserData(app, queries)
@@ -180,7 +196,9 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const sports = new Sports(app, queries)
   const tuners = new Tuners(app)
   // (what is read of a provider's film while it plays stays on the disk for the evening: stream/filmKept.ts)
-  keepFilmsIn(join(app.paths.tmp, 'films'), () => app.settings.keepFilms)
+  if (!keepFilmsIn(join(app.paths.tmp, 'films'), () => app.settings.keepFilms)) {
+    app.log('info', "what is read of a provider's film is not kept while it plays: this disk has no files with holes")
+  }
   const vod = new Vod(app, queries)
   vod.onAppPlay = (userId, play, seconds) => userdata.appPlay(userId, play, seconds)
   const hls = new HlsSessions(app)
@@ -208,6 +226,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   catalog.afterContent.add(() => newEpisodes.soon())
   servers.afterSync = () => newEpisodes.soon()
   catalog.afterEpg.add(() => scheduler.guideRead())
+  shifts.afterShift.add(() => scheduler.guideRead())
   const images = new Images(app)
   // Your own media gets its metadata and artwork once and keeps it (Plex-style); playlists reuse it
   meta.pin = (u) => images.pin(u)
@@ -255,7 +274,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const updates = new Updates(app)
   const router = routes(app, {
     catalog, queries, userdata, meta, sports, tuners, vod, recorder, scheduler, library, servers,
-    images, outputs, parental, joins, myGroups, hls, system, devices, playLog, remotes,
+    images, outputs, parental, joins, looks, shifts, myGroups, hls, system, devices, playLog, remotes,
     backups, notifier, updates, newEpisodes,
   })
 
@@ -327,7 +346,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const server = http.createServer((req, res) => {
     // Nothing a request does may take the server down (a malformed address used to)
     handle(req, res).catch((e) => {
-      app.log('error', `request failed: ${req.method} ${req.url?.split('?')[0]}: ${e instanceof Error ? e.message : e}`)
+      const path = withoutLogin(req.url?.split('?')[0] ?? '')
+      app.log('error', `request failed: ${req.method} ${path}: ${e instanceof Error ? e.message : e}`)
       try {
         if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' })
         res.end('Bad request')
@@ -360,7 +380,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
       if (m.route.auth === 'admin' && ctx.user?.role !== 'admin') throw new HttpError(403, 'Only an admin can do that.')
       // Cross-site requests can't use the session cookie to change things
       const origin = req.headers.origin
-      if (origin && req.method !== 'GET' && req.method !== 'HEAD' && new URL(origin).host !== req.headers.host) {
+      if (origin && req.method !== 'GET' && req.method !== 'HEAD' && !sameSite(origin, req.headers.host)) {
         throw new HttpError(403, 'Cross-site request refused')
       }
       await m.route.handler(ctx)

@@ -170,3 +170,19 @@ test('one found by opening the page is new there, and no phone is told about it 
   assert.deepEqual(await fresh(admin), [])
   assert.deepEqual(await fresh(kim), [{ count: 1, season: 1, episode: 5 }])
 })
+
+test('said to be watched, an episode is that for whoever said so, and the next one is offered', { skip }, async () => {
+  const eps = (await kim('GET', `/api/series/${encodeURIComponent(show.id)}/episodes`))
+    .sort((a, b) => a.season - b.season || a.episode - b.episode)
+  const [first, second] = eps
+  await kim('POST', '/api/progress/mark', { kind: 'episode', ids: [first.id], watched: true })
+  const p = (await kim('POST', '/api/progress/lookup', { ids: [first.id] }))[first.id]
+  assert.ok(p.position / p.duration > 0.95, 'seen to its end')
+  const next = (await kim('GET', '/api/continue?kinds=episode')).find((c) => c.series?.id === show.id)
+  assert.deepEqual([next.next, next.episode.id], [true, second.id])
+  assert.deepEqual(await admin('POST', '/api/progress/lookup', { ids: [first.id] }), {}, 'and for nobody else')
+  // Not watched after all, the whole season: where anybody stopped is forgotten with it
+  await kim('POST', '/api/progress/mark', { kind: 'episode', ids: eps.map((e) => e.id), watched: false })
+  assert.deepEqual(await kim('POST', '/api/progress/lookup', { ids: eps.map((e) => e.id) }), {})
+  assert.equal((await kim('GET', '/api/continue?kinds=episode')).some((c) => c.series?.id === show.id), false)
+})

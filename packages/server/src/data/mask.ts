@@ -40,6 +40,14 @@ const PLACES = [
   /(In use by: )(?!nobody)(.+)(, for \d+ s)/,
 ]
 
+/**
+ * What an IPTV app asks for a channel or a film at has its username and password in it (api/xtream.ts):
+ * "/movie/<user>/<password>/7.mkv". Neither belongs in a log.
+ */
+const APP_LOGIN = /(^|\s)(\/(?:live|movie|series|timeshift)\/)[^/\s]+\/[^/\s]+(?=\/)/g
+/** A request's path as it may be logged (and a line of a log from before that was looked at) */
+export const withoutLogin = (path: string) => path.replace(APP_LOGIN, '$1$2<user>/<password>')
+
 /** How a title is looked up */
 export const titleKey = (t: string) => t.trim().replace(/\s+/g, ' ')
 /** Its first word, whatever stands around it: to know which titles may begin at a place in a line */
@@ -92,7 +100,7 @@ export function mask (text: string, names: Names): string {
     if (line.startsWith('== ')) return line
     // The time a line begins with stays whatever comes
     const time = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line)?.[0] ?? ''
-    let l = line.slice(time.length)
+    let l = withoutLogin(line.slice(time.length))
       .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>)]+/gi, (a) => a.startsWith('file:') ? a : '<address>')
       .replace(/([?&][\w-]+=)[^&\s]+/g, '$1<…>')
       .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')

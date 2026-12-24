@@ -72,7 +72,10 @@ export function StreamMenu ({ title, note, opts, live, when, marks, mark, tone, 
             <h2>{title}</h2>
             <p className="muted small">{note}</p>
           </div>
-          <button className="ib" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" /></button>
+          {/* (no stop for the arrows, like every dialog's X: a keyboard has Esc, a controller B) */}
+          <button className="ib" tabIndex={-1} onClick={onClose} aria-label="Close" title="Close">
+            <Icon name="close" />
+          </button>
         </div>
         <div className="stream-list">
           {opts.map((o, i) => (

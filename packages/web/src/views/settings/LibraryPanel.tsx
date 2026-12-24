@@ -463,7 +463,10 @@ function LibraryDialog ({ lib, onClose }: { lib: Partial<Library>, onClose: () =
   const [picking, setPicking] = useState<number | null>(null)
   const up = (p: Partial<Library>) => setL((x) => ({ ...x, ...p }))
   const paths = l.paths?.length ? l.paths : ['']
+  // (a second press while it is saved would make another library of the same folders)
+  const [busy, setBusy] = useState(false)
   const save = async () => {
+    setBusy(true)
     try {
       await post('/api/libraries', {
         ...l,
@@ -473,7 +476,7 @@ function LibraryDialog ({ lib, onClose }: { lib: Partial<Library>, onClose: () =
       bump(['libraries', 'sources'])
       toast('Library saved. Scanning…')
       onClose()
-    } catch (e) { toast(errMsg(e), 'error') }
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -555,7 +558,7 @@ function LibraryDialog ({ lib, onClose }: { lib: Partial<Library>, onClose: () =
           )}
           <span className="grow" />
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={save}>{lib.id ? 'Save' : 'Add & scan'}</button>
+          <button className="btn" disabled={busy} onClick={save}>{lib.id ? 'Save' : 'Add & scan'}</button>
         </div>
         {picking !== null && (
           <FolderPicker

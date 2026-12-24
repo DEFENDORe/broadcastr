@@ -509,16 +509,29 @@ export class Meta {
     }))
   }
 
-  /** Point a title at a TMDB entry (or at none): its details are fetched again from scratch */
-  async setMatch (kind: 'movie' | 'series', item: Movie | Series, tmdbId: number | null): Promise<Art> {
+  /**
+   * Point a title at a TMDB entry (or at none): its details are fetched again from scratch. `alone`: it is a
+   * title of its own from now on, apart from the copies it was listed with (two films that have one name).
+   */
+  setMatch (kind: 'movie' | 'series', item: Movie | Series, tmdbId: number | null, alone = false): Promise<Art> {
     const fresh: Art = tmdbId
       ? { id: item.id, tmdbId, manual: tmdbId }
       : { id: item.id, manual: 'none', tmdb: Date.now(), tmdbMiss: true }
+    if (alone) fresh.alone = true
+    return this.matchAnew(kind, item, fresh)
+  }
+
+  /** Forgets what was chosen by hand: it is matched by its name again, and is one title with the copies of that name */
+  matchByName (kind: 'movie' | 'series', item: Movie | Series): Promise<Art> {
+    return this.matchAnew(kind, item, { id: item.id })
+  }
+
+  private async matchAnew (kind: 'movie' | 'series', item: Movie | Series, fresh: Art): Promise<Art> {
     this.putArt(fresh)
     this.db.run('DELETE FROM tmdb WHERE id = ?', item.id)
     this.inflight.delete(`enrich:${item.id}:${this.on}`)
     this.inflight.delete('details:' + item.id)
-    const art = tmdbId && this.on ? await this.enrich(kind, item) : fresh
+    const art = fresh.manual !== 'none' && this.on ? await this.enrich(kind, item) : fresh
     // straight away (not batched like background matching): the lists show it the moment you go back
     clearTimeout(this.libArtTimer); this.libArtTimer = undefined
     this.app.changed(['art', 'matches'])
@@ -567,8 +580,13 @@ export class Meta {
     if (!this.lib || this.lib.v !== v) {
       const m = new Map<string, { id: string, kind: 'movie' | 'series', year?: string }[]>()
       const known = new Map<string, 'movie' | 'series'>()
+      // (matched by hand, it is that film whatever it is called: its name finds it for no other)
+      const byHand = new Set(this.db.all<{ id: string }>(
+        "SELECT id FROM art WHERE json_type(data, '$.manual') = 'integer' OR json_extract(data, '$.alone')"
+      ).map((r) => r.id))
       const add = (id: string, kind: 'movie' | 'series', name: string, year?: string) => {
         known.set(id, kind)
+        if (byHand.has(id)) return
         const { title, year: y } = cleanTitle(name)
         const k = kind + ':' + normTitle(title)
         const e = { id, kind, year: year || y }
