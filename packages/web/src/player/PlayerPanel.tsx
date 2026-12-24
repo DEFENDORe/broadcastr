@@ -7,7 +7,7 @@ import type { Channel } from '@broadcastr/core/types'
 import { Icon } from '../ui/Icon'
 import { useStore } from '../lib/store'
 import { copyText } from '../lib/clipboard'
-import { toast, useApp } from '../app/state'
+import { toast, useApp, useIsAdmin } from '../app/state'
 import { codecName, channelName, rateName, CODEC_LABEL, type AudioFixInfo, type MediaDetails } from './mediaInfo'
 import { player } from './controller'
 import { backend } from '../backend'
@@ -45,6 +45,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
   setPanel: (p: Panel | null) => void
   programmeDesc?: string
 }) {
+  const admin = useIsAdmin()
   const p = usePlayer((x) => ({
     item: x.item,
     quality: x.quality,
@@ -240,16 +241,16 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
               {from(v) && <span className="sp-hint">{from(v)}</span>}
             </button>
           ))}
-          {variants.length > 1 && item.channel.id !== variants[0].id && (
+          {admin && variants.length > 1 && item.channel.id !== variants[0].id && (
             <button
               className="sp-opt"
-              title="This stream plays whenever you pick this channel. Change it in Settings → Channels."
+              title="This stream plays whenever anybody picks this channel. Change it in Settings → Guide Manager."
               onClick={() => {
                 close()
                 const { id } = item.channel
                 backend.setChannels(variants.map((v) => v.id), { first: id }).then(() => {
                   void askStreams()
-                  toast('This is the channel’s default stream from now on. Change it in Settings → Channels.')
+                  toast('This is the channel’s default stream from now on. Change it in Settings → Guide Manager.')
                 }, (e) => toast(errMsg(e), 'error'))
               }}
             >

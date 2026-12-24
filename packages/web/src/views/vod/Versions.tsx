@@ -143,7 +143,7 @@ export function Versions ({ kind, item, list, onPick }: {
   // Two files of your own may be alike in everything but their names (an admin is shown those)
   const places = usePlaces(kind, list.length > 1 ? list : [])
   const ctx = useStore(detailContext, (s) => s.from)
-  // Opened from a category: its own copies first, the others greyed out ("not in My library").
+  // Opened from a category: its own copies first, the others greyed out ("not in Action").
   // (Only if this page is about a title from it: going back to an older page drops the hint.)
   const from = ctx && [item, ...list].some((v) => ctx.ids.includes(v.id)) ? ctx : null
   const inside = (v: Movie | Series) => !from || from.ids.includes(v.id)

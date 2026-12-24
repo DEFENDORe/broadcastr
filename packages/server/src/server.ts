@@ -20,6 +20,7 @@ import { withoutLogin } from './data/mask'
 import { Parental } from './data/parental'
 import { Joins } from './data/joins'
 import { Looks } from './data/looks'
+import { Lineup } from './data/lineup'
 import { setTidy } from './db/rows'
 import { GuideShifts } from './data/guideShift'
 import { Kinds } from './data/kinds'
@@ -178,10 +179,30 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const workerFile = join(here(), 'import-worker.mjs')
   const catalog = new Catalog(app, workerFile)
   const joins = new Joins(app)
+  // How the lists are made was each profile's choice and is the server's now: once, what the first admin had
+  // chosen becomes it (the rest of what was theirs moved with the database: db/schema.ts)
+  if (!app.db.kvGet<boolean>('lineupIsServers')) {
+    const admin = app.db.get<{ prefs: string | null }>(
+      "SELECT prefs FROM users WHERE role = 'admin' ORDER BY created, rowid LIMIT 1"
+    )
+    let had: Partial<Pick<ServerSettings, 'combineVariants' | 'qualityPref' | 'hideNoGuide'>> = {}
+    try { had = admin?.prefs ? JSON.parse(admin.prefs) : {} } catch { /* nothing chosen */ }
+    app.updateSettings({
+      ...(typeof had.combineVariants === 'boolean' ? { combineVariants: had.combineVariants } : {}),
+      ...(had.qualityPref === 'best' || had.qualityPref === 'hd' || had.qualityPref === 'low'
+        ? { qualityPref: had.qualityPref }
+        : {}),
+      ...(typeof had.hideNoGuide === 'boolean' ? { hideNoGuide: had.hideNoGuide } : {}),
+    })
+    app.db.kvSet('lineupIsServers', true)
+  }
   // (before any channel is made: they are shown without their provider's tag where that is asked for)
   setTidy(app.settings.tidyNames)
   app.onSettings((s, before) => {
     if (s.groupTags !== before.groupTags) app.changed(['groups'])
+    // (how the lists are made is the server's, and every list is made of it)
+    const lists = ['combineVariants', 'qualityPref', 'hideNoGuide'] as const
+    if (lists.some((k) => s[k] !== before[k])) app.changed(['channels', 'movies', 'series', 'chanPrefs'])
     if (s.tidyNames === before.tidyNames) return
     setTidy(s.tidyNames)
     app.changed(['channels'])
@@ -190,7 +211,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   catalog.afterContent.add(() => looks.read())
   const shifts = new GuideShifts(app)
   shifts.reading = (guideId) => !!catalog.imports['epg:' + guideId]
-  const queries = new Queries(app, catalog, joins)
+  const lineup = new Lineup(app)
+  const queries = new Queries(app, catalog, joins, lineup)
   queries.shifts = shifts
   const parental = new Parental(app, joins)
   queries.parental = parental
@@ -283,7 +305,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const updates = new Updates(app)
   const router = routes(app, {
     catalog, queries, userdata, meta, sports, tuners, vod, recorder, scheduler, library, servers,
-    images, outputs, parental, joins, looks, shifts, myGroups, hls, system, devices, playLog, remotes,
+    images, outputs, parental, joins, looks, lineup, shifts, myGroups, hls, system, devices, playLog, remotes,
     backups, notifier, updates, newEpisodes,
   })
 

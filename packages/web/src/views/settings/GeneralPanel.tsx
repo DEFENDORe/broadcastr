@@ -1,12 +1,13 @@
 // Settings: how the app looks, what it shows, the guide, and the app this page runs in.
 
+import { channelOrder, setChannelOrder, type ChannelOrder } from '../../data/channelOrder'
 import { setStartsLive, startsLive } from '../../app/startLive'
 import { useEffect, useState } from 'react'
 import { tvScreen, shell } from '../../shell/shell'
 import { useSticky } from '../../lib/hooks'
 import { useStore } from '../../lib/store'
 import { couchStore, chooseCouch, type CouchChoice } from '../../input/couch'
-import { useSettings } from '../../app/state'
+import { bump, useSettings } from '../../app/state'
 import { updateSettings } from '../../app/actions'
 import { lightStore, chooseLight, type LightChoice } from '../../lib/light'
 import { GuideLooks } from './GuideLooks'
@@ -50,6 +51,27 @@ function CouchRow () {
         <option value="keys">Automatic: with a controller or the keyboard</option>
         <option value="on">Always on</option>
         <option value="off">Off</option>
+      </select>
+    </Row>
+  )
+}
+
+/** A to Z, or as the lineup has them: a phone and a TV may want different ones */
+function OrderRow () {
+  const [order, setOrder] = useState(channelOrder)
+  return (
+    <Row label="Channel order" scope="device" hint="As the lineup has them (your provider’s order, or the admin’s), or by name.">
+      <select
+        value={order}
+        onChange={(e) => {
+          setChannelOrder(e.target.value as ChannelOrder)
+          setOrder(e.target.value as ChannelOrder)
+          bump(['channels'])
+        }}
+        aria-label="Order of the channels"
+      >
+        <option value="provider">The lineup’s order</option>
+        <option value="name">A to Z</option>
       </select>
     </Row>
   )
@@ -109,6 +131,7 @@ export function GeneralSettings () {
         <StartRow />
       </Group>
       <Group title="What is shown">
+        <OrderRow />
         <Row
           label="Home page"
           hint="What you were watching, your channels and what is on them, new episodes, what is coming up and today's games, on one page. Turned off, it isn't in the menu."

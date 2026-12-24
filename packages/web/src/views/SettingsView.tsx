@@ -28,7 +28,7 @@ import { PlaybackSettings } from './settings/PlaybackPanel'
 import { ScopeTag, type Scope } from './settings/parts'
 import { ServerArtwork } from './settings/ArtworkPanel'
 import { SportsSettings } from './settings/SportsPanel'
-import { ChannelsSettings } from './settings/ChannelsManager'
+import { GuideManager } from './settings/GuideManager'
 import { VersionsDialog } from './settings/VersionsDialog'
 import { ChannelLookDialog } from './settings/ChannelLookDialog'
 import { TeamsDialog } from './settings/TeamsDialog'
@@ -112,10 +112,12 @@ const GROUPS: SectionGroup[] = [
       },
       {
         id: 'channels',
-        label: 'Channels',
+        label: 'Guide Manager',
         icon: 'list',
-        blurb: 'Order, duplicates, your groups, hidden channels, guide matches',
+        blurb: 'The lineup for everybody: groups, order, names, hidden channels, guides',
+        admin: true,
         server: true,
+        scope: 'all',
       },
       {
         id: 'library',
@@ -311,7 +313,7 @@ export function SettingsView () {
           {current.id === 'profile' && <ProfilePanel />}
           {current.id === 'playback' && <PlaybackSettings />}
           {current.id === 'controls' && <ControlsHelp />}
-          {current.id === 'channels' && <ChannelsSettings />}
+          {current.id === 'channels' && <GuideManager />}
           {current.id === 'sports' && <SportsSettings />}
           {current.id === 'updates' && <UpdatePanel />}
           {current.id === 'notify' && <NotifyPanel />}

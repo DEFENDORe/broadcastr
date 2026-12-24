@@ -19,9 +19,9 @@ export interface NavState {
     | { kind: 'guideMatch' }
     | { kind: 'versions', id: string }
     | { kind: 'channelLook', id: string }
-    | { kind: 'arrange', of: ItemKind, list?: string }
+    | { kind: 'arrange', list: string, name: string }
     | { kind: 'teams', league: string }
-    | { kind: 'myGroups', of: ItemKind }
+    | { kind: 'myGroups', of: ItemKind, edit?: string }
     | { kind: 'putInGroups', of: ItemKind, ids: string[], name: string }
     | { kind: 'remote' }
     | null
@@ -64,7 +64,7 @@ export function replaceView (view: View) {
 }
 /**
  * Where a title's page was opened from: the copies of it that are in that category (others show
- * greyed out on the page, "not in My library"). Null: opened from search, Continue watching and so on.
+ * greyed out on the page, "not in Action"). Null: opened from search, Continue watching and so on.
  */
 export const detailContext = createStore<{ from: { ids: string[], name: string } | null }>({ from: null })
 export const openDetail = (kind: 'series' | 'movie', id: string, from?: { ids: string[], name: string }) => {

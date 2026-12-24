@@ -1,7 +1,7 @@
 // broadcastr as an Xtream Codes provider, for IPTV apps (TiviMate, IPTV Smarters, Kodi's add-ons…):
 // /player_api.php, /get.php, /xmltv.php, /live|movie|series/<user>/<pass>/<id>.<ext>
 
-import { isCategoryKey } from '@broadcastr/core/prefs'
+import { isCategoryKey, MY_GROUP } from '@broadcastr/core/prefs'
 import type { Channel, ItemKind, Movie, Series, User } from '@broadcastr/core/types'
 import type { App } from '../app'
 import type { Viewer } from '../data/queries'
@@ -96,6 +96,20 @@ export class XtreamApi {
 
   /** Categories are numbers too */
   private category (key: string) { return this.out.num('cat:' + key) }
+
+  /**
+   * The categories something is in, for a list of them: the one that was asked for if it is a group an admin
+   * made, else its provider's, and every group of an admin's it is in besides (apps that know `category_ids`
+   * list it in each)
+   */
+  private categoriesOf (kind: ItemKind, asked: string | undefined) {
+    const made = this.s.queries.customGroupsOf(kind)
+    return (ids: string[], own: string) => {
+      const custom = [...new Set(ids.flatMap((id) => made.get(id) ?? []))].map((k) => this.category(k))
+      const first = asked?.startsWith(MY_GROUP) ? this.category(asked) : this.category(own)
+      return { category_id: String(first), category_ids: [...new Set([first, this.category(own), ...custom])] }
+    }
+  }
   private categoryAsked (ctx: Ctx) {
     const n = ctx.query.get('category_id')
     return n ? this.out.idOf(Number(n))?.slice(4) : undefined
@@ -137,7 +151,9 @@ export class XtreamApi {
   }
 
   private categories ({ ctx, viewer }: Request, kind: ItemKind) {
-    const groups = this.s.queries.groupsFor(viewer, kind, true).filter((g) => isCategoryKey(g.key) && !g.locked)
+    // (the groups an admin made come first, as in the group lists: they are categories like any other here)
+    const groups = this.s.queries.groupsFor(viewer, kind, true).filter((g) =>
+      !g.locked && !g.heading && !g.action && (isCategoryKey(g.key) || g.key.startsWith(MY_GROUP)))
     return ctx.json(groups.map((g) => ({
       category_id: String(this.category(g.key)),
       category_name: g.sourceName ? `${g.name} (${g.sourceName})` : g.name,
@@ -156,6 +172,7 @@ export class XtreamApi {
       if (g === undefined) { g = this.s.queries.groupKeyOf(c); groupKeys.set(k, g) }
       return g
     }
+    const cats = this.categoriesOf('live', key)
     return ctx.json(list.map((c, i) => ({
       num: c.num ?? i + 1,
       name: c.name,
@@ -164,7 +181,7 @@ export class XtreamApi {
       stream_icon: c.logo ?? '',
       epg_channel_id: `bcr${this.out.num(c.id)}`,
       added: '0',
-      category_id: String(this.category(groupOf(c))),
+      ...cats([c.id, ...(c.variants?.map((v) => v.id) ?? [])], groupOf(c) ?? ''),
       custom_sid: '',
       tv_archive: 0,
       direct_source: '',
@@ -176,6 +193,7 @@ export class XtreamApi {
     const key = this.categoryAsked(ctx)
     const list = open(await this.s.queries.vodFor(viewer, 'movie', key ?? 'all')) as Movie[]
     this.out.numberAll(list.map((m) => m.id))
+    const cats = this.categoriesOf('movie', key)
     return ctx.json(list.map((m, i) => ({
       num: i + 1,
       name: m.name,
@@ -185,7 +203,7 @@ export class XtreamApi {
       rating: m.rating ?? '',
       rating_5based: m.rating ? Number(m.rating) / 2 : 0,
       added: String(Math.floor((m.added ?? 0) / 1000)),
-      category_id: String(this.category(`${m.sourceId}:movie:${m.group}`)),
+      ...cats([m.id], `${m.sourceId}:movie:${m.group}`),
       container_extension: m.ext || 'mp4',
       custom_sid: '',
       direct_source: '',
@@ -228,6 +246,7 @@ export class XtreamApi {
     const key = this.categoryAsked(ctx)
     const list = open(await this.s.queries.vodFor(viewer, 'series', key ?? 'all')) as Series[]
     this.out.numberAll(list.map((x) => x.id))
+    const cats = this.categoriesOf('series', key)
     return ctx.json(list.map((x, i) => {
       const a = this.s.meta.art(x.id)
       return {
@@ -246,7 +265,7 @@ export class XtreamApi {
         backdrop_path: a?.backdrop ? [a.backdrop] : [],
         youtube_trailer: '',
         episode_run_time: '',
-        category_id: String(this.category(`${x.sourceId}:series:${x.group}`)),
+        ...cats([x.id], `${x.sourceId}:series:${x.group}`),
       }
     }))
   }

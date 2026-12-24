@@ -11,7 +11,7 @@ const CHANNEL_LIST_SETTINGS: (keyof Settings)[] = [
   'combineVariants', 'qualityPref', 'hideNoGuide', 'showHidden', 'hideAdult',
 ]
 const SPORTS_SETTINGS: (keyof Settings)[] = ['sportsLeagues', 'sportsScores', 'sportsEnabled']
-const VOD_LIST_SETTINGS: (keyof Settings)[] = ['combineVariants', 'qualityPref', 'lang', 'libraryGroups', 'showPicks']
+const VOD_LIST_SETTINGS: (keyof Settings)[] = ['combineVariants', 'qualityPref', 'lang', 'showPicks']
 
 export async function updateSettings (patch: Partial<Settings>) {
   const before = settingsStore.get()

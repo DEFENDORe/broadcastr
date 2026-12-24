@@ -54,7 +54,7 @@ function namesOf (app: App): Names {
   const add = (t: unknown) => { if (typeof t === 'string' && t.trim()) titles.add(titleKey(t)) }
   for (const [table, column] of [
     ['channels', 'name'], ['movies', 'name'], ['series', 'name'], ['episodes', 'title'], ['groups', 'name'],
-    ['my_groups', 'name'], ['plays', 'title'], ['plays', 'sub'], ['progress', 'title'],
+    ['guide_groups', 'name'], ['plays', 'title'], ['plays', 'sub'], ['progress', 'title'],
   ]) for (const r of db.all<{ t: string }>(`SELECT DISTINCT ${column} AS t FROM ${table}`)) add(r.t)
   for (const table of ['recordings', 'schedules', 'series_rules']) {
     for (const r of db.all<{ data: string }>(`SELECT data FROM ${table}`)) {

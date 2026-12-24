@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSticky } from '../lib/hooks'
+import { useIsAdmin } from '../app/state'
 import { ALL_OF } from '@broadcastr/core/prefs'
 import { Icon } from './Icon'
 import { LOCKED_TIP } from './tips'
@@ -25,12 +26,25 @@ export interface GroupEntry {
   locked?: boolean
   /** A section title in the list ("Your library"), not a category */
   heading?: boolean
+  /** A provider's group an admin left out of the lineup (only the Guide Manager is told of those) */
+  hidden?: boolean
   /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
   sub?: boolean
-  /** An IPTV category the user added to My library */
-  inLibrary?: boolean
   /** Not a group but something to do in the list ("Edit groups…") */
   action?: boolean
+}
+
+/**
+ * The list as somebody is to see it: what there is to do in it (the way to the Guide Manager) is an admin's, and a
+ * heading with nothing under it is left out
+ */
+function listedFor (groups: GroupEntry[], admin: boolean): GroupEntry[] {
+  const kept = admin ? groups : groups.filter((g) => !g.action)
+  return kept.filter((g, i) => {
+    if (!g.heading) return true
+    const next = kept.slice(i + 1).find((x) => !(x.heading && x.sub && !g.sub))
+    return !!next && !next.heading
+  })
 }
 
 /** How high a group is with a mouse (px) */
@@ -61,8 +75,10 @@ interface Props {
 }
 
 export const GroupPanel = memo(function GroupPanel (
-  { groups, selected, onSelect, title, open, onClose, sought = 0, soughtKey, onAction, loading }: Props
+  { groups: all, selected, onSelect, title, open, onClose, sought = 0, soughtKey, onAction, loading }: Props
 ) {
+  const admin = useIsAdmin()
+  const groups = useMemo(() => listedFor(all, admin), [all, admin])
   const [q, setQ] = useState('')
   // The headings whose groups are folded away: kept on the device, for each list by itself
   const [folded, setFolded] = useSticky<string[]>(`groups.folded.${title}`, [], true)
@@ -246,14 +262,6 @@ export const GroupPanel = memo(function GroupPanel (
                   {g.locked && <span className="lock-badge" title={LOCKED_TIP}><Icon name="lock" size={11} /></span>}
                   {/* (a provider's "All from …" is under its name here, which says the rest) */}
                   {!searching && g.key.startsWith(ALL_OF) ? 'All' : g.name}
-                  {g.inLibrary && (
-                    <span
-                      className="lib-badge"
-                      title="From your own library (folders on the server, or a Plex, Jellyfin or Emby server), not from a provider"
-                    >
-                      <Icon name="library" size={11} />
-                    </span>
-                  )}
                   {searching && g.sourceName && <small className="group-src">{g.sourceName}</small>}
                 </span>
                 {g.count !== undefined && <span className="group-count">{g.count.toLocaleString()}</span>}

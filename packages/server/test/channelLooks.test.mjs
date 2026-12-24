@@ -209,7 +209,7 @@ test('lists in an order of one’s own: the channels of a group, Favourites, and
   await call('/api/order', { list: 'groups:live', ids: [...keys].reverse() })
   assert.deepEqual((await groups()).map((x) => x.name), [...had].reverse())
   // (the list has the way to it, which other apps are not offered as a category)
-  assert.ok((await call('/api/groups?kind=live')).some((x) => x.action && x.key === 'my:arrange'))
+  assert.ok((await call('/api/groups?kind=live')).some((x) => x.action && x.key === 'my:manage'))
 
   // Back to the provider's: a list by itself, or all the lists of channels at once
   await call('/api/order', { list: 'groups:live', ids: [] })
@@ -258,4 +258,64 @@ test('groups tagged alike are listed together under their tag, and other apps ge
   assert.equal(now.find((x) => x.name === 'MIX').sourceName, 'US')
   await call('/api/admin/settings', { groupTags: false }, 'PATCH')
   assert.deepEqual(await listed(), ['US| NEWS', 'US| MIX', 'US| KIDS', 'UK| NEWS'])
+})
+
+test('the lineup is the server’s: an admin sets it up, everybody has it, and only Favourites are a profile’s', async () => {
+  const admin = cookie
+  const made = await call('/api/users', { name: 'Guest' })
+  cookie = ''
+  await call('/api/login', { userId: made.id, pin: '1234' })
+  const guest = cookie
+  const as = async (who, what) => {
+    const was = cookie
+    cookie = who
+    try { return await what() } finally { cookie = was }
+  }
+  cookie = admin
+  const groups = async () => (await call('/api/groups?kind=live')).filter((x) => x.key.includes(':live:'))
+  const key = async (name) => (await call('/api/manage/groups?kind=live')).find((x) => x.name === name).key
+  const [mix, kids] = [await key('US| MIX'), await key('US| KIDS')]
+  const id = async (name) => (await rowOf(name)).id
+  const [a, b, c] = [await id('US| ALPHA HD'), await id('US| BRAVO HD'), await id('US| CHARLIE HD')]
+
+  // An admin leaves a channel and a group out, and puts a group and its channels first
+  await call('/api/manage/channels', { ids: [a], hidden: true })
+  await call('/api/manage/group', { id: kids, hidden: true })
+  await call('/api/order', { list: mix, ids: [c, b] })
+  await call('/api/order', { list: 'groups:live', ids: [mix] })
+  for (const who of [admin, guest]) {
+    await as(who, async () => {
+      const all = await names()
+      assert.deepEqual(all.slice(0, 2), ['US| CHARLIE HD', 'US| BRAVO HD'], 'every channel: group by group, in order')
+      assert.ok(!all.includes('US| ALPHA HD') && !all.includes('US| KIDS ONE HD'))
+      assert.deepEqual((await groups()).map((x) => x.name), ['US| MIX', 'US| NEWS', 'UK| NEWS'])
+      assert.deepEqual((await call('/api/search?q=kids%20one')).channels, [])
+    })
+  }
+  // (the Guide Manager still lists what was left out, to bring it back)
+  assert.equal((await call('/api/manage/groups?kind=live')).find((x) => x.key === kids).hidden, true)
+
+  // Nobody else changes it
+  await as(guest, async () => {
+    for (const [path, body] of [
+      ['/api/manage/channels', { ids: [a], hidden: false }],
+      ['/api/manage/group', { id: kids, hidden: false }],
+      ['/api/order', { list: mix, ids: [b, c] }],
+      ['/api/mygroups', { kind: 'live', name: 'Mine' }],
+      ['/api/chanprefs/reset', { what: 'hidden' }],
+    ]) assert.match((await call(path, body)).error, /admin/i, path)
+    assert.match((await call('/api/manage/groups?kind=live')).error, /admin/i)
+    // … but their Favourites, and the order of those, are their own
+    for (const x of [b, c]) await call('/api/favorites/toggle', { itemId: x, kind: 'live' })
+    assert.deepEqual(await call('/api/order', { list: 'fav', ids: [c, b] }), { ok: true })
+    assert.deepEqual(await names('fav'), ['US| CHARLIE HD', 'US| BRAVO HD'])
+    await call('/api/order', { list: 'fav', ids: [b, c] })
+    assert.deepEqual(await names('fav'), ['US| BRAVO HD', 'US| CHARLIE HD'])
+  })
+  assert.ok(!(await names('fav')).includes('US| CHARLIE HD') || (await names('fav'))[0] !== 'US| CHARLIE HD')
+
+  // Everything back
+  for (const what of ['hidden', 'groups', 'order']) await call('/api/chanprefs/reset', { what })
+  assert.deepEqual((await groups()).map((x) => x.name), ['US| NEWS', 'US| MIX', 'US| KIDS', 'UK| NEWS'])
+  assert.ok((await names()).includes('US| ALPHA HD'))
 })

@@ -1,15 +1,13 @@
-// Settings → Channels: how channels are listed, and every channel in one list, to see and change what was chosen
-// for it: whether it is hidden, which guide it has, which of its streams (HD, FHD …) plays by default, and
-// which channels it is made of, by their names or by hand. Searching finds any channel, so the same list is
-// where such a choice is made for one that hasn't got one yet.
+// The Guide Manager's channels: every channel in one list, to see and change what was chosen for it: its name and
+// picture, whether it is hidden, which guide it has, which of its streams (HD, FHD …) plays by default, and which
+// channels it is made of, by their names or by hand. Searching finds any channel, so the same list is where such
+// a choice is made for one that hasn't got one yet. All of it is the server's: for everybody, and for other apps.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Channel, ItemKind, ManagedChannel, ManagedChannels, ManagedFilter } from '@broadcastr/core/types'
-import type { MyGroup } from '@broadcastr/core/prefs'
+import type { Channel, ManagedChannel, ManagedChannels, ManagedFilter } from '@broadcastr/core/types'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { useIsAdmin, useSettings, toast } from '../../app/state'
-import { updateSettings } from '../../app/actions'
 import { openDialog } from '../../app/nav'
 import { backend } from '../../backend'
 import { Logo } from '../../ui/Logo'
@@ -18,9 +16,7 @@ import { shiftWords } from '../../ui/TimeShift'
 import { SearchField } from '../../ui/SearchField'
 import { ask } from '../../ui/ask'
 import { programmeStore } from '../programme/store'
-import { channelOrder, setChannelOrder, type ChannelOrder } from '../../data/channelOrder'
-import { Group, Pick, Row, Toggle } from './parts'
-import { useServerSettings } from './ServerPanel'
+import { Pick, Toggle } from './parts'
 
 /** So many at a time, and so many at most: a list of thousands is searched, not scrolled */
 const STEP = 60
@@ -49,6 +45,7 @@ const RESET: Partial<Record<ManagedFilter, { ask: string, yes: string, button: s
     ask: 'Let the “Default stream” setting pick which stream plays, for every channel?',
     yes: 'Back to automatic',
     button: 'All back to automatic',
+    admin: true,
   },
   look: {
     ask: 'Give every channel the name and the picture your provider has for it again?',
@@ -70,150 +67,6 @@ const EMPTY: Record<ManagedFilter, string> = {
   version: 'No channel has a custom default stream. Search for one under All to choose which of its streams plays.',
   joined: 'No channel has more than one stream. Search for one under All and open its streams to merge another into it.',
   look: 'Every channel has the name and the picture your provider gave it. Search for one under All and pick its name to change them.',
-}
-
-/** How channels are listed everywhere: in the guide, the channel list, and over the picture */
-function ListOptions () {
-  const s = useSettings((x) => x)
-  const [order, setOrder] = useState(channelOrder)
-  const admin = useIsAdmin()
-  return (
-    <Group title="Channel lists" scope="you">
-      <Row label="Channel order" scope="device" hint="Your provider’s own order, or by name.">
-        <select
-          value={order}
-          onChange={(e) => {
-            setChannelOrder(e.target.value as ChannelOrder)
-            setOrder(e.target.value as ChannelOrder)
-          }}
-          aria-label="Order of the channels"
-        >
-          <option value="provider">Provider’s order</option>
-          <option value="name">A to Z</option>
-        </select>
-      </Row>
-      <Row
-        label="Combine duplicates"
-        hint="The HD, FHD and SD streams of a channel, and the same movie or show from several sources, appear once."
-      >
-        <Toggle
-          label="Combine duplicates"
-          checked={s.combineVariants}
-          onChange={(v) => updateSettings({ combineVariants: v })}
-        />
-      </Row>
-      {s.combineVariants && (
-        <Row
-          label="Default stream"
-          hint="Which one plays when you press Play. Your own copy of a movie or show always comes first. The others stay one click away. A channel can have a default of its own, below."
-        >
-          <select
-            value={s.qualityPref}
-            onChange={(e) => updateSettings({ qualityPref: e.target.value as 'best' | 'hd' | 'low' })}
-            aria-label="Default stream"
-          >
-            <option value="hd">HD / Full HD (skip 4K)</option>
-            <option value="best">Best quality (4K first)</option>
-            <option value="low">Lowest (saves data)</option>
-          </select>
-        </Row>
-      )}
-      <Row
-        label="Your order"
-        hint="Put the groups, or the channels of a group, in an order of your own. Movies and Series have theirs in their group lists."
-      >
-        <Pick title="Arrange the groups of Live TV, or the channels in one" onClick={() => openDialog({ kind: 'arrange', of: 'live' })}>
-          Arrange…
-        </Pick>
-      </Row>
-      {admin && <TidyRow />}
-      {admin && <GroupTagsRow />}
-      <Row label="Hide channels without a guide">
-        <Toggle
-          label="Hide channels without a guide"
-          checked={s.hideNoGuide}
-          onChange={(v) => updateSettings({ hideNoGuide: v })}
-        />
-      </Row>
-      <Row
-        label="Show hidden channels"
-        hint="Channels you've hidden stay in the lists, greyed out."
-      >
-        <Toggle
-          label="Show hidden channels"
-          checked={s.showHidden}
-          onChange={(v) => updateSettings({ showHidden: v })}
-        />
-      </Row>
-    </Group>
-  )
-}
-
-/** Names without the provider's tag: for everybody, so an admin's (the server's settings are theirs to read) */
-function TidyRow () {
-  const { s, save } = useServerSettings()
-  return (
-    <Row
-      label="Short channel names"
-      scope="all"
-      hint="Leaves out the tag a provider puts in front of a name: “US| News One” is listed as “News One”. The group still says where a channel is from, and a name you gave a channel yourself stays."
-    >
-      <Toggle label="Short channel names" checked={!!s?.tidyNames} onChange={(v) => void save({ tidyNames: v })} />
-    </Row>
-  )
-}
-
-/** … and the same tags on groups: those that share one are listed together under it */
-function GroupTagsRow () {
-  const { s, save } = useServerSettings()
-  return (
-    <Row
-      label="Groups by their tag"
-      scope="all"
-      hint="Groups your provider tagged alike are listed together: “US| News” and “US| Sports” become News and Sports under a heading US, which folds away. In Live TV, Movies and Series."
-    >
-      <Toggle label="Groups by their tag" checked={!!s?.groupTags} onChange={(v) => void save({ groupTags: v })} />
-    </Row>
-  )
-}
-
-/** The dialog that picks a guide wants the channel as the guide has it: with its versions, which share one */
-/** Somebody's own groups, by what they are of: where they are listed if there are none yet */
-const KINDS_OF: [ItemKind, string, string][] = [
-  ['live', 'Groups of channels', 'Put channels together yourself. Your groups are listed above your provider’s in Live TV.'],
-  ['movie', 'Groups of movies', 'Listed above the categories in Movies.'],
-  ['series', 'Groups of shows', 'Listed above the categories in Series.'],
-]
-
-/**
- * The groups somebody made themselves, and the way into the dialog that makes and edits them (the same one as
- * "Edit groups…" in the group lists). Those of movies and shows are here too: this is where groups are kept.
- */
-function YourGroups () {
-  const version = useDataVersion('mygroups', 'channels', 'movies', 'series')
-  const [groups] = useAsync(
-    () => Promise.all(KINDS_OF.map(([kind]) => backend.myGroups(kind).catch(() => [] as MyGroup[]))),
-    [version],
-    KINDS_OF.map(() => [] as MyGroup[])
-  )
-  return (
-    <Group title="Your groups" scope="you">
-      {KINDS_OF.map(([kind, label, hint], i) => {
-        const mine = groups[i] ?? []
-        return (
-          <Row key={kind} label={label} hint={mine.length ? mine.map((g) => g.name).join(', ') : hint}>
-            <Pick
-              none={!mine.length}
-              title="Make a group, rename one, or change what is in it"
-              onClick={() => openDialog({ kind: 'myGroups', of: kind })}
-            >
-              {mine.length ? `${mine.length} ${mine.length === 1 ? 'group' : 'groups'}` : 'None yet'}
-            </Pick>
-          </Row>
-        )
-      })}
-    </Group>
-  )
 }
 
 async function chooseGuide (c: ManagedChannel) {
@@ -302,7 +155,7 @@ function ChannelRow ({ c, admin, combined }: { c: ManagedChannel, admin: boolean
   )
 }
 
-function EachChannel () {
+export function EachChannel () {
   const admin = useIsAdmin()
   const combined = useSettings((s) => s.combineVariants)
   const version = useDataVersion('chanPrefs', 'pins', 'channels', 'epg', 'sources')
@@ -340,9 +193,9 @@ function EachChannel () {
     <section className="card-section cm">
       <div className="section-head"><h3>Each channel</h3></div>
       <p className="muted small cm-about">
-        Find a channel to hide it or bring it back{admin ? ', give it another name, picture or guide' : ''}
-        {combined ? `, choose which of its streams plays by default${admin ? ', take one out, or merge the same channel under another name in' : ''}` : ''}.
-        What you hide and which stream plays is for your profile{admin ? '; a name, a guide or a merge is for everybody' : ''}.
+        Find a channel to hide it or bring it back, or give it another name, picture or guide
+        {combined ? ', choose which of its streams plays by default, take one out, or merge the same channel under another name in' : ''}.
+        All of it is for everybody, and for the apps that get their channels from this server.
       </p>
       <div className="cm-top">
         <SearchField value={typed} onChange={setTyped} placeholder="Search channels" label="Search channels" />
@@ -386,8 +239,4 @@ function EachChannel () {
       </div>
     </section>
   )
-}
-
-export function ChannelsSettings () {
-  return <><ListOptions /><YourGroups /><EachChannel /></>
 }

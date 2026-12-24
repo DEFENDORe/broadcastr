@@ -1,6 +1,7 @@
 // Playlists (M3U) and guides (XMLTV) for other apps.
 
 import type { Channel, Movie, Programme, User } from '@broadcastr/core/types'
+import { MY_GROUP } from '@broadcastr/core/prefs'
 import { drained, type Ctx } from '../http/router'
 import type { Outputs, OutputServices } from './outputs'
 import { attr, oneLine, open, xmlEsc, xmltvTime } from './format'
@@ -18,13 +19,23 @@ export class Lists {
     const out = [
       `#EXTM3U url-tvg="${base}/xmltv.php?username=${u}&password=${pw}" x-tvg-url="${base}/xmltv.php?username=${u}&password=${pw}"`,
     ]
-    for (const c of list) {
+    const line = (c: Channel, group: string) => {
       const n = this.out.num(c.id)
       out.push(
-        `#EXTINF:-1 tvg-id="bcr${n}" tvg-chno="${c.num ?? n}" tvg-name="${attr(c.name)}" tvg-logo="${attr(c.logo)}" group-title="${attr(c.group)}",${oneLine(c.name)}`,
+        `#EXTINF:-1 tvg-id="bcr${n}" tvg-chno="${c.num ?? n}" tvg-name="${attr(c.name)}" tvg-logo="${attr(c.logo)}" group-title="${attr(group)}",${oneLine(c.name)}`,
         `${base}/live/${u}/${pw}/${n}.ts`
       )
     }
+    // The groups an admin made come first, as in the group lists: a playlist has a channel once for each group
+    // it is in, and what plays is the same channel
+    const have = new Set(list.map((c) => c.id))
+    for (const g of this.s.queries.groupsFor(viewer, 'live', true)) {
+      if (!g.key.startsWith(MY_GROUP) || g.action || g.heading) continue
+      for (const c of open(await this.s.queries.channelsFor(viewer, g.key))) {
+        if (have.has(c.id)) line(c, g.name)
+      }
+    }
+    for (const c of list) line(c, c.group)
     if (withVod && ctx.query.get('output') !== 'live') {
       const movies = open(await this.s.queries.vodFor(viewer, 'movie', 'all')) as Movie[]
       this.out.numberAll(movies.map((m) => m.id))

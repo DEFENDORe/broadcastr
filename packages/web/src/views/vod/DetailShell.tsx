@@ -9,6 +9,7 @@ import { goBack, openDialog } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
 import { Poster } from '../../ui/Logo'
 import { useDataVersion } from '../../lib/hooks'
+import { useIsAdmin } from '../../app/state'
 import { backend } from '../../backend'
 import { toggleFavorite } from '../../data/queries'
 import { drivenOf, useRemotes } from '../../app/remotes'
@@ -110,10 +111,12 @@ export function GroupsButton ({ id, ids, kind, name }: {
   kind: 'movie' | 'series'
   name: string
 }) {
+  // (the groups are the server's: an admin's to change)
+  if (!useIsAdmin()) return null
   return (
     <button
       className="btn ghost"
-      title="Put this in one of your own groups, or take it out"
+      title="Put this in a custom group, or take it out: for everybody"
       onClick={() => openDialog({ kind: 'putInGroups', of: kind, ids: [id, ...ids.filter((x) => x !== id)], name })}
     >
       <Icon name="folder" size={16} />Groups

@@ -190,12 +190,14 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
             {place >= 0 && place < favIds!.length - 1 && (
               <Line icon="down" name="Move down in Favourites" run={() => shift(1)} />
             )}
-            <Line
-              icon="folder"
-              name="Groups"
-              hint="Your own groups this channel is in"
-              run={() => openDialog({ kind: 'putInGroups', of: 'live', ids: versionIds(ch), name: ch.name })}
-            />
+            {admin && (
+              <Line
+                icon="folder"
+                name="Groups"
+                hint="The custom groups this channel is in"
+                run={() => openDialog({ kind: 'putInGroups', of: 'live', ids: versionIds(ch), name: ch.name })}
+              />
+            )}
             {admin && (
               <Line
                 icon="link"
@@ -215,13 +217,15 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
                 run={() => toggleLock({ kind: 'channel', id: ch.id, name: ch.name, locked: !!ch.locked })}
               />
             )}
-            <Line
-              icon="hide"
-              name="Hide channel"
-              on={state.hidden}
-              hint={state.hidden ? 'Choose again to bring it back' : 'Take it out of the guide'}
-              run={a.hide}
-            />
+            {admin && (
+              <Line
+                icon="hide"
+                name="Hide channel"
+                on={state.hidden}
+                hint={state.hidden ? 'Choose again to bring it back' : 'Take it out of the guide, for everybody'}
+                run={a.hide}
+              />
+            )}
           </Lines>
         </div>
         <div className="pad-hints" aria-hidden="true">

@@ -50,6 +50,12 @@ export interface ServerSettings {
   /** Transcodes allowed at once (0 = no limit) */
   maxTranscodes: number
   /** Channels are shown without the tag their provider put in front of their names ("US| …": core tidyName.ts) */
+  /** The HD, FHD and SD streams of a channel, and the same title from several sources, are listed once */
+  combineVariants: boolean
+  /** Which of them plays first: best quality, HD (skip 4K), or lowest */
+  qualityPref: 'best' | 'hd' | 'low'
+  /** Channels no guide has anything for are left out of the lists */
+  hideNoGuide: boolean
   tidyNames: boolean
   /** Groups a provider tagged alike ("US| NEWS", "US| SPORTS") are listed together under their tag */
   groupTags: boolean
@@ -108,6 +114,9 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   hwaccel: 'none',
   vaapiDevice: '/dev/dri/renderD128',
   maxTranscodes: 2,
+  combineVariants: true,
+  qualityPref: 'hd',
+  hideNoGuide: false,
   tidyNames: false,
   groupTags: false,
   keepFilms: true,

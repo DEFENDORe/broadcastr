@@ -49,8 +49,6 @@ export interface UserPrefs {
   subtitles: 'off' | 'foreign' | 'on'
   /** The language to read them in ('': the preferred one) */
   subLang: string
-  /** IPTV movie and series categories the user added to My library (group ids) */
-  libraryGroups: string[]
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -80,7 +78,6 @@ export const DEFAULT_PREFS: UserPrefs = {
   audioLang: '',
   subtitles: 'off',
   subLang: '',
-  libraryGroups: [],
 }
 
 export interface GroupEntry {
@@ -93,10 +90,10 @@ export interface GroupEntry {
   locked?: boolean
   /** A section title in the list ("Your library"), not a category */
   heading?: boolean
+  /** A provider's group an admin left out of the lineup (only the Guide Manager is told of those) */
+  hidden?: boolean
   /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
   sub?: boolean
-  /** An IPTV category the user added to My library */
-  inLibrary?: boolean
   /** Not a group but something to do in the list ("Edit groups…"): it opens something */
   action?: boolean
 }
@@ -118,13 +115,13 @@ export interface MyGroupItems {
   items: { id: string, name: string, picture?: string, about?: string }[]
 }
 
-const MADE_LISTS = new Set(['fav', 'new', 'recent', 'mine', 'all', 'continue', PICKS])
+const MADE_LISTS = new Set(['fav', 'new', 'recent', 'all', 'continue', PICKS])
 
 /**
  * Is this key one of a source's own categories? The rest of a group list is made up by
  * broadcastr or by the viewer: favourites, recently watched, everything, "All from this provider", somebody's
  * own groups, section titles.
- * Only a real category can be locked, added to My library or offered to other apps.
+ * Only a real category can be locked or offered to other apps.
  */
 export const isCategoryKey = (key: string) =>
   !MADE_LISTS.has(key) && !key.startsWith('h:') && !key.startsWith(ALL_OF) && !key.startsWith(MY_GROUP)

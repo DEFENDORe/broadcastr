@@ -61,7 +61,10 @@ function hear (backend: Backend, data: string) {
       const t: string[] = m.tables
       if (t.includes('sources')) void backend.refreshSources()
       if (t.includes('epg')) void backend.refreshEpgSources()
-      if (t.includes('serverSettings')) void backend.refreshTmdb()
+      if (t.includes('serverSettings')) {
+        void backend.refreshTmdb()
+        void backend.refreshLineup().catch(() => undefined)
+      }
       bump(t)
       break
     }

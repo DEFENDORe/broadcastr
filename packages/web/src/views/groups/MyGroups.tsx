@@ -186,12 +186,12 @@ function EditGroup ({ id, onBack }: { id: string, onBack: () => void }) {
   )
 }
 
-/** Your groups of one kind: making one, and opening one to edit it */
-export function MyGroupsDialog ({ of }: { of: ItemKind }) {
+/** The custom groups of one kind: making one, and opening one to edit it (`edit`: that one from the start) */
+export function MyGroupsDialog ({ of, edit: first }: { of: ItemKind, edit?: string }) {
   const version = useDataVersion('mygroups', 'channels', 'movies', 'series')
   const [groups] = useAsync(() => backend.myGroups(of).catch(() => []), [of, version], [] as MyGroup[])
   // The one being edited: a view of this dialog, so that Done and Back close it from either
-  const [edit, setEdit] = useState<string>()
+  const [edit, setEdit] = useState(first)
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
       <div className="dialog vd mg" data-nav-scope>
@@ -200,10 +200,10 @@ export function MyGroupsDialog ({ of }: { of: ItemKind }) {
           ? <EditGroup id={edit} onBack={() => setEdit(undefined)} />
           : (
             <>
-              <h2>Your groups of {WHAT[of][1]}</h2>
+              <h2>Custom groups of {WHAT[of][1]}</h2>
               <p className="muted small">
-                Groups you put together yourself. They are listed above your provider’s, for your profile, on every
-                device.
+                Groups put together by hand. They are listed above your provider’s, for everybody, and the apps that
+                get their channels from this server have them too.
               </p>
               <div className="vd-list mg-items">
                 {groups.map((g) => (
@@ -245,7 +245,7 @@ export function PutInGroupsDialog ({ of, ids, name }: { of: ItemKind, ids: strin
         <CloseX onClose={closeDialog} />
         <h2>Groups for {name}</h2>
         <p className="muted small">
-          {groups.length ? 'Turn on the groups it belongs in, or make a new one for it.' : 'You have no groups yet. Name one to put it in.'}
+          {groups.length ? 'Turn on the custom groups it belongs in, or make a new one for it. They are for everybody.' : 'There are no custom groups yet. Name one to put it in.'}
         </p>
         <div className="mg-switches">
           {groups.map((g) => (

@@ -49,7 +49,6 @@ const listKey = (...parts: unknown[]) => {
     s.hideAdult,
     s.lang,
     s.showPicks,
-    s.libraryGroups.join(','),
     enabledSourceIds().join(','),
   ].join('|')
 }

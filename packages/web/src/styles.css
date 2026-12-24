@@ -1679,9 +1679,6 @@ button.vers-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(
   /* beside the poster (not pushed down below it) */
   .detail-body > .vers { clear: none; display: flow-root; padding-top: 0; }
 }
-.lib-badge { display: inline-flex; margin-left: 6px; color: var(--accent); vertical-align: -1px; }
-.lib-toggle.on { color: var(--accent); }
-@media (max-width: 700px) { .lib-toggle-text { display: none; } .lib-toggle { padding-inline: 10px; } }
 
 /* ---------- Versions: thinner rows on wide screens; five at most, then the list scrolls ---------- */
 .vers-list { --vers-row: 70px; max-height: calc(5 * var(--vers-row) + 4 * 6px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
@@ -2051,7 +2048,7 @@ html.couch .g-prog-sub { font-size: 13px; }
 /* -- toolbars: what you are looking at, and the one or two things worth changing from a couch */
 html.couch .toolbar { min-height: 54px; padding: 6px 24px 6px 18px; }
 html.couch .toolbar-title { font-size: 20px; }
-html.couch .toolbar :is(.sort-btn, .seg, .sfield, .lib-toggle), html.couch.gamepad .toolbar .groups-toggle { display: none; }
+html.couch .toolbar :is(.sort-btn, .seg, .sfield), html.couch.gamepad .toolbar .groups-toggle { display: none; }
 html.couch:not(.gamepad) .toolbar .groups-toggle { display: inline-flex; }
 html.couch .toolbar .layout-next { display: inline-flex; }
 
@@ -2864,8 +2861,6 @@ html.couch .cm-row { padding: 14px 2px; }
 .file-line { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .file-line code, .ep-file { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .ep-file { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
-/* The TV layout keeps "Add to My library": it is a choice, and there is no other place to make it */
-html.couch .toolbar .lib-toggle { display: inline-flex; }
 /* A yes or no in a form, a dialog or a list: its words, and the switch at the end of the line */
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; }
 .opt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; color: var(--text); }
@@ -3311,3 +3306,15 @@ html.couch .arr-name { font-size: 16px; }
 /* ---- A provider's groups by their tag: headings under its own, set in a little ---- */
 .group-heading.sub { padding-left: 26px; font-weight: 700; letter-spacing: .06em; opacity: .9; }
 html.couch .group-heading.sub { padding-left: 32px; }
+
+/* ---- The Guide Manager: its tabs, and the groups with what can be done with each ---- */
+.gmg-tabs { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.gmg-list { display: flex; flex-direction: column; max-height: 62vh; overflow: auto; scrollbar-gutter: stable; }
+.gmg-list .arr-row.off .arr-name { opacity: .5; }
+.gmg-list .arr-name small { font-weight: 400; margin-left: 6px; }
+.gmg-nohide { width: 44px; flex: none; }
+.gmg .section-head { flex-wrap: wrap; gap: 10px; }
+@media (max-width: 700px) {
+  .gmg-list .arr-row { flex-wrap: wrap; }
+  .gmg-list .arr-name { flex-basis: calc(100% - 40px); }
+}

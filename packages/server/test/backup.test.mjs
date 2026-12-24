@@ -287,25 +287,63 @@ test('a database or a backup from before the first release is turned down, and l
   kept.close()
 })
 
+/** What the first release kept for each profile, and what has come since: taken out, and put back as it was */
+const SINCE = [
+  'chan_looks', 'epg_shifts', 'list_order', 'guide_channels', 'guide_order', 'guide_groups', 'guide_group_items',
+  'guide_hidden_groups',
+]
+const FIRST_RELEASE = `
+  CREATE TABLE chan_prefs (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL,
+    hidden INTEGER, sort REAL, first INTEGER, PRIMARY KEY (user_id, channel_id)
+  );
+  CREATE TABLE my_groups (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+    name TEXT NOT NULL, sort INTEGER NOT NULL
+  );
+  CREATE INDEX my_groups_user ON my_groups (user_id, kind);
+  CREATE TABLE my_group_items (
+    group_id TEXT NOT NULL REFERENCES my_groups(id) ON DELETE CASCADE, item_id TEXT NOT NULL, added INTEGER NOT NULL,
+    PRIMARY KEY (group_id, item_id)
+  );
+`
+
 test('a database from an earlier release is backed up as it was, then brought up to date', async () => {
   const [good] = (await list()).filter((b) => b.kind === 'manual')
   const theirs = join(dir, 'earlier server')
   mkdirSync(theirs)
   const db = join(theirs, 'broadcastr.db')
   writeFileSync(db, gunzipSync(readFileSync(join(backups, good.name))))
-  // As the first release left it: without what came since
+  // As the first release left it: without what came since, and with what each profile had chosen for itself
   const old = new DatabaseSync(db)
-  for (const t of ['chan_looks', 'epg_shifts', 'list_order']) old.exec(`DROP TABLE ${t}`)
+  for (const t of SINCE) old.exec(`DROP TABLE ${t}`)
+  old.exec(FIRST_RELEASE)
+  const users = old.prepare('SELECT id, role FROM users ORDER BY created, rowid').all()
+  const admin = users.find((u) => u.role === 'admin').id
+  const other = users.find((u) => u.id !== admin)?.id ?? admin
+  const pref = old.prepare('INSERT INTO chan_prefs (user_id, channel_id, hidden, sort, first) VALUES (?, ?, ?, ?, ?)')
+  pref.run(admin, 'hidden-by-admin', 1, null, null)
+  pref.run(admin, 'first-by-admin', null, 2, 1)
+  if (other !== admin) pref.run(other, 'hidden-by-another', 1, null, null)
+  old.prepare('INSERT INTO my_groups (id, user_id, kind, name, sort) VALUES (?, ?, ?, ?, ?)')
+    .run('g1', admin, 'live', 'Late night', 1)
+  old.prepare('INSERT INTO my_group_items (group_id, item_id, added) VALUES (?, ?, ?)').run('g1', 'a-channel', 1)
+  old.prepare('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ qualityPref: 'low' }), admin)
+  old.prepare("DELETE FROM kv WHERE key = 'lineupIsServers'").run()
   old.exec('PRAGMA user_version = 13')
   old.close()
+  let said = ''
   const later = spawn(process.execPath, [
     path('../dist/server.mjs'), '--port', String(SERVER + 100), '--host', '127.0.0.1', '--data', theirs,
   ])
+  for (const s of [later.stdout, later.stderr]) s.on('data', (d) => { said += d })
+  const gone = new Promise((r) => later.once('exit', r))
   try {
-    await until('the server with the earlier database', async () =>
-      (await fetch(`http://127.0.0.1:${SERVER + 100}/api/status`)).ok)
+    await until('the server with the earlier database: ' + said, async () => {
+      if (later.exitCode !== null) throw assert.fail('it stopped: ' + said)
+      return (await fetch(`http://127.0.0.1:${SERVER + 100}/api/status`)).ok
+    })
   } finally {
-    const gone = new Promise((r) => later.once('exit', r))
     later.kill()
     await gone
   }
@@ -316,10 +354,27 @@ test('a database from an earlier release is backed up as it was, then brought up
   const before = new DatabaseSync(copy)
   assert.equal(before.prepare('PRAGMA user_version').get().user_version, 13)
   assert.deepEqual(before.prepare('SELECT name FROM users').all().map((u) => u.name).sort(), await names())
+  assert.equal(before.prepare('SELECT COUNT(*) n FROM chan_prefs').get().n, other === admin ? 2 : 3)
   before.close()
+  // What the first admin had chosen is the server's now, for everybody; nobody else's is
   const now = new DatabaseSync(db)
   assert.ok(now.prepare('PRAGMA user_version').get().user_version > 13)
-  for (const t of ['chan_looks', 'epg_shifts', 'list_order']) now.prepare(`SELECT * FROM ${t}`).all()
+  assert.deepEqual(
+    now.prepare('SELECT channel_id, hidden, first FROM guide_channels ORDER BY channel_id').all().map((r) => ({ ...r })),
+    [{ channel_id: 'first-by-admin', hidden: null, first: 1 }, { channel_id: 'hidden-by-admin', hidden: 1, first: null }]
+  )
+  assert.deepEqual(now.prepare('SELECT name FROM guide_groups').all().map((r) => r.name), ['Late night'])
+  assert.deepEqual(now.prepare('SELECT item_id FROM guide_group_items').all().map((r) => r.item_id), ['a-channel'])
+  // (the order of somebody's Favourites stays theirs)
+  assert.deepEqual(
+    now.prepare("SELECT item_id FROM list_order WHERE user_id = ? AND list = 'fav'").all(admin).map((r) => r.item_id),
+    ['first-by-admin']
+  )
+  const settings = JSON.parse(now.prepare("SELECT value FROM kv WHERE key = 'serverSettings'").get().value)
+  assert.equal(settings.qualityPref, 'low')
+  for (const t of ['chan_prefs', 'my_groups']) {
+    assert.equal(now.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(t), undefined, t)
+  }
   now.close()
 })
 

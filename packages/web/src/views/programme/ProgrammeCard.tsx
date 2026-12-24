@@ -213,11 +213,11 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
             run={() => void go(() => moveFavourite(favIds!, ch.id, 1))}
           />
         )}
-        {whole && (
+        {whole && isAdmin && (
           <Item
             icon="folder"
             name="Groups…"
-            tip="Put this channel in one of your own groups, or take it out"
+            tip="Put this channel in a custom group, or take it out: for everybody"
             run={() => openDialog({ kind: 'putInGroups', of: 'live', ids: versionIds(ch), name: ch.name })}
           />
         )}
@@ -238,13 +238,13 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
             run={act(() => toggleLock({ kind: 'channel', id: ch.id, name: ch.name, locked: !!ch.locked }))}
           />
         )}
-        {whole && (
+        {whole && isAdmin && (
           <Item
             icon="hide"
             name={state.hidden ? 'Show channel again' : 'Hide channel'}
             on={state.hidden}
             tip={state.hidden ? 'Show this channel in the guide and lists again'
-              : 'Take this channel out of the guide and channel lists. Bring it back in Settings → Channels.'}
+              : 'Take this channel out of the guide and channel lists, for everybody. Bring it back in Settings → Guide Manager.'}
             run={act(a.hide)}
           />
         )}

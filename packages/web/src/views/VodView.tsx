@@ -11,12 +11,8 @@ import { ContinueGrid } from '../ui/ContinueRow'
 import { TitleGrid, LayoutSwitch, type Layout } from './vod/TitleGrid'
 import { backend } from '../backend'
 import { useStore } from '../lib/store'
-import { useNav, openDialog } from '../app/nav'
-import { toast, useSettings } from '../app/state'
-import { updateSettings } from '../app/actions'
-import { isOwnSource } from '@broadcastr/core/lib/util'
-import { ARRANGE } from './groups/Arrange'
-import { isCategoryKey, type ContinueItem } from '@broadcastr/core/prefs'
+import { useNav, openSettings } from '../app/nav'
+import type { ContinueItem } from '@broadcastr/core/prefs'
 import { matchStore } from './vod/MatchDialog'
 import { MovieDetail } from './vod/MovieDetail'
 import { SeriesDetail } from './vod/SeriesDetail'
@@ -59,9 +55,8 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const deferredFilter = useDeferredValue(filter)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const known = (key: string) => groups.find((g) => g.key === key)?.key
-  // Somewhere to start: where you last were, else your own library, else what's new
+  // Somewhere to start: where you last were, else what's new
   const activeKey = (groupKey && known(groupKey))
-    ?? known('mine')
     ?? known('recent')
     ?? categories[0]?.key
     ?? groups[0]?.key
@@ -87,15 +82,6 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     return q ? unfinished.filter((it) => name(it).includes(q)) : unfinished
   }, [unfinished, deferredFilter])
   const groupName = groups.find((g) => g.key === activeKey)?.name ?? ''
-  // An IPTV category can join My library (your folders, Plex, Jellyfin and Emby are always in it)
-  const libGroups = useSettings((s) => s.libraryGroups)
-  const addable = !!activeKey && isCategoryKey(activeKey) && !isOwnSource(activeKey)
-  const inLib = !!activeKey && libGroups.includes(activeKey)
-  const toggleLib = () => {
-    if (!activeKey) return
-    void updateSettings({ libraryGroups: inLib ? libGroups.filter((k) => k !== activeKey) : [...libGroups, activeKey] })
-    toast(inLib ? `${groupName} is no longer in My library` : `${groupName} added to My library`)
-  }
 
   return (
     <div className="vod-view">
@@ -105,7 +91,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
         selected={activeKey}
         open={groupsOpen}
         onClose={() => setGroupsOpen(false)}
-        onAction={(key) => openDialog(key === ARRANGE ? { kind: 'arrange', of: kind } : { kind: 'myGroups', of: kind })}
+        onAction={() => openSettings('channels')}
         loading={categoriesComing && !categories.length}
         onSelect={(k) => {
           setGroupKey(k)
@@ -125,19 +111,6 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
             {groupName} <span className="muted">{(continuing ? resume : shown).length.toLocaleString()}</span>
           </h2>
           <span className="grow" />
-          {addable && (
-            <button
-              className={'btn ghost lib-toggle' + (inLib ? ' on' : '')}
-              onClick={toggleLib}
-              aria-pressed={inLib}
-              title={inLib
-                ? 'This category shows under My library. Click to take it out (it stays in its own place).'
-                : 'Show this category under My library too, next to your own folders and media servers'}
-            >
-              <Icon name={inLib ? 'check' : 'plus'} size={16} />
-              <span className="lib-toggle-text">{inLib ? 'In My library' : 'Add to My library'}</span>
-            </button>
-          )}
           <SearchField
             size="small"
             value={filter}

@@ -70,8 +70,8 @@ export function GlobalDialogs () {
       {dialog?.kind === 'programme' && <ProgrammeDialog />}
       {dialog?.kind === 'guideMatch' && <GuideMatchDialog />}
       {dialog?.kind === 'remote' && <RemoteDialog />}
-      {dialog?.kind === 'myGroups' && <MyGroupsDialog of={dialog.of} />}
-      {dialog?.kind === 'arrange' && <ArrangeDialog of={dialog.of} list={dialog.list} />}
+      {dialog?.kind === 'myGroups' && <MyGroupsDialog key={dialog.edit} of={dialog.of} edit={dialog.edit} />}
+      {dialog?.kind === 'arrange' && <ArrangeDialog list={dialog.list} name={dialog.name} />}
       {dialog?.kind === 'putInGroups' && <PutInGroupsDialog of={dialog.of} ids={dialog.ids} name={dialog.name} />}
     </>
   )

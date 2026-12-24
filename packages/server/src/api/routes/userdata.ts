@@ -21,23 +21,41 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   r.get('/api/notify', (ctx) => ctx.json(s.notifier.state(me(ctx))))
   r.post('/api/notify', async (ctx) => ctx.json(s.notifier.save(me(ctx), await ctx.body())))
   r.post('/api/notify/test', async (ctx) => { await s.notifier.test(me(ctx).id); return ctx.json({ ok: true }) })
-  r.get('/api/chanprefs', (ctx) => ctx.json(s.queries.chanPrefs(me(ctx).id)))
+  r.get('/api/chanprefs', (ctx) => ctx.json(s.queries.chanPrefs()))
   r.post('/api/chanprefs/move', async (ctx) => {
     const b = await ctx.body<{ ids: string[], id: string, dir: -1 | 1 }>()
     s.userdata.moveInOrder(me(ctx).id, b.ids, b.id, b.dir)
     return ctx.json({ ok: true })
   })
-  // The order somebody put a list in (the channels of a group, or the groups of live TV, movies or series), and
-  // which lists have one. No ids: as the provider has it again.
-  r.get('/api/order', (ctx) => ctx.json(s.userdata.ordered(me(ctx).id)))
+  // The order of a list (the channels of a group, or the groups of live TV, movies or series), and which lists
+  // have one: the server's lineup, an admin's to change. No ids: as the provider has it again. Only the order of
+  // Favourites is a profile's own.
+  r.get('/api/order', (ctx) => ctx.json(s.lineup.ordered()), 'admin')
   r.post('/api/order', async (ctx) => {
     const b = await ctx.body<{ list?: unknown, ids?: unknown }>()
     const list = typeof b.list === 'string' ? b.list.slice(0, 300) : ''
     if (!list) throw new HttpError(400, 'Which list?')
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string').slice(0, 5000) : []
-    s.userdata.setOrder(me(ctx).id, list, [...new Set(ids)])
+    if (list === 'fav') s.userdata.setFavOrder(me(ctx).id, [...new Set(ids)])
+    else if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
+    else s.lineup.setOrder(list, [...new Set(ids)])
     return ctx.json({ ok: true })
   })
+  // A provider's group left out of the lineup, or back in it
+  r.post('/api/manage/group', async (ctx) => {
+    const b = await ctx.body<{ id?: unknown, hidden?: unknown }>()
+    if (typeof b.id !== 'string' || !b.id) throw new HttpError(400, 'Which group?')
+    s.lineup.hideGroup(b.id.slice(0, 500), b.hidden !== false)
+    return ctx.json({ ok: true })
+  }, 'admin')
+  // Every group of a kind as the Guide Manager lists them: under the names their provider gave them, and those
+  // left out too, marked
+  r.get('/api/manage/groups', (ctx) => {
+    const kind = ctx.query.get('kind')
+    return ctx.json(s.queries.groupsFor(
+      viewer(ctx), kind === 'movie' || kind === 'series' ? kind : 'live', true, true
+    ))
+  }, 'admin')
   // Settings → Channels: every channel, with what was chosen for it by hand, and choosing it there
   r.get('/api/manage/channels', async (ctx) => {
     const show = ctx.query.get('show')
@@ -48,13 +66,13 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
       FILTERS.find((f) => f === show) ?? 'all',
       limit
     ))
-  })
+  }, 'admin')
   // One of them, by any of its versions: what it is a row of changes as versions are chosen and channels joined
   r.get('/api/manage/channel', async (ctx) => {
     const row = await s.queries.managedOf(viewer(ctx), ctx.query.get('id') ?? '')
     if (!row) throw new HttpError(404, 'That channel is no longer there.')
     return ctx.json(row)
-  })
+  }, 'admin')
   // Channels that are one, where their names don't show it, and taking them apart again: for everybody
   const some = (ids: unknown) =>
     Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string').slice(0, 200) : []
@@ -91,38 +109,31 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
     if (!ids.length) throw new HttpError(400, 'Which channel?')
     const first = b.first === null ? null : typeof b.first === 'string' && ids.includes(b.first) ? b.first : undefined
-    s.userdata.setChannels(me(ctx).id, ids, {
+    s.lineup.setChannels(ids, {
       ...(typeof b.hidden === 'boolean' ? { hidden: b.hidden } : {}),
       ...(first !== undefined ? { first } : {}),
     })
     return ctx.json({ ok: true })
-  })
+  }, 'admin')
   r.post('/api/chanprefs/reset', async (ctx) => {
     const what = (await ctx.body<{
-      what: 'hidden' | 'order' | 'version' | 'all' | 'guide' | 'joined' | 'look'
+      what: 'hidden' | 'order' | 'version' | 'groups' | 'guide' | 'joined' | 'look'
     }>()).what
     if (what === 'look') {
-      if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
       s.looks.clear()
     } else if (what === 'guide') {
-      if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
       const ids = [...s.queries.pins().keys()]
       // (and every channel whose guide was moved in time is on time again)
       s.shifts.clear()
       s.queries.clearPins()
       s.scheduler.rules.guideChanged(ids)
     } else if (what === 'joined') {
-      if (!isAdmin(ctx)) throw new HttpError(403, 'Admins only')
       s.joins.clear()
-    } else {
-      s.userdata.resetChannelPrefs(me(ctx).id, what)
-    }
+    } else if (what === 'hidden' || what === 'order' || what === 'version' || what === 'groups') {
+      s.lineup.reset(what)
+    } else throw new HttpError(400, 'Put what back?')
     return ctx.json({ ok: true })
-  })
-  r.post('/api/chanprefs/:id', async (ctx) => {
-    s.userdata.setChannelPref(me(ctx).id, ctx.params.id, await ctx.body())
-    return ctx.json({ ok: true })
-  })
+  }, 'admin')
 
   r.get('/api/progress', (ctx) =>
     ctx.json(s.userdata.progressFor(me(ctx).id, (ctx.query.get('ids') ?? '').split(',').filter(Boolean))))
@@ -172,7 +183,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
       app: 'broadcastr',
       version: VERSION,
       exported: Date.now(),
-      user: { ...s.userdata.exportUser(me(ctx).id), groups: s.myGroups.export(me(ctx).id) },
+      user: s.userdata.exportUser(me(ctx).id),
     }
     if (isAdmin(ctx)) {
       data.sources = app.sources()
@@ -191,7 +202,6 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     const b = await ctx.body<any>()
     const user = b.user ?? {}
     s.userdata.importUser(me(ctx).id, user)
-    s.myGroups.import(me(ctx).id, user.groups)
     let sources = 0
     if (isAdmin(ctx)) {
       for (const src of (b.sources ?? []) as Source[]) {

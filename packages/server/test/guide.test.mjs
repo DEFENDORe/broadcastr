@@ -474,7 +474,7 @@ test('a game on channels without a guide: by their names, and only where those c
   await patch('/api/me/prefs', { hideAdult: false })
   assert.deepEqual(await offered(), all)
   // Hidden channels and, if those are hidden, adult categories are left out, as everywhere
-  await call('/api/chanprefs/' + encodeURIComponent(added.find((c) => c.name.startsWith('NHL 02')).id), { hidden: true })
+  await call('/api/manage/channels', { ids: [added.find((c) => c.name.startsWith('NHL 02')).id], hidden: true })
   assert.deepEqual(await offered(), all.filter(([name]) => !name.startsWith('NHL 02')))
   await patch('/api/me/prefs', { hideAdult: true })
   assert.deepEqual(await offered(), all.filter(([name]) => !/^NHL 0[24]/.test(name)))

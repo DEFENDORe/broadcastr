@@ -19,6 +19,9 @@ export interface ServerSettingsData {
   vaapiDevice: string
   maxTranscodes: number
   keepFilms: boolean
+  combineVariants: boolean
+  qualityPref: 'best' | 'hd' | 'low'
+  hideNoGuide: boolean
   tidyNames: boolean
   groupTags: boolean
   allowLan: boolean

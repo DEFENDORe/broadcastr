@@ -79,6 +79,12 @@ export class Backend {
 
   async refreshTmdb () { this.tmdb = (await this.tmdbStatus()).on; appStore.set({ tmdb: this.tmdb }) }
 
+  /** How the lists are made is the server's (the Guide Manager), and comes with the profile's own settings */
+  async refreshLineup () {
+    const { combineVariants, qualityPref, hideNoGuide } = (await get('/api/me')).prefs as UserPrefs
+    settingsStore.set({ ...settingsStore.get(), combineVariants, qualityPref, hideNoGuide })
+  }
+
   async savePrefs (patchPrefs: Partial<Settings>) {
     const keys = Object.keys(DEFAULT_PREFS) as (keyof UserPrefs)[]
     const body: Partial<UserPrefs> = {}
@@ -129,6 +135,13 @@ export class Backend {
   // ---------------------------------------------------------------- browsing
 
   groups (kind: ItemKind) { return get<GroupEntry[]>(`/api/groups?${q({ kind })}`) }
+  /** … as the Guide Manager lists them: with those left out of the lineup, marked (admins) */
+  managedGroups (kind: ItemKind) { return get<GroupEntry[]>(`/api/manage/groups?${q({ kind })}`) }
+  /** A provider's group left out of the lineup, or back in it: for everybody (admins) */
+  async hideGroup (id: string, hidden: boolean) {
+    await post('/api/manage/group', { id, hidden })
+    bump(['groups', 'channels', 'movies', 'series'])
+  }
   channels (groupKey: string, sort: 'provider' | 'name') {
     return getKept<Channel[]>(`/api/channels?${q({ group: groupKey, sort })}`)
   }
@@ -230,7 +243,7 @@ export class Backend {
     await post('/api/chanprefs/move', { ids, id, dir })
     bump(['chanPrefs', 'channels'])
   }
-  async resetChannelPrefs (what: 'hidden' | 'order' | 'guide' | 'version' | 'joined' | 'look') {
+  async resetChannelPrefs (what: 'hidden' | 'order' | 'guide' | 'version' | 'joined' | 'look' | 'groups') {
     await post('/api/chanprefs/reset', { what })
     bump(['chanPrefs', 'channels', 'pins'])
   }

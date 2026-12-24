@@ -28,7 +28,10 @@ export class UserData {
       p.sportsLeagues = [...new Set([...p.sportsLeagues, ...fresh])]
       p.sportsLeaguesSeen = [...DEFAULT_PREFS.sportsLeagues]
     }
-    return p
+    // How channels and titles are listed is the server's (the Guide Manager), the same for everybody
+    const s = this.app.settings
+    return { ...p, combineVariants: s.combineVariants, qualityPref: s.qualityPref, hideNoGuide: s.hideNoGuide,
+      showHidden: false }
   }
 
   setPrefs (userId: string, patch: Partial<UserPrefs>) {
@@ -74,51 +77,7 @@ export class UserData {
     return !exists
   }
 
-  // ---------------------------------------------------------------- channel prefs
-
-  /** What somebody chose for one channel: only what is given changes, and a row with nothing left in it goes */
-  private writePref (userId: string, channelId: string, patch: { hidden?: boolean, order?: number, first?: boolean }) {
-    const cur = this.db.get<{ hidden: number | null, sort: number | null, first: number | null }>(
-      'SELECT hidden, sort, first FROM chan_prefs WHERE user_id = ? AND channel_id = ?',
-      userId, channelId
-    )
-    const hidden = 'hidden' in patch ? (patch.hidden ? 1 : null) : cur?.hidden ?? null
-    const sort = 'order' in patch ? (patch.order ?? null) : cur?.sort ?? null
-    const first = 'first' in patch ? (patch.first ? 1 : null) : cur?.first ?? null
-    if (!hidden && sort === null && !first) {
-      this.db.run('DELETE FROM chan_prefs WHERE user_id = ? AND channel_id = ?', userId, channelId)
-    } else {
-      this.db.run(
-        'INSERT OR REPLACE INTO chan_prefs (user_id, channel_id, hidden, sort, first) VALUES (?, ?, ?, ?, ?)',
-        userId, channelId, hidden, sort, first
-      )
-    }
-  }
-
-  setChannelPref (userId: string, channelId: string, patch: { hidden?: boolean, order?: number }) {
-    const given = {
-      ...('hidden' in patch ? { hidden: !!patch.hidden } : {}),
-      ...('order' in patch ? { order: typeof patch.order === 'number' ? patch.order : undefined } : {}),
-    }
-    if (Object.keys(given).length) this.writePref(userId, channelId, given)
-    this.changed(userId, ['chanPrefs', 'channels'])
-  }
-
-  /**
-   * A channel, given as all its versions (HD, FHD …): hidden or shown together, as they are one row wherever
-   * they are listed, and which of them plays first (null: the one the settings would pick).
-   */
-  setChannels (userId: string, ids: string[], patch: { hidden?: boolean, first?: string | null }) {
-    this.db.tx(() => {
-      for (const id of ids) {
-        this.writePref(userId, id, {
-          ...('hidden' in patch ? { hidden: !!patch.hidden } : {}),
-          ...('first' in patch ? { first: id === patch.first } : {}),
-        })
-      }
-    })
-    this.changed(userId, ['chanPrefs', 'channels'])
-  }
+  // ---------------------------------------------------------------- the order of Favourites
 
   /** One place up or down in Favourites, given as they are listed now */
   moveInOrder (userId: string, ids: string[], id: string, dir: -1 | 1) {
@@ -127,41 +86,18 @@ export class UserData {
     if (i < 0 || j < 0 || j >= ids.length) return
     const next = [...ids]
     ;[next[i], next[j]] = [next[j], next[i]]
-    this.setOrder(userId, 'fav', next)
+    this.setFavOrder(userId, next)
   }
 
-  /**
-   * The order somebody put a list in: the channels of a group (the list is its key, 'fav' for Favourites), or the
-   * groups themselves ('groups:live', 'groups:movie', 'groups:series'). None: the provider's order again.
-   */
-  setOrder (userId: string, list: string, ids: string[]) {
+  /** The order somebody put their Favourites in (every other list is the server's: data/lineup.ts) */
+  setFavOrder (userId: string, ids: string[]) {
     this.db.tx(() => {
-      this.db.run('DELETE FROM list_order WHERE user_id = ? AND list = ?', userId, list)
+      this.db.run("DELETE FROM list_order WHERE user_id = ? AND list = 'fav'", userId)
       ids.forEach((id, k) => this.db.run(
-        'INSERT OR REPLACE INTO list_order (user_id, list, item_id, sort) VALUES (?, ?, ?, ?)', userId, list, id, k
+        "INSERT OR REPLACE INTO list_order (user_id, list, item_id, sort) VALUES (?, 'fav', ?, ?)", userId, id, k
       ))
     })
-    this.changed(userId, list.startsWith('groups:') ? ['groups'] : ['chanPrefs', 'channels'])
-  }
-
-  /** Which lists somebody put in an order of their own */
-  ordered (userId: string): string[] {
-    return this.db.all<{ list: string }>('SELECT DISTINCT list FROM list_order WHERE user_id = ?', userId)
-      .map((r) => r.list)
-  }
-
-  resetChannelPrefs (userId: string, what: 'hidden' | 'order' | 'version' | 'all') {
-    if (what === 'hidden') this.db.run('UPDATE chan_prefs SET hidden = NULL WHERE user_id = ?', userId)
-    else if (what === 'order') {
-      this.db.run('UPDATE chan_prefs SET sort = NULL WHERE user_id = ?', userId)
-      this.db.run("DELETE FROM list_order WHERE user_id = ? AND list NOT LIKE 'groups:%'", userId)
-    }
-    else if (what === 'version') this.db.run('UPDATE chan_prefs SET first = NULL WHERE user_id = ?', userId)
-    else this.db.run('DELETE FROM chan_prefs WHERE user_id = ?', userId)
-    this.db.run(
-      'DELETE FROM chan_prefs WHERE user_id = ? AND hidden IS NULL AND sort IS NULL AND first IS NULL', userId
-    )
-    this.changed(userId, ['chanPrefs', 'channels'])
+    this.changed(userId, ['favorites', 'channels'])
   }
 
   // ---------------------------------------------------------------- resume positions
@@ -316,15 +252,14 @@ export class UserData {
     this.changed(userId, ['plays', 'channels'])
   }
 
-  /** Everything this user has (backup) */
+  /** Everything that is this profile's own (its backup file): the lineup is the server's, and in the server's */
   exportUser (userId: string) {
     return {
       prefs: this.prefs(userId),
       favorites: this.favorites(userId),
-      chanPrefs: this.queries.chanPrefs(userId),
-      order: this.db.all<{ list: string, item_id: string }>(
-        'SELECT list, item_id FROM list_order WHERE user_id = ? ORDER BY list, sort', userId
-      ).map((r) => [r.list, r.item_id]),
+      favOrder: this.db.all<{ item_id: string }>(
+        "SELECT item_id FROM list_order WHERE user_id = ? AND list = 'fav' ORDER BY sort", userId
+      ).map((r) => r.item_id),
       progress: this.db.all(
         'SELECT item_id, kind, position, duration, updated, title, hidden FROM progress WHERE user_id = ?',
         userId
@@ -336,15 +271,8 @@ export class UserData {
     prefs?: Partial<UserPrefs>
     favorites?: { itemId: string, kind: ItemKind, added: number }[]
     progress?: any[]
-    chanPrefs?: { id: string, hidden?: boolean, order?: number, first?: boolean }[]
-    order?: unknown
+    favOrder?: unknown
   }) {
-    // (lists somebody put in an order of their own: each as it was, in place of the one here)
-    const lists = new Map<string, string[]>()
-    for (const pair of Array.isArray(data.order) ? data.order.slice(0, 50_000) : []) {
-      if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue
-      lists.set(pair[0], [...(lists.get(pair[0]) ?? []), pair[1]])
-    }
     this.db.tx(() => {
       if (data.prefs) this.setPrefs(userId, data.prefs)
       for (const f of data.favorites ?? []) {
@@ -358,21 +286,11 @@ export class UserData {
           userId, p.item_id
             ?? p.itemId, p.kind, p.position, p.duration, p.updated ?? Date.now(), p.title ?? null, p.hidden ? 1 : null)
       }
-      for (const c of data.chanPrefs ?? []) {
-        if (c.hidden || c.first || c.order !== undefined) {
-          this.db.run(
-            'INSERT OR REPLACE INTO chan_prefs (user_id, channel_id, hidden, sort, first) VALUES (?, ?, ?, ?, ?)',
-            userId,
-            c.id,
-            c.hidden ? 1 : null,
-            c.order ?? null,
-            c.first ? 1 : null
-          )
-        }
-      }
     })
-    for (const [list, ids] of lists) this.setOrder(userId, list, ids)
-    this.changed(userId, ['favorites', 'progress', 'chanPrefs', 'channels', 'movies', 'series', 'groups'])
+    if (Array.isArray(data.favOrder)) {
+      this.setFavOrder(userId, data.favOrder.filter((x): x is string => typeof x === 'string').slice(0, 5000))
+    }
+    this.changed(userId, ['favorites', 'progress', 'channels', 'movies', 'series'])
   }
 }
 

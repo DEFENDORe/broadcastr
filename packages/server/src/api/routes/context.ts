@@ -7,6 +7,7 @@ import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import type { Parental } from '../../data/parental'
 import type { Joins } from '../../data/joins'
 import type { Looks } from '../../data/looks'
+import type { Lineup } from '../../data/lineup'
 import type { GuideShifts } from '../../data/guideShift'
 import type { MyGroups } from '../../data/myGroups'
 import type { App } from '../../app'
@@ -60,6 +61,7 @@ export interface Services {
   parental: Parental
   joins: Joins
   looks: Looks
+  lineup: Lineup
   shifts: GuideShifts
   myGroups: MyGroups
   outputs: Outputs

@@ -107,7 +107,7 @@ export function useProgramme ({ ch, block, lineup, onDone }: {
   const hide = async () => {
     // (with its other versions: they are one row, and the next of them would take its place)
     await backend.setChannels(versionIds(ch), { hidden: !state.hidden })
-    toast(state.hidden ? 'Channel shown again' : `${ch.name} hidden. Undo in Settings → Channels.`)
+    toast(state.hidden ? 'Channel shown again' : `${ch.name} hidden. Undo in Settings → Guide Manager.`)
   }
   return {
     p, now, live, past, archive, state, playing, onNow, here, behind, fromArchive, recordingHere, watch, showPicture,

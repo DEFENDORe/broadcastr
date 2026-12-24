@@ -1087,7 +1087,7 @@ test('more than one provider: each has an "All" of its own, listed under its nam
   // them then, and they begin with its "All"
   const one = await api('GET', '/api/groups?kind=live')
   const head = one.findIndex((g) => g.heading && g.name === 'Fake')
-  assert.deepEqual(one.filter((g) => g.heading).map((g) => g.name), ['Your groups', 'Fake'])
+  assert.deepEqual(one.filter((g) => g.heading).map((g) => g.name), ['Custom groups', 'Fake'])
   assert.deepEqual([one[head + 1].key.startsWith('all:'), one[head + 1].name], [true, 'All from Fake'])
   assert.equal(one[head + 1].count, one.find((g) => g.key === 'all').count)
 })
@@ -1253,14 +1253,17 @@ test('a whole list is tagged: a page that has it is told so, and gets it again o
   const before = await ask(path)
   const tag = before.headers.get('etag')
   const list = await before.json()
+  // (how the lists are made is the server's: a profile can't choose otherwise for itself)
   await api('PATCH', '/api/me/prefs', { combineVariants: false })
+  assert.equal((await ask(path, tag)).status, 304)
+  await api('PATCH', '/api/admin/settings', { combineVariants: false })
   try {
     const after = await ask(path, tag)
     assert.equal(after.status, 200)
     assert.notEqual(after.headers.get('etag'), tag)
     assert.ok((await after.json()).length > list.length, 'every stream is a row of its own now')
   } finally {
-    await api('PATCH', '/api/me/prefs', { combineVariants: true })
+    await api('PATCH', '/api/admin/settings', { combineVariants: true })
   }
   assert.equal((await ask(path, tag)).status, 304)
   // a profile's own lists are made each time, untagged
@@ -1294,7 +1297,7 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   // There is always the way to make one, under the heading
   let live = await groups('live')
   let at = live.findIndex((g) => g.key === 'h:my')
-  assert.deepEqual([live[at].name, live[at + 1].name, live[at + 1].action], ['Your groups', 'New group…', true])
+  assert.deepEqual([live[at].name, live[at + 1].name, live[at + 1].action], ['Custom groups', 'Guide Manager…', true])
   const channels = await api('GET', '/api/channels?group=all')
   const [a, b] = [channels[2], channels[0]]
   const { id } = await api('POST', '/api/mygroups', { kind: 'live', name: '  Late   night ', items: [a.id] })
@@ -1303,7 +1306,7 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   at = live.findIndex((g) => g.key === 'h:my')
   assert.deepEqual(
     live.slice(at + 1, at + 3).map((g) => [g.key, g.name, g.count, g.action]),
-    [['my:' + id, 'Late night', 2, undefined], ['my:edit', 'Edit groups…', undefined, true]],
+    [['my:' + id, 'Late night', 2, undefined], ['my:manage', 'Guide Manager…', undefined, true]],
     'what is no longer there is not counted'
   )
   // It lists what was put in it, in that order, and says which groups a channel is in
@@ -1312,27 +1315,40 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   assert.deepEqual((await api('GET', `/api/mygroups/${id}`)).items.map((x) => x.name), [a.name, b.name])
   assert.deepEqual((await api('GET', '/api/mygroups?kind=live&item=' + encodeURIComponent(b.id))).map((g) => g.has), [true])
   assert.deepEqual(await api('GET', '/api/mygroups?kind=movie'), [], 'a group is of one kind')
-  // Other apps are not offered it as a category of the provider's
+  // Other apps have it too: a category before the provider's, with its channels, and in the playlist a group
   const { xtream } = await api('GET', '/api/out/info')
-  const cats = await (await fetch(
-    `${base}/player_api.php?username=${xtream.username}&password=${xtream.password}&action=get_live_categories`
-  )).json()
-  assert.ok(cats.length > 0 && !cats.some((c) => /Late night|groups/.test(c.category_name)))
+  const asked = (action) => fetch(
+    `${base}/player_api.php?username=${xtream.username}&password=${xtream.password}&action=${action}`
+  ).then((r) => r.json())
+  const cats = await asked('get_live_categories')
+  assert.equal(cats[0].category_name, 'Late night')
+  assert.ok(cats.length > 1 && !cats.some((c) => /Guide Manager|Custom groups/.test(c.category_name)))
+  const inIt = await asked('get_live_streams&category_id=' + cats[0].category_id)
+  assert.deepEqual(inIt.map((c) => [c.name, c.category_id]), [a, b].map((c) => [c.name, cats[0].category_id]))
+  const everything = await asked('get_live_streams')
+  const sameA = everything.find((c) => c.name === a.name)
+  assert.notEqual(sameA.category_id, cats[0].category_id, 'by itself a channel is in its provider’s category')
+  assert.ok(sameA.category_ids.includes(Number(cats[0].category_id)))
+  const playlist = await (await fetch(
+    `${base}/get.php?username=${xtream.username}&password=${xtream.password}&type=m3u_plus&output=ts`
+  )).text()
+  assert.deepEqual(
+    playlist.split('\n').filter((l) => l.includes('group-title="Late night"')).map((l) => l.split(',').pop()),
+    [a.name, b.name]
+  )
   await api('PATCH', `/api/mygroups/${id}`, { name: 'Night' })
   await api('POST', `/api/mygroups/${id}/items`, { ids: [a.id], on: false })
   assert.deepEqual(await listed(), [b.id])
   await assert.rejects(api('PATCH', `/api/mygroups/${id}`, { name: ' ' }), /Give the group a name/)
   await assert.rejects(api('GET', '/api/mygroups/nobodys'), /404/)
-  // Movies have groups of their own, and all of it is in the profile's backup file
+  // Movies have groups of their own. None of it is a profile's: its backup file has its Favourites, not the lineup
   const movie = (await api('GET', '/api/vod?kind=movie&group=all'))[0]
   const films = await api('POST', '/api/mygroups', { kind: 'movie', name: 'To watch', items: [movie.id] })
   assert.deepEqual((await api('GET', '/api/vod?kind=movie&group=my:' + films.id)).map((m) => m.id), [movie.id])
   const backup = await api('GET', '/api/backup')
-  assert.deepEqual(backup.user.groups, [
-    // (with what isn't there just now: a source that is off, or a list that didn't come)
-    { kind: 'live', name: 'Night', items: [b.id, 'gone'] },
-    { kind: 'movie', name: 'To watch', items: [movie.id] },
-  ])
+  assert.equal(backup.user.groups, undefined)
+  assert.equal(backup.user.chanPrefs, undefined)
+  assert.ok(Array.isArray(backup.user.favorites))
   await api('DELETE', `/api/mygroups/${id}`)
   await api('DELETE', `/api/mygroups/${films.id}`)
   assert.deepEqual(await api('GET', '/api/channels?group=my:' + id), [])

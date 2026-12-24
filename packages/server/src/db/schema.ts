@@ -185,6 +185,42 @@ const MIGRATIONS: string[] = [
     sort INTEGER NOT NULL, PRIMARY KEY (user_id, list, item_id)
   );
   `,
+  `
+  -- The lineup is the server's: one for everybody, set up by an admin (the Guide Manager), and what other apps
+  -- are given. Hidden channels, the stream that plays first, the order of lists and the groups somebody made were
+  -- each profile's before: what the first admin had becomes the server's, and only Favourites stay a profile's.
+  CREATE TABLE guide_channels (channel_id TEXT PRIMARY KEY, hidden INTEGER, first INTEGER);
+  INSERT INTO guide_channels (channel_id, hidden, first)
+    SELECT channel_id, hidden, first FROM chan_prefs
+    WHERE user_id = (SELECT id FROM users WHERE role = 'admin' ORDER BY created, rowid LIMIT 1)
+      AND (hidden = 1 OR first = 1);
+  -- (the order of a profile's Favourites was kept with them, and stays the profile's)
+  INSERT OR IGNORE INTO list_order (user_id, list, item_id, sort)
+    SELECT user_id, 'fav', channel_id, CAST(sort AS INTEGER) FROM chan_prefs
+    WHERE sort IS NOT NULL AND user_id NOT IN (SELECT user_id FROM list_order WHERE list = 'fav');
+  DROP TABLE chan_prefs;
+  CREATE TABLE guide_order (
+    list TEXT NOT NULL, item_id TEXT NOT NULL, sort INTEGER NOT NULL, PRIMARY KEY (list, item_id)
+  );
+  INSERT INTO guide_order (list, item_id, sort)
+    SELECT list, item_id, sort FROM list_order
+    WHERE list <> 'fav' AND user_id = (SELECT id FROM users WHERE role = 'admin' ORDER BY created, rowid LIMIT 1);
+  DELETE FROM list_order WHERE list <> 'fav';
+  CREATE TABLE guide_groups (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, sort INTEGER NOT NULL);
+  CREATE TABLE guide_group_items (
+    group_id TEXT NOT NULL REFERENCES guide_groups(id) ON DELETE CASCADE, item_id TEXT NOT NULL,
+    added INTEGER NOT NULL, PRIMARY KEY (group_id, item_id)
+  );
+  INSERT INTO guide_groups (id, kind, name, sort)
+    SELECT id, kind, name, sort FROM my_groups
+    WHERE user_id = (SELECT id FROM users WHERE role = 'admin' ORDER BY created, rowid LIMIT 1);
+  INSERT INTO guide_group_items (group_id, item_id, added)
+    SELECT i.group_id, i.item_id, i.added FROM my_group_items i JOIN guide_groups g ON g.id = i.group_id;
+  DROP TABLE my_group_items;
+  DROP TABLE my_groups;
+  -- A provider's groups an admin left out of the lineup: not listed, and what is only in them neither
+  CREATE TABLE guide_hidden_groups (group_id TEXT PRIMARY KEY);
+  `,
 ]
 
 /** The version a database has once every entry has run */

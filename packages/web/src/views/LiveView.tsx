@@ -8,7 +8,7 @@ import { useAsync, useDataVersion, useEpgVersion, useNow, useMediaQuery, useStic
 import { useApp, useSettings, toast } from '../app/state'
 import { Guide, type GuideHandle } from '../guide/Guide'
 import type { Block } from '../guide/blocks'
-import { openDialog } from '../app/nav'
+import { openSettings } from '../app/nav'
 import { listIs } from '../player/listGroup'
 import { GuideSkeleton } from '../ui/Skeleton'
 import { GroupPanel } from '../ui/GroupPanel'
@@ -37,7 +37,6 @@ import { playsIn, type Playing } from '../player/whatPlays'
 import { PlayingMark } from '../ui/PlayingMark'
 import { rowIdFor } from '@broadcastr/core/lib/variants'
 import { isCategoryKey } from '@broadcastr/core/prefs'
-import { ARRANGE } from './groups/Arrange'
 import { useCouch, isCouch } from '../input/couch'
 import { useNowData } from '../data/now'
 import { outOfReach } from '../data/outOfReach'
@@ -303,9 +302,7 @@ export function LiveView () {
         sought={reveal.n}
         soughtKey={reveal.groupKey}
         loading={groupsComing && !groups.length}
-        onAction={(key) => openDialog(key === ARRANGE
-          ? { kind: 'arrange', of: 'live' }
-          : { kind: 'myGroups', of: 'live' })}
+        onAction={() => openSettings('channels')}
       />
       <section className="live-main" data-nav-section="main">
         <div className={'hero' + (couch && !tvPlaying ? ' no-player' : '')}>
