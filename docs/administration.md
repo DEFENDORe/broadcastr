@@ -18,7 +18,7 @@ An admin can stop any stream from here. The app it was playing in is told, and d
 
 **Activity → Logs** shows how playback went on each device over the last 7 days (how often no picture came, how long people waited, how often it stopped), and the server's log. The log says when each thing that was played got its picture, or why it didn't. All of this stays on your server. **Problem report** saves a file for a bug report, with names, addresses and titles taken out. It can miss some, so read it before you share it.
 
-The log is also written to `logs/server.log` in the data folder. The desktop app's menu has **Open server log**.
+The log is also written to `logs/server.log` in the data folder. The desktop app's tray menu has **Open Server Log**.
 
 ## Backups
 

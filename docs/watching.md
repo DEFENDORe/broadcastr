@@ -91,7 +91,7 @@ While you control another device, this one says so on every page: a coloured bar
 
 The two are the same to the frame for live channels, recordings and films. A programme from the archive and a channel played in another quality are only brought within a few seconds. A device that is ahead of the other, as an iPhone is at first, stands still for a moment until the other has caught up. If the sound of the two devices doesn't land together (a TV or a Bluetooth speaker plays its sound a little late), use **Earlier** and **Later** on the remote of the device that shows it too (or **In step with …** in its player's settings) until they are one; it is remembered on that device. The same place has **No sound here**, for when both are in one room. A movie or episode from your provider takes one connection for both devices, however each of them plays it, as long as **Keep a film while it plays** is on in Settings → Streaming & recording (it is unless you turned it off). A programme from the archive still needs a connection for each device.
 
-The other device has to have broadcastr open: a phone can't start the app on a TV or turn the TV on. The desktop app counts as open while it has a window, not when it only runs on in the tray. Give a device a name you recognise under **Activity → Devices**. Only devices signed in to the same profile can control each other.
+The other device has to have broadcastr open: a phone can't start the app on a TV or turn the TV on. Give a device a name you recognise under **Activity → Devices**. Only devices signed in to the same profile can control each other.
 
 ## Remotes, controllers and the TV layout
 

@@ -51,6 +51,10 @@ export interface UserPrefs {
   subtitles: 'off' | 'foreign' | 'on'
   /** The language to read them in ('': the preferred one) */
   subLang: string
+  /** How subtitles and captions are drawn: their size, what is behind the words, and their colour */
+  subSize: 'small' | 'normal' | 'large' | 'largest'
+  subBack: 'none' | 'shade' | 'solid'
+  subColour: 'white' | 'yellow'
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -81,6 +85,9 @@ export const DEFAULT_PREFS: UserPrefs = {
   audioLang: '',
   subtitles: 'off',
   subLang: '',
+  subSize: 'normal',
+  subBack: 'shade',
+  subColour: 'white',
 }
 
 export interface GroupEntry {

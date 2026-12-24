@@ -39,7 +39,10 @@ function ask (p: Programme): Promise<OnTv | null> {
 }
 
 /** What TMDB knows of this programme, once it does: nothing while it is asked, and nothing if it knows none */
-export function useOnTv (p: Programme | undefined | null): OnTv | null {
+export const useOnTv = (p: Programme | undefined | null): OnTv | null => useOnTvKnown(p) ?? null
+
+/** The same, told apart: undefined while it is asked, null when TMDB knows none (or it isn't that kind of thing) */
+export function useOnTvKnown (p: Programme | undefined | null): OnTv | null | undefined {
   const on = useApp((s) => s.tmdb)
   const wanted = on && p && p.title && !NOT_THESE.has(p.genre ?? '') ? p : null
   const key = wanted ? keyOf(wanted) : ''
@@ -53,7 +56,8 @@ export function useOnTv (p: Programme | undefined | null): OnTv | null {
     return () => { live = false; clearTimeout(t) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!key) return null
-  return answers.get(key) ?? (got?.key === key ? got.about : null)
+  if (answers.has(key)) return answers.get(key)
+  return got?.key === key ? got.about : undefined
 }
 
 export function OnTvPoster ({ about, className = '' }: { about: OnTv | null, className?: string }) {

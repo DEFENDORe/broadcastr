@@ -15,24 +15,13 @@ const date = (t: number) => new Date(t).toLocaleDateString([], { month: 'long', 
 
 /** What to do, for each way the server may have been installed */
 function How ({ how }: { how: UpdateState['how'] }) {
-  const app = window.broadcastrDesktop
-  const [itself] = useAsync(
-    () => app ? app.info().then((i) => !!i.installsUpdates, () => false) : Promise.resolve(false),
-    [app],
-    false
-  )
   if (how === 'desktop') {
-    // (looked at from another device, only the computer it runs on can do it)
-    if (!app?.update) return <p>On the computer it runs on, open its menu and choose Check for Updates.</p>
+    // (only the computer it runs on can do it: a page can't install anything)
     return (
-      <>
-        <p>
-          {itself
-            ? 'Broadcastr downloads it, and asks before it restarts.'
-            : 'Download the new version and install it over the one you have. Your data stays.'}
-        </p>
-        <button className="btn primary" onClick={() => app.update?.()}>{itself ? 'Update now' : 'Get it'}</button>
-      </>
+      <p>
+        On the computer it runs on, open the menu of its icon in the tray or menu bar and choose
+        <b> Check for Updates…</b> It downloads the new version where it can, and asks before it restarts.
+      </p>
     )
   }
   if (how === 'docker') {

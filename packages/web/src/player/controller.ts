@@ -36,6 +36,7 @@ import { keepPicture, forgetPicture } from './lastPicture'
 import { laterStart } from '@broadcastr/core/lib/catchup'
 import { STREAM_EPOCH, worthAsking } from '@broadcastr/core/together'
 import { errMsg, fmtDuration, fmtTime } from '@broadcastr/core/lib/util'
+import { leaveScreen } from './pictureScreen'
 import {
   playerStore, itemId, isTv, sameThing, watching, itemTitle, type PlayItem, type PlayerMode, type PlayerState,
 } from './state'
@@ -44,8 +45,17 @@ import { whenNoPicture } from './noPicture'
 import { osd, fmtSkip } from './note'
 import { streamsOf } from './streams'
 import { sameChannel } from './trail'
+import { cueKey, parseVtt } from './vtt'
+import { LiveCaptions } from './liveCaptions'
 
 /** Channel steps closer together than this are one run (ms) */
+/** A live channel's captions, as the player's list of subtitles has them, and where the choice is kept */
+const CAPTIONS: SubtitleInfo = { index: 0, label: 'Closed captions', url: '', live: true }
+const CAPTIONS_KEY = 'broadcastr.captions'
+const captionsOn = () => { try { return localStorage.getItem(CAPTIONS_KEY) === '1' } catch { return false } }
+/** A provider's film: its subtitles are asked for this often (ms), from this long before where it plays (s) */
+const SUBS_EVERY = 8000
+const SUBS_BEFORE = 6
 const STEP_RUN = 1200
 /** …and this long after the last of them it is the one that is meant */
 const STEP_SETTLE = 400
@@ -154,6 +164,7 @@ class PlayerController {
       this.ranDry()
     })
     v.addEventListener('seeked', () => this.landed())
+    v.addEventListener('seeked', () => void this.feedSubs())
     v.addEventListener('loadedmetadata', () =>
       set({
         width: v.videoWidth,
@@ -222,6 +233,7 @@ class PlayerController {
     // (the same film again keeps the sound track it has, and the subtitles somebody may have chosen since)
     this.trackKnown = opts.audio !== undefined || (same && this.trackKnown)
     if (!same) this.begun = true
+    if (!same) this.burning = null
     if (!same) this.seen.clear()
     const replaces = this.remote ? { tuner: this.remote.id, viewer: this.remote.viewer } : undefined
     // Something the person asked for, not the player helping itself: every way of playing it is open again
@@ -393,6 +405,7 @@ class PlayerController {
       quality: q,
       // (a film just begun says nothing, and the server picks by the settings; after that the track is known)
       audio: this.trackKnown ? get().audioTrack : undefined,
+      burn: this.burning ?? undefined,
       force: opts.force,
       replaces: opts.replaces,
       auto: opts.auto || undefined,
@@ -447,6 +460,11 @@ class PlayerController {
         const src = new RemoteTunerSource(plan.tuner.id, plan.viewer, plan.tuner)
         this.remote = src
         this.source = src
+        // Closed captions, where the channel has some: on or off as they were left, on every channel
+        if (item.kind === 'live') {
+          set({ subtitles: [CAPTIONS], subtitle: captionsOn() ? 0 : -1 })
+          if (captionsOn()) this.captions.start()
+        }
         src.on('reconnecting', (n: number) => { if (this.remote === src) set({ reconnecting: n }) })
         src.on('connected', () => { if (this.remote === src) set({ reconnecting: 0 }) })
         src.on('fatal', (msg: string, code?: string) => {
@@ -733,15 +751,21 @@ class PlayerController {
   private addSubtitleTracks (subs: SubtitleInfo[], base: number) {
     for (const t of Array.from(this.video.querySelectorAll('track'))) t.remove()
     const want = get().subtitle
-    subs.forEach((sub, i) => {
+    // (those that are pictures come last in the list, and are no track here: the server draws them in)
+    subs.filter((sub) => !sub.burn).forEach((sub, i) => {
       const t = document.createElement('track')
       t.kind = 'subtitles'
       t.label = sub.label
       if (sub.lang) t.srclang = sub.lang.slice(0, 2)
-      t.src = base ? `${sub.url}?t=${Math.round(base * 1000) / 1000}` : sub.url
+      // (a provider's film has its lines put on the track a stretch at a time: see feedSubs)
+      if (!sub.kept) t.src = base ? `${sub.url}?t=${Math.round(base * 1000) / 1000}` : sub.url
       t.default = i === want
       this.video.appendChild(t)
     })
+    this.subBase = base
+    this.subFed.clear()
+    clearInterval(this.subTimer)
+    if (subs.some((sub) => sub.kept)) this.subTimer = setInterval(() => void this.feedSubs(), SUBS_EVERY)
     setTimeout(() => this.applySubtitle(), 50)
   }
 
@@ -749,10 +773,78 @@ class PlayerController {
     const want = get().subtitle
     const tracks = this.video.textTracks
     for (let i = 0; i < tracks.length; i++) tracks[i].mode = i === want ? 'showing' : 'disabled'
+    void this.feedSubs()
   }
 
-  /** Server: pick a subtitle track (-1 = off) */
-  setSubtitle (i: number) { this.begun = false; set({ subtitle: i }); this.applySubtitle() }
+  /** A live channel's closed captions, asked for where the picture is, and timed by the stream's own clock */
+  private captionsOf: LiveCaptions | null = null
+  private get captions () {
+    return this.captionsOf ??= new LiveCaptions(this.video, () => {
+      const base = this.remote ? this.sharedBase() : undefined
+      if (!this.remote || base === undefined) return undefined
+      const at = Math.round(this.placeNow())
+      return { url: `/api/tuners/${this.remote.id}/captions?v=${this.remote.viewer}&at=${at}`, base }
+    })
+  }
+
+  /** Where the video's own clock begins in the film (s): a converted film's begins where it was asked for from */
+  private subBase = 0
+  private subFed = new Set<string>()
+  private subTimer: ReturnType<typeof setInterval> | undefined
+
+  /**
+   * A provider's film: the subtitles of the stretch that plays, from what the server has read of the film so far
+   * (it never asks the provider for them). Asked again every few seconds and after a skip; a line that comes
+   * again is put on the track once.
+   */
+  private async feedSubs () {
+    const s = get()
+    const sub = s.subtitles[s.subtitle]
+    if (!sub?.kept || !s.item) return
+    const track = this.video.querySelectorAll('track')[s.subtitle]?.track
+    const at = this.currentSeconds()
+    if (!track || at === undefined) return
+    // (from a little before: a line that began just now is on the screen still)
+    // (to the tenth of a second, as it is asked for: the same line then has the same times whenever it comes)
+    const from = Math.round(Math.max(0, at - SUBS_BEFORE) * 10) / 10
+    const token = this.token
+    const text = await fetch(`${sub.url}?kept=1&t=${from}`).then((r) => (r.ok ? r.text() : ''), () => '')
+    if (token !== this.token || get().subtitle !== s.subtitle) return
+    // (they come with the film's own times: the picture's clock begins at `subBase` of those)
+    for (const c of parseVtt(text, -this.subBase)) {
+      const key = `${s.subtitle}|${cueKey(c)}`
+      if (this.subFed.has(key)) continue
+      this.subFed.add(key)
+      try { track.addCue(new VTTCue(c.start, c.end, c.text)) } catch { /* a line the browser won't take */ }
+    }
+  }
+
+  /** Subtitles that are pictures are part of the picture while they show: which of the list, if any */
+  private burning: number | null = null
+
+  /**
+   * Server: pick a subtitle track (-1 = off). One that is pictures is drawn into the picture by the server, so the
+   * film is asked for again from where it is, and again when they are turned off or changed for text.
+   */
+  setSubtitle (i: number) {
+    const s = get()
+    // A channel's captions: kept on (or off) for every channel on this device, as a TV's are
+    if (s.subtitles[0]?.live) {
+      try {
+        if (i >= 0) localStorage.setItem(CAPTIONS_KEY, '1'); else localStorage.removeItem(CAPTIONS_KEY)
+      } catch { /* storage off or full */ }
+      set({ subtitle: i })
+      if (i >= 0) this.captions.start(); else this.captions.stop()
+      return
+    }
+    const was = this.burning
+    this.begun = false
+    this.burning = s.subtitles[i]?.burn ? i : null
+    set({ subtitle: i })
+    if (this.burning === was || !s.item) { this.applySubtitle(); return }
+    const force = this.burning === null && this.forced === 'transcode' ? this.forced : undefined
+    void this.play(s.item, { audio: s.audioTrack, at: this.currentSeconds(), force, here: true })
+  }
 
   /** Server: switch audio track (re-plays from the current position) */
   setAudioTrack (i: number) {
@@ -1612,6 +1704,8 @@ class PlayerController {
     this.wanted = -1
     this.seekLater = undefined
     for (const t of Array.from(this.video.querySelectorAll('track'))) t.remove()
+    clearInterval(this.subTimer)
+    this.captions.stop()
     this.health = { checked: false, startCt: -1 }
     if (this.hls) { try { this.hls.destroy() } catch { /* ignore */ } this.hls = null }
     if (this.mp) {
@@ -2475,7 +2569,7 @@ export function closeVideo (): boolean {
   if (!item) return false
   // (out of the browser's full screen too, which was for the picture: left on, the next thing played small had a
   // full-screen button that only left it. Not in the TV layout, where the whole app may be full screen.)
-  if (mode === 'full' && !isCouch() && document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+  if (mode === 'full' && !isCouch()) leaveScreen()
   void player.stop()
   player.setMode('dock')
   return true

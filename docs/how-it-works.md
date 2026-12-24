@@ -1,6 +1,6 @@
 # How it works
 
-broadcastr is a single server with a web app. Every device runs the same web app: in a browser, inside the desktop app, or inside a thin TV shell such as the Android TV or Xbox app. The server does everything heavy.
+broadcastr is a single server with a web app. Every device runs the same web app: in a browser, or inside a thin TV shell such as the Android TV or Xbox app. The server does everything heavy.
 
 ```
                 ┌───────────────────────── broadcastr server ─────────────────────────┐
@@ -69,7 +69,7 @@ Clients learn about changes as they happen over a server-sent events connection,
 | `packages/core` | Code shared by the server and the web app: types, the M3U, XMLTV and Xtream parsers, guide matching. |
 | `packages/server` | The server: Node.js 22, the built-in SQLite, ffmpeg as a child process, no web framework. |
 | `packages/web` | The web app (React). |
-| `packages/desktop` | The desktop app (Electron), which runs the server and shows the web app. |
+| `packages/desktop` | The desktop app (Electron): runs the server, and sits in the tray. Its menu opens the web app in the browser. |
 | `clients/android` | The Android TV app: a small native shell around the web app. |
 | `clients/xbox` | The Xbox app: a small native shell around the web app. |
 

@@ -16,9 +16,16 @@ import {
 } from './ts'
 import { Stitcher } from './stitch'
 import { h264Fields } from './fields'
+import { CaptionReader, type CaptionEvent } from './captions'
 import { ff, spawnFfmpeg, kill, type FfProc } from './ffmpeg'
 import { audioAacArgs, CHANNEL_IN } from './encode'
 import type { Input } from './inputs'
+
+/** Captions: read from this much before where a viewer is, to this much after (bytes) … */
+const CAPTIONS_BEFORE = 1024 * 1024
+const CAPTIONS_AHEAD = 6 * 1024 * 1024
+/** … and a viewer's reader is kept this long after it last asked (ms) */
+const CAPTIONS_KEPT = 30_000
 
 export interface Viewer {
   userId?: string
@@ -426,6 +433,42 @@ export class Tuner extends EventEmitter {
     const { data } = this.buffer.read(Math.max(this.buffer.start, this.buffer.total - span), span)
     this.fieldsSaid = data?.length ? h264Fields(data) : undefined
     return this.fieldsSaid ?? (this.buffer.total >= span ? null : undefined)
+  }
+
+  /** Who reads its captions: a reader each, with how far it has read (see `captions`) */
+  private captionReaders = new Map<string, { reader: CaptionReader, from: number, at: number, used: number }>()
+
+  /**
+   * The closed captions around the moment a viewer is watching (`time`, as the buffer counts it), a stretch more
+   * each time it is asked: what is on the caption screen, and from which of the stream's own times. Read out of
+   * the pictures in the buffer (captions.ts), so nothing is opened for it. Undefined: its picture is of a kind
+   * that carries none that can be read here.
+   */
+  captions (key: string, time: number): CaptionEvent[] | undefined {
+    const now = Date.now()
+    for (const [k, r] of this.captionReaders) if (now - r.used > CAPTIONS_KEPT) this.captionReaders.delete(k)
+    const want = this.offsetAt(time)
+    let r = this.captionReaders.get(key)
+    // Elsewhere than it has read (just begun, a skip, or the buffer has moved on past it): afresh, a little before
+    if (!r || want < r.from || want > r.at + CAPTIONS_AHEAD * 2 || r.at < this.buffer.start) {
+      let from = Math.max(this.buffer.start, want - CAPTIONS_BEFORE)
+      from -= from % TS
+      const { data } = this.buffer.read(from, 1024 * 1024)
+      const video = (data?.length ? parsePmt(data) : null)?.find((s) => isVideoCodec(s.codec))
+      if (!video || !['h264', 'hevc', 'mpeg2video'].includes(video.codec)) return undefined
+      r = { reader: new CaptionReader(video.pid, video.codec), from, at: from, used: now }
+      this.captionReaders.set(key, r)
+    }
+    r.used = now
+    const out: CaptionEvent[] = []
+    const to = Math.min(this.buffer.total, want + CAPTIONS_AHEAD)
+    while (r.at < to) {
+      const { data } = this.buffer.read(r.at, Math.min(1024 * 1024, to - r.at))
+      if (!data?.length) break
+      out.push(...r.reader.push(data))
+      r.at += data.length
+    }
+    return out
   }
 
   /** A good place to start watching live: the keyframe before (edge - lagMs) */

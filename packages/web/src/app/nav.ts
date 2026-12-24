@@ -4,6 +4,7 @@ import type { ItemKind } from '@broadcastr/core/types'
 import { createStore, useStore } from '../lib/store'
 import type { View } from './state'
 import { leaveFull } from '../player/controller'
+import { leaveScreen } from '../player/pictureScreen'
 import { playerStore } from '../player/state'
 import { isCouch } from '../input/couch'
 import { shell } from '../shell/shell'
@@ -135,7 +136,8 @@ export function goBack (): boolean {
   const p = playerStore.get()
   if (p.item && p.mode === 'full') {
     leaveFull()
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+    // (out of the browser's full screen too, if that was for the picture: a window that had it keeps it)
+    leaveScreen()
     return true
   }
   const s = navStore.get()

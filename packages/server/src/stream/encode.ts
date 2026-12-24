@@ -76,7 +76,13 @@ function deinterlaceFilter (video: Video | undefined): string {
  * chip only encodes what the processor decoded. `processor`: the chip isn't used.
  */
 const WAYS = ['chip', 'encoder', 'processor'] as const
-export interface VideoArgs { way: typeof WAYS[number], pre: string[], args: string[] }
+export interface VideoArgs {
+  way: typeof WAYS[number]
+  pre: string[]
+  args: string[]
+  /** The picture to put out, where it is one that was made of two (subtitles drawn into it): not the file's own */
+  map?: string
+}
 
 /** Videos a way of converting failed for, and from which way on to try for the next ten minutes */
 const failed = new Map<string, { from: number, until: number }>()
@@ -113,6 +119,11 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
   hdr?: HdrKind
   video?: Video
   id?: string
+  /**
+   * Subtitles that are pictures (Blu-ray, DVD, broadcast), drawn into the picture: the file's track of that number.
+   * The processor decodes then, as the two are put together there.
+   */
+  burn?: number
 } = {}): VideoArgs {
   const tm = toneMapFilter(opts.hdr)
   // Making a picture SDR works on each pixel with floating point: affordable at 1080p, too slow at
@@ -123,10 +134,25 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
     : ['-b:v', '8M', '-maxrate', '12M', '-bufsize', '12M']
   const gop = opts.live ? ['-g', '50', '-keyint_min', '25'] : ['-g', '96']
   const tags = tm ? SDR_TAGS : []
-  const filters = (...f: string[]) => { const vf = f.filter(Boolean).join(','); return vf ? ['-vf', vf] : [] }
+  const { burn } = opts
   // Scaled first: the SDR conversion then has fewer pixels to work on
   const scale = prof ? `scale=-2:'min(${prof.height},ih)'` : ''
   const whole = deinterlaceFilter(opts.video)
+  const filters = (...f: string[]) => {
+    const chain = f.filter(Boolean)
+    if (burn === undefined) { const vf = chain.join(','); return vf ? ['-vf', vf] : [] }
+    // Whole pictures first, then the subtitles over them at the picture's own size (they are drawn for a screen
+    // of theirs, often another height than a film that was cut to its picture), then everything else
+    const first = whole && chain[0] === whole ? chain.shift()! : 'null'
+    const { width, height } = opts.video ?? {}
+    const sized = width && height ? `[0:${burn}]scale=${width}:${height}[s];` : ''
+    const rest = chain.length ? ',' + chain.join(',') : ''
+    return [
+      '-filter_complex',
+      `${sized}[0:v:0]${first}[p];[p]${sized ? '[s]' : `[0:${burn}]`}overlay=eof_action=pass${rest}[v]`,
+    ]
+  }
+  const map = burn === undefined ? {} : { map: '[v]' }
 
   // The chosen hardware encoder, if this ffmpeg has it and it can exist on this computer (else the CPU)
   const hw = s.hwaccel
@@ -138,7 +164,7 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
     ]
     // VAAPI only takes pictures that are on the chip already
     const onChip = hw === 'vaapi' ? ['format=nv12', 'hwupload'] : []
-    if (skip < 1 && chipCanRead(s, opts.video)) {
+    if (skip < 1 && burn === undefined && chipCanRead(s, opts.video)) {
       // Making it SDR stays with the processor, so that it looks the same on every computer
       const vf = tm
         ? filters(resizeOnChip(hw, prof?.height, 'p010le'), offChip('p010le'), tm, ...onChip)
@@ -146,6 +172,7 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
       return { way: 'chip', pre: readOnChip(hw, s.vaapiDevice), args: [...vf, ...enc] }
     }
     return {
+      ...map,
       way: 'encoder',
       pre: hw === 'vaapi' ? ['-vaapi_device', s.vaapiDevice || '/dev/dri/renderD128'] : [],
       args: [
@@ -157,8 +184,9 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
   }
   // (the SDR conversion already ends in yuv420p)
   const pix = tm ? filters(whole, scale, tm)
-    : scale || whole ? filters(whole, scale, 'format=yuv420p') : ['-pix_fmt', 'yuv420p']
+    : scale || whole || burn !== undefined ? filters(whole, scale, 'format=yuv420p') : ['-pix_fmt', 'yuv420p']
   return {
+    ...map,
     way: 'processor',
     pre: [],
     args: [

@@ -1,4 +1,4 @@
-// The app this page is running inside, if any: the desktop app, or a TV app that shows the web
+// The app this page is running inside, if any: a TV app that shows the web
 // client in a WebView (the Xbox app in clients/xbox is the first).
 //
 // A WebView app is a thin shell: it finds the server, shows this page, and does the few things a
@@ -36,13 +36,12 @@
 //     there is no folder to save a file to or pick one from. `canOpenLinks` and `canUseFiles` say
 //     so; anything that needs one of them is left off the page there.
 //
-// The desktop app is older and has its own, larger bridge (window.broadcastrDesktop); the parts a
-// TV shell also has are offered through the same object here.
+// On a computer there is no shell: the server's tray icon opens the page in the computer's own browser.
 
 export interface Shell {
-  /** The desktop app, or a WebView app such as the Xbox one */
-  kind: 'desktop' | 'webview'
-  /** 'xbox', 'windows', 'android' (a WebView app); 'desktop' */
+  /** A WebView app such as the Xbox one */
+  kind: 'webview'
+  /** 'xbox', 'windows', 'android' */
   platform: string
   /** Watched from across the room and driven by a controller or remote: no mouse, no keyboard */
   tv: boolean
@@ -54,7 +53,7 @@ export interface Shell {
   chooseServer: () => void
   /** Ask for the system's focus, which a browser tells the page about its own focus by */
   takeFocus?: () => void
-  /** Keep the screen on (TV shells; a browser and the desktop app manage that themselves) */
+  /** Keep the screen on (a browser manages that itself) */
   keepAwake?: (on: boolean) => void
   /** Vibrate the controller in use, where the browser itself can't. `light` and `heavy` (its two motors): 0 to 1 */
   buzz?: (ms: number, light: number, heavy: number) => void
@@ -101,13 +100,6 @@ function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
       leave: host.platform === 'android' ? () => say('leave') : undefined,
     }
     return { shell, bridge }
-  }
-  const desktop = window.broadcastrDesktop
-  if (desktop) {
-    return {
-      shell: { kind: 'desktop', platform: 'desktop', tv: false, chooseServer: () => desktop.chooseServer() },
-      bridge: null,
-    }
   }
   return { shell: null, bridge: null }
 }

@@ -2,7 +2,7 @@
 
 ## First run
 
-Open broadcastr in a browser (`http://localhost:7700` on the server itself, or `http://<server-address>:7700` from another device) or start the desktop app. A short setup guides you through it:
+Open broadcastr in a browser (`http://localhost:7700` on the server itself, or `http://<server-address>:7700` from another device) or start the desktop app, which opens it in your browser. A short setup guides you through it:
 
 1. **Create your profile.** The first profile is the admin: it manages sources, profiles and the server.
 2. **Choose what to watch.** An IPTV service with a username and password (Xtream Codes), an IPTV playlist (M3U), your own media folders, or a Plex, Jellyfin or Emby server. You can add the others later.
@@ -47,7 +47,7 @@ broadcastr gives each channel the programmes of the first guide in your list tha
 
 ## Using it from other devices
 
-Phones, tablets, TVs and other computers open `http://<server-address>:7700`. The server's log lists the addresses it can be reached at when it starts, and the desktop app's menu has **Copy Web Address for Other Devices**.
+Phones, tablets, TVs and other computers open `http://<server-address>:7700`. The server's log lists the addresses it can be reached at when it starts, and the desktop app's tray menu has **Copy Address for Other Devices**.
 
 The desktop app accepts connections only from its own computer until you turn on **Settings → Devices & apps → Let other devices connect**.
 

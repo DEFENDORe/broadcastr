@@ -41,7 +41,7 @@ const QUALITIES: [string, string, string][] = [
 
 /** One panel for everything that isn't a transport control; slides up as a sheet on small players. */
 export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
-  panel: Exclude<Panel, 'channels' | 'stats'>
+  panel: Exclude<Panel, 'channels' | 'stats' | 'about'>
   setPanel: (p: Panel | null) => void
   programmeDesc?: string
 }) {
@@ -227,7 +227,8 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
               onClick={() => { close(); player.setSubtitle(i) }}
             >
               <Icon name="check" size={16} className="sp-check" />
-              <span className="grow">{t.label}{t.forced ? ' (forced)' : ''}</span>
+              <span className="grow">{t.label}</span>
+              {t.burn && <span className="sp-hint" title="These subtitles are pictures: the film is converted to show them">drawn in</span>}
             </button>
           ))}
         </>

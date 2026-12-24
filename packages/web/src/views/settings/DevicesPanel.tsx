@@ -92,7 +92,6 @@ function CopyButton ({ text }: { text: string }) {
 
 export function DevicesPanel () {
   const isAdmin = useIsAdmin()
-  const desktop = !!window.broadcastrDesktop
   const v = useDataVersion('serverSettings')
   const [n, setN] = useState(0)
   const [info] = useAsync(() => get<OutInfo>('/api/out/info'), [v, n], null as OutInfo | null)
@@ -110,16 +109,15 @@ export function DevicesPanel () {
       <Group title="Watch on other devices">
         <p className="muted">
           Any browser on your network can open broadcastr: phones, tablets, smart TVs, other computers.
-          Install the desktop app on another computer and choose <b>Another computer</b> to use this one.
         </p>
         {info?.localOnly && (
           <div className="notice warn">
             <Icon name="info" size={16} />
             <span>
               Right now only this computer can open
-              broadcastr. {isAdmin && desktop
+              broadcastr. {isAdmin
                 ? <>Turn on <b>Let other devices connect</b> below, then use the address here.</>
-                : 'An admin can turn on other devices in the desktop app.'}
+                : 'An admin can turn on other devices here.'}
             </span>
           </div>
         )}
@@ -142,7 +140,7 @@ export function DevicesPanel () {
               : <code>{location.origin}</code>}
           </dd></dl>
         </div>
-        {isAdmin && desktop && <AllowRemote />}
+        {isAdmin && <AllowRemote />}
         <details className="help-details">
           <summary>A phone or tablet can't connect?</summary>
           <ol>
@@ -304,7 +302,7 @@ function HdhrGroup ({ info, reachable }: { info: OutInfo, reachable: (u: string)
               </b> Dashboard → Live TV → Tuner devices → add an HDHomeRun with the tuner address, then add an
               XMLTV guide provider with the guide link.
             </li>
-            {!s.allowRemote && window.broadcastrDesktop && (
+            {!s.allowRemote && info?.localOnly && (
               <li className="error-text">
                 Turn on “Let other devices connect” above if Plex runs on another computer.
               </li>
@@ -326,7 +324,7 @@ function AllowRemote () {
     <Row
       label="Let other devices connect"
       hint={<>
-        The desktop app only listens to this computer until you turn this on. Each device signs in with a profile.
+        The server only listens to this computer until you turn this on. Each device signs in with a profile.
         {s.allowRemote && openAdmin && (
           <> <span className="error-text">
             Your profile is an admin without a password, so it only opens on this computer. Set a password

@@ -31,7 +31,8 @@ import { ChannelsPanel } from './ChannelsPanel'
 import { TypedNumber, forgetTyped, goToTyped, isTyping } from './Typed'
 import { ZapCard } from './ZapCard'
 import { StatsColumn, StatsSheet, usePlayingGame } from './StatsPanel'
-import type { StatsKeys } from '../views/sports/GameStats'
+import { AboutColumn, AboutSheet, usePlayingAbout } from './AboutPanel'
+import { isSide, type Side, type SideKeys } from './SidePanel'
 
 let wasPlaying = false
 
@@ -42,16 +43,16 @@ let wasPlaying = false
 const HIDE_AFTER = 3000
 const HIDE_ON_CONTROL = 5000
 
-/** A game's numbers stay open from the small player to full screen and back, which are a frame each */
-let statsOpen = false
+/** What is beside the picture stays open from the small player to full screen and back, which are a frame each */
+let sideOpen: Side | null = null
 
 export function PlayerFrame ({ variant }: { variant: Variant }) {
   const host = useRef<HTMLDivElement>(null)
   const item = usePlayer((s) => s.item)
   const status = usePlayer((s) => s.status)
   const [idle, setIdle] = useState(false)
-  const [panel, setPanel] = useState<Panel | null>(statsOpen ? 'stats' : null)
-  useEffect(() => { statsOpen = panel === 'stats' }, [panel])
+  const [panel, setPanel] = useState<Panel | null>(sideOpen)
+  useEffect(() => { sideOpen = isSide(panel) ? panel : null }, [panel])
   // The highlight is on one of the buttons: the hints are about those then
   const [onBar, setOnBar] = useState(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -146,12 +147,17 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   }, [])
   useEffect(() => { poke(); return () => clearTimeout(idleTimer.current) }, [poke])
   // The game's numbers go when the game does; another channel with a game on has its own
+  // (what TMDB knows of what plays is the same kind of thing: it stays for the next episode or programme, and
+  // while that is being found out)
   const game = usePlayingGame()
-  const statsKeys = useRef<StatsKeys>(null)
-  const split = panel === 'stats' && !!game && shown === 'full'
-  useEffect(() => { setPanel((p) => p === 'stats' ? p : null) }, [item])
+  const about = usePlayingAbout()
+  const statsKeys = useRef<SideKeys>(null)
+  const side = panel === 'stats' ? !!game : panel === 'about' ? !!about : false
+  const split = side && shown === 'full'
+  useEffect(() => { setPanel((p) => isSide(p) ? p : null) }, [item])
   // (on a TV the small player's page is the guide, which they would cover)
-  const over = panel === 'stats' && (!game || shown === 'mini' || (shown === 'dock' && couch))
+  const gone = panel === 'stats' ? !game : panel === 'about' ? about === null : false
+  const over = isSide(panel) && (gone || shown === 'mini' || (shown === 'dock' && couch))
   useEffect(() => { if (over) setPanel(null) }, [over])
   // (the TV layout: the picture has the arrows, which are for the numbers beside it)
   useEffect(() => { if (split && couch) host.current?.focus({ preventScroll: true }) }, [split, couch])
@@ -180,7 +186,7 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   // picture with them, as it must never be on something invisible. (Pausing and playing again leaves
   // it on the play button.) A hiccup in the stream brings back only the spinner.
   const buffering = status === 'buffering'
-  const keepUp = (status !== 'playing' && !buffering) || (panel !== null && panel !== 'stats')
+  const keepUp = (status !== 'playing' && !buffering) || (panel !== null && !isSide(panel))
   const hidden = idle && !keepUp && shown !== 'mini'
   useEffect(() => { if (hidden && onControl()) host.current?.focus({ preventScroll: true }) }, [hidden])
   // (the highlight going back to the picture is not somebody touching something)
@@ -314,9 +320,17 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
             <>
               {pip ? <PipCard /> : <ZapCard />}
               <Controls variant={shown} sideways={sideways} panel={panel} setPanel={setPanel} onBar={onBar} />
-              {split && <StatsColumn game={game} close={closeStats} keys={statsKeys} couch={couch} />}
+              {split && panel === 'stats' && game && (
+                <StatsColumn game={game} close={closeStats} keys={statsKeys} couch={couch} />
+              )}
+              {split && panel === 'about' && about && (
+                <AboutColumn about={about} close={closeStats} keys={statsKeys} couch={couch} />
+              )}
               {panel === 'stats' && game && shown === 'dock' && (
                 <StatsSheet game={game} close={closeStats} host={host} />
+              )}
+              {panel === 'about' && about && shown === 'dock' && (
+                <AboutSheet about={about} close={closeStats} host={host} />
               )}
               {panel === 'channels' && <ChannelsPanel close={closeChannels} />}
               <SkipButton />

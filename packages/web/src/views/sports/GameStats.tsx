@@ -3,6 +3,7 @@
 // plain as they are; and from the player, beside the picture, while the game is being watched.
 
 import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import type { SideKeys } from '../../player/SidePanel'
 import { createPortal } from 'react-dom'
 import type { Game } from '@broadcastr/core/sports/espn'
 import type { GameStats, PlayerTable, Side } from '@broadcastr/core/sports/stats'
@@ -47,7 +48,7 @@ export function GameStatsDialog ({ g, hidden, onClose }: { g: Game, hidden: bool
 }
 
 /** An arrow or OK, pressed while the picture has the keys (the TV layout). True: it was for the details. */
-export type StatsKeys = (key: string) => boolean
+export type StatsKeys = SideKeys
 /** So far down or up with one press (px) */
 const SCROLL = 160
 

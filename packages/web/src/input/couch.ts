@@ -44,27 +44,7 @@ function settle () {
   const on = roomy.matches && (!!shell?.tv || choice === 'on' || byHand || asked)
   document.documentElement.classList.toggle('couch', on)
   couchStore.set({ on })
-  enlarge()
 }
-
-// ---- The desktop app: everything larger while the TV layout shows, as tv.html does for a TV app.
-// The window is drawn as if it were about this high, which reads from across a room.
-const COUCH_HEIGHT = 780
-let factor = 1
-function enlarge () {
-  const zoom = window.broadcastrDesktop?.zoom
-  if (!zoom) return
-  // (what the window measures without our own zoom)
-  const height = window.innerHeight * factor
-  const width = window.innerWidth * factor
-  const want = couchStore.get().on ? Math.min(2.5, Math.max(1, Math.min(height / COUCH_HEIGHT, width / 1120))) : 1
-  if (Math.abs(want - factor) < 0.02) return
-  factor = want
-  zoom(want)
-}
-window.addEventListener('resize', enlarge)
-// (a zoom outlives a reload: start from a known one)
-window.broadcastrDesktop?.zoom?.(1)
 
 export function chooseCouch (choice: CouchChoice) {
   try { localStorage.setItem(KEY, choice) } catch { /* storage off or full */ }

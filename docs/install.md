@@ -57,7 +57,7 @@ To convert video on an Intel or AMD graphics chip on Linux, pass the device thro
 
 ## Desktop app
 
-The desktop app is the server and a window onto it. Closing the window keeps the server running in the system tray (the menu bar on a Mac), so recordings still happen; **Quit** stops it. Whether it does that, and whether it starts with the computer, is under **Settings → General**, in the group called This app.
+The desktop app is the server, with an icon in the system tray (the menu bar on a Mac). It has no window of its own: **Open Broadcastr** in the icon's menu opens the web app in your browser, as on any other device, and starting the app does the same. The server keeps running in the tray so recordings still happen; **Quit** stops it. The menu also has **Start When I Log In**, the recordings and data folders, the server log, **Check for Updates…** and a link to the project on GitHub.
 
 Download the installer for your system from [the website](https://defendore.github.io/broadcastr/#download) or the [releases page](https://github.com/DEFENDORe/broadcastr/releases), which also has the checksums:
 
@@ -74,9 +74,7 @@ The installers include ffmpeg. They are not code-signed yet, so your computer as
 - **Windows:** in the blue SmartScreen window, choose **More info**, then **Run anyway**.
 - **Linux:** make the AppImage executable first (`chmod +x Broadcastr-linux.AppImage`).
 
-The desktop app only accepts connections from the computer it runs on until you turn on **Settings → Devices & apps → Let other devices connect**. The menu then has **Copy Web Address for Other Devices**.
-
-To use a broadcastr server on another computer instead of the built-in one, choose **Choose server…** in the app's menu (Ctrl+Shift+S, or Cmd+Shift+S on a Mac).
+The desktop app only accepts connections from the computer it runs on until you turn on **Settings → Devices & apps → Let other devices connect**. The menu then has **Copy Address for Other Devices**. To use a broadcastr server on another computer, open its address in a browser: there is nothing to install for that.
 
 To run the desktop app from the source code:
 
@@ -122,7 +120,7 @@ Where the data folder is by default:
 | macOS | `~/Library/Application Support/broadcastr` |
 | Linux | `$XDG_DATA_HOME/broadcastr`, usually `~/.local/share/broadcastr` |
 
-The desktop app keeps its server's data in its own app-data folder, under `server`. Its menu opens the recordings folder and the server log.
+The desktop app keeps its server's data in its own app-data folder, under `server`. Its tray menu opens the recordings folder, the data folder and the server log.
 
 Everything else is set in the app, under **Settings**, by an admin: the rewind buffer's length, transcoding, recordings, backups and more.
 
@@ -159,7 +157,7 @@ The same page sets how many conversions may run at once (**Conversions at once**
 **Settings → Updates** tells an admin when a new version has been published. broadcastr never updates without asking, as it may be recording.
 
 - **Docker:** `git pull`, build the image again and recreate the container. The `/data` volume keeps everything.
-- **Desktop app:** choose **Update now** there, or **Check for Updates…** in the app's menu. On Windows, and with the AppImage on Linux, the app downloads the new version and restarts into it. On a Mac, and with the `.deb`, it opens the download page: install the new version over the old one.
+- **Desktop app:** choose **Check for Updates…** in the menu of its tray icon. On Windows, and with the AppImage on Linux, the app downloads the new version and restarts into it. On a Mac, and with the `.deb`, it opens the download page: install the new version over the old one.
 - **Node.js:** `git pull`, then `npm install`, `npm run ffmpeg`, `npm run build`, and restart.
 
 A page left open on a TV reloads by itself after an update, once nobody is using it.

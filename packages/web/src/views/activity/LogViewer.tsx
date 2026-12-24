@@ -55,16 +55,6 @@ export function LogViewer () {
               Download log
             </a>
           )}
-          {window.broadcastrDesktop && (
-            <button
-              title="Show the log file on this computer, for attaching to a bug report"
-              className="btn ghost small"
-              onClick={() => window.broadcastrDesktop!.openFolder('logs')}
-            >
-              <Icon name="folder" size={14} />
-              Open log file
-            </button>
-          )}
         </div>
       </div>
       {canUseFiles && (

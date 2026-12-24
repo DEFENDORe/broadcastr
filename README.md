@@ -43,7 +43,7 @@ docker run -d --name broadcastr --restart unless-stopped -p 7700:7700 \
   broadcastr
 ```
 
-**Desktop app**: the desktop app is the server too. Download the installer for your system from [the website](https://defendore.github.io/broadcastr/#download), or run it from the source code (below).
+**Desktop app**: the server with a tray icon, which opens broadcastr in your browser. Download the installer for your system from [the website](https://defendore.github.io/broadcastr/#download), or run it from the source code (below).
 
 **Node.js 22.13 or later**
 

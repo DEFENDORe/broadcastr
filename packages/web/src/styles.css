@@ -3481,3 +3481,65 @@ html.couch .hero-info .ontv-people { display: none; }
   .vers-q { flex: 0 1 auto; min-width: 0; overflow: hidden; }
   .vers-q > .vq { flex: none; }
 }
+
+/* What TMDB knows of what plays, beside the picture (player/AboutPanel.tsx): in the frame a game's numbers have */
+.ab-side { gap: 0; }
+.ab-in { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.ab-head { position: relative; display: flex; gap: 14px; flex: none; padding: 16px 26px 14px 0; border-bottom: 1px solid var(--line); }
+.ab-head > .close-x, .ab-head > button:last-child { position: absolute; top: -6px; right: -10px; }
+.ab-poster { width: 84px; flex: none; align-self: flex-start; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--panel2); }
+.ab-what { min-width: 0; display: flex; flex-direction: column; gap: 6px; color: var(--text); }
+.ab-what h3 { margin: 0; font-size: 18px; line-height: 1.2; text-transform: none; letter-spacing: 0; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ab-sub { color: var(--muted); font-size: 13px; }
+.ab-what .ontv-facts { font-size: 12.5px; margin: 0; }
+.ab-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 14px 4px 14px 0; color: var(--text); }
+.ab-tagline { margin: 0 0 8px; font-style: italic; color: var(--muted); }
+.ab-overview { margin: 0 0 16px; line-height: 1.5; font-size: 14px; }
+.ab-body h4 { margin: 0 0 8px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ab-cast { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+.ab-cast li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ab-cast img, .ab-cast i { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; background: var(--panel2); display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 13px; color: var(--muted); }
+.ab-cast span { min-width: 0; display: grid; }
+.ab-cast b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-cast small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-credit { margin: 0; font-size: 10.5px; opacity: .75; }
+.ab-credit img { width: 62px; height: auto; }
+html.couch .ab-head { padding: 0 0 18px; gap: 18px; }
+html.couch .ab-head > button:last-child { display: none; }
+html.couch .ab-poster { width: 120px; }
+html.couch .ab-what h3 { font-size: 25px; }
+html.couch .ab-sub { font-size: 16px; }
+html.couch .ab-what .ontv-facts { font-size: 15.5px; }
+html.couch .ab-overview { font-size: 18px; line-height: 1.5; }
+html.couch .ab-tagline { font-size: 17px; }
+html.couch .ab-body h4 { font-size: 14.5px; }
+html.couch .ab-cast { gap: 12px; }
+html.couch .ab-cast img, html.couch .ab-cast i { width: 54px; height: 54px; font-size: 16px; }
+html.couch .ab-cast b { font-size: 17px; }
+html.couch .ab-cast small { font-size: 14.5px; }
+/* (a phone on its side, where the column is narrow and low: the poster gives way to the words) */
+@media (max-height: 500px) {
+  .ab-head { padding: 0 26px 8px 0; gap: 10px; }
+  .ab-poster { width: 48px; }
+  .ab-what h3 { font-size: 15px; -webkit-line-clamp: 2; }
+  .ab-body { padding-top: 8px; }
+  .ab-overview { font-size: 13px; }
+}
+
+/* How subtitles and a channel's captions are drawn: a profile's choice (Settings → Playback), told to the page as
+   data-sub-… on <html>. Only what `::cue` allows: size, colour, what is behind the words, an outline. */
+.player-video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .7); }
+html[data-sub-size="small"] .player-video::cue { font-size: .85em; }
+html[data-sub-size="large"] .player-video::cue { font-size: 1.45em; }
+html[data-sub-size="largest"] .player-video::cue { font-size: 1.9em; }
+html[data-sub-back="none"] .player-video::cue { background: transparent; text-shadow: 0 0 3px #000, 0 0 3px #000, 1px 1px 2px #000, -1px -1px 2px #000; }
+html[data-sub-back="solid"] .player-video::cue { background: #000; }
+html[data-sub-colour="yellow"] .player-video::cue { color: #ffe14d; }
+.sub-sample { display: grid; place-items: center; margin: 4px 0 12px; padding: 22px 12px; border-radius: 10px; background: linear-gradient(135deg, #7c93a8, #d8c9a0 55%, #5e7a59); }
+.sub-sample > span { font-size: 17.6px; color: #fff; background: rgba(0, 0, 0, .7); padding: 1px 6px; }
+.sub-sample.sub-small > span { font-size: 13.6px; }
+.sub-sample.sub-large > span { font-size: 23.2px; }
+.sub-sample.sub-largest > span { font-size: 30.4px; }
+.sub-sample.back-none > span { background: transparent; text-shadow: 0 0 3px #000, 0 0 3px #000, 1px 1px 2px #000, -1px -1px 2px #000; }
+.sub-sample.back-solid > span { background: #000; }
+.sub-sample.colour-yellow > span { color: #ffe14d; }

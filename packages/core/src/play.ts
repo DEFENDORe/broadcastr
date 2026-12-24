@@ -46,7 +46,23 @@ export interface TunerStatus {
 }
 
 export interface AudioTrackInfo { index: number, label: string, codec: string, channels?: number, lang?: string }
-export interface SubtitleInfo { index: number, label: string, lang?: string, url: string, forced?: boolean }
+export interface SubtitleInfo {
+  index: number
+  label: string
+  lang?: string
+  /** Where its text is (WebVTT). None for one that is pictures … */
+  url: string
+  forced?: boolean
+  /** … which is drawn into the picture instead: the film is converted for it (asked for with `burn`) */
+  burn?: boolean
+  /**
+   * A provider's film: its subtitles come a stretch at a time, from what was read of the film while it plays
+   * (`?kept=1&t=` seconds into the film; the times are the film's own). The player asks again as it goes on.
+   */
+  kept?: boolean
+  /** A live channel's closed captions, which the player asks for as the channel plays (player/liveCaptions.ts) */
+  live?: boolean
+}
 
 /** `stills`: where to ask for the picture at a moment, for looking around in it (add ?t= seconds; live: since 1970) */
 export type PlayPlan =

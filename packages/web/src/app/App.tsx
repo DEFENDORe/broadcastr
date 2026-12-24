@@ -22,7 +22,6 @@ import { useCouch } from '../input/couch'
 import { ButtonHints } from '../ui/ButtonHints'
 import { PlayerFrame } from '../player/PlayerFrame'
 import { RemoteBar } from '../ui/Remote'
-import { stopDriving } from './remotes'
 import { LiveView } from '../views/LiveView'
 import { GlobalDialogs } from '../views/programme/ProgrammeDialog'
 import { installShortcuts } from './shortcuts'
@@ -68,6 +67,12 @@ export function App () {
   useEffect(() => { if (ready && auth === 'ok' && off) replaceView('live') }, [ready, auth, off])
 
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+  // How subtitles and captions are drawn (the styles go by these: `::cue` can't be reached any other way)
+  const subs = useSettings((s) => `${s.subSize} ${s.subBack} ${s.subColour}`)
+  useEffect(() => {
+    const [size, back, colour] = subs.split(' ')
+    Object.assign(document.documentElement.dataset, { subSize: size, subBack: back, subColour: colour })
+  }, [subs])
   // Phones: the browser's own bars take the colour of the app's bars (Safari tints its toolbar with it)
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]')
@@ -82,14 +87,6 @@ export function App () {
   useEffect(() => { shell?.keepAwake?.(playing) }, [playing])
   // In a browser: a phone goes dark while a video plays without its sound, unless it is asked not to
   useEffect(() => { keepScreenOn(playing) }, [playing])
-  // Desktop app: closing the window (it stays in the tray for recordings) stops whatever is playing, and with it
-  // showing or controlling what is on somewhere else
-  useEffect(() => {
-    window.broadcastrDesktop?.onHidden?.(() => {
-      stopDriving()
-      if (playerStore.get().item) player.stop()
-    })
-  }, [])
 
   // The small player: live TV docks at the top of Live TV; everything else is the bar along the
   // bottom (TV layout: the picture in the corner)

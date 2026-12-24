@@ -5,23 +5,28 @@ import { shell, tvScreen } from '../shell/shell'
 import { unlockOrientation, lockLandscape } from '../ui/PhoneOrientation'
 import { isCouch } from '../input/couch'
 import { leaveFull, player, smallMode } from './controller'
+import { fillScreen, leaveScreen } from './pictureScreen'
 import { playerStore } from './state'
 
-/** Full screen means the whole screen (the OS / browser full-screen mode), not just a bigger player. */
-export function toggleFull (variant: string) {
+/**
+ * Full screen means the whole screen (the OS / browser full-screen mode), not just a bigger player. Made small
+ * again, the browser's full screen is left only if it was entered for the picture (pictureScreen.ts); `whole`:
+ * the button that is for the screen itself, which leaves it whoever entered it.
+ */
+export function toggleFull (variant: string, whole = false) {
   // On a TV the app already has the whole screen (and the browser's own full-screen mode would
   // undo tv.html's enlarging)
   if (shell?.tv || tvScreen) {
     if (variant === 'full') leaveFull(); else player.setMode('full')
     return
   }
-  if (variant === 'full' || document.fullscreenElement) {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+  if (variant === 'full') {
+    leaveScreen(whole)
     leaveFull()
     unlockOrientation()
   } else {
     player.setMode('full')
-    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(lockLandscape, () => undefined)
+    fillScreen(lockLandscape)
   }
 }
 /** What plays here, full screen: for a button anywhere that says so. The stream goes on as it is. */
@@ -31,8 +36,8 @@ export function showFull () {
   else toggleFull('dock')
 }
 export const toggleBrowserFullscreen = () => {
-  const full = shell?.tv || tvScreen ? playerStore.get().mode === 'full' : !!document.fullscreenElement
-  toggleFull(full ? 'full' : 'dock')
+  // (the key is for the screen itself: out of the browser's full screen whoever entered it)
+  toggleFull(playerStore.get().mode === 'full' ? 'full' : 'dock', true)
 }
 
 // Leaving full screen with Esc (or the OS) brings the player back to normal size too

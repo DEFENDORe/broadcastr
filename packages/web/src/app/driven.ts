@@ -160,14 +160,6 @@ async function lineup (item: PlayItem & { kind: 'live' }, group?: string) {
 
 /** The app is out of sight: Android's Home button */
 let gone = false
-/** The desktop app's window is closed (or was never opened, when it started with the computer): it isn't listed */
-let closed = false
-function isClosed (is: boolean) {
-  if (closed === is) return
-  closed = is
-  // (at once: what a page out of sight puts off comes a second or two late)
-  if (client !== undefined) say()
-}
 
 function now (): RemoteState {
   const p = playerStore.get()
@@ -187,7 +179,6 @@ function now (): RemoteState {
     muted: p.muted,
     full: !!p.item && p.mode === 'full',
     hidden: gone || document.visibilityState === 'hidden' || !inFront(),
-    closed: closed || undefined,
     part: partLabel(skipStore.get()),
     typing: typing ? { label: typing.label, secret: typing.secret, digits: typing.digits } : undefined,
     stills: p.stills || undefined,
@@ -227,8 +218,7 @@ function news (state: RemoteState) {
 
 function tell () {
   if (timer || client === undefined) return
-  // (that it is closed is said even with nobody there: whoever comes next mustn't see it at all)
-  if (!remotesStore.get().devices.length && !closed && !said?.state.closed) return
+  if (!remotesStore.get().devices.length) return
   if (!news(now())) return
   timer = setTimeout(say, said ? PACE : 0)
 }
@@ -254,7 +244,7 @@ playerStore.subscribe(tell)
 skipStore.subscribe(tell)
 typingStore.subscribe(tell)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') gone = closed = false
+  if (document.visibilityState === 'visible') gone = false
   tell()
 })
 onShellMessage((message) => {
@@ -262,7 +252,3 @@ onShellMessage((message) => {
   if (message === 'here') gone = false
   if (message === 'gone' || message === 'here' || message === 'away') setTimeout(tell)
 })
-const desktop = window.broadcastrDesktop
-desktop?.onHidden?.(() => isClosed(true))
-desktop?.onShown?.(() => isClosed(false))
-void desktop?.info().then((i) => { if (i.open === false) isClosed(true) })

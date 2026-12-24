@@ -1,43 +1,15 @@
-// Finding other broadcastr servers on the network, and checking an address somebody typed.
+// Bringing up the Mac's question about the local network when the app starts, and the search of the network
+// that goes with it (what a TV app does to find this server).
 
 import dgram from 'node:dgram'
 import os from 'node:os'
-import { net } from 'electron'
-import { APP_NAME, DEFAULT_PORT, DISCOVERY_PORT, lanUrls } from './common'
-
-export const hostOf = (u: string) => { try { return new URL(u).host } catch { return u } }
-
-function normalizeUrl (input: string) {
-  let s = input.trim().replace(/\/+$/, '')
-  if (!s) throw new Error('Type the address of the server.')
-  if (!/^https?:\/\//i.test(s)) s = 'http://' + s
-  const u = new URL(s)
-  if (u.protocol === 'http:' && !u.port) u.port = String(DEFAULT_PORT)
-  return u.origin
-}
-
-export async function testServer (input: string) {
-  const url = normalizeUrl(input)
-  const ctl = AbortSignal.timeout(6000)
-  try {
-    const r = await net.fetch(url + '/api/status', { signal: ctl })
-    const j = await r.json() as { app?: string, version?: string, setup?: boolean, users?: unknown[] }
-    if (j.app !== 'broadcastr') throw new Error(`That address answers, but it isn't a ${APP_NAME} server.`)
-    return { ok: true, url, version: j.version, setup: !!j.setup, users: j.users?.length ?? 0 }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    const error = /abort|timeout|TIMED_OUT|UNREACHABLE|REFUSED|UNSAFE_PORT|NAME_NOT_RESOLVED/i.test(msg)
-      ? `No ${APP_NAME} server answered at ${hostOf(url)}. Check the address, and that "Let other devices connect" is on in that server's settings.`
-      : msg
-    return { ok: false, url, error }
-  }
-}
+import { DISCOVERY_PORT, lanUrls } from './common'
 
 /**
  * Asks the local network "is there a broadcastr server here?" and collects the answers. `ownPort` is where this
  * computer's own server listens, if it runs: that one is left out.
  */
-export function discover (ownPort?: number): Promise<{ url: string, name: string, version: string }[]> {
+function discover (ownPort?: number): Promise<{ url: string, name: string, version: string }[]> {
   return new Promise((resolve) => {
     const found = new Map<string, { url: string, name: string, version: string }>()
     const sock = dgram.createSocket('udp4')

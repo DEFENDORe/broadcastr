@@ -22,7 +22,7 @@ import { ff, spawnFfmpeg, kill, lastError, brokeOff, refused, refusedAsFull, typ
 import { overOneConnection } from './oneConnection'
 import { FilmLanes } from './filmLanes'
 import { superseded } from './players'
-import { keptAddress, noteSeen, seenOf } from './filmKept'
+import { keepsFilms, keptAddress, noteSeen, seenOf } from './filmKept'
 import { NotTheFilm } from './askFilm'
 import { sendFilm } from './sendFilm'
 import { probe, keyframeAt } from './probe'
@@ -33,6 +33,7 @@ import {
 } from './encode'
 import type { Skip } from '@broadcastr/core/lib/skips'
 import { pickAudio, pickSubtitle, type TrackWishes } from '@broadcastr/core/lib/tracks'
+import { filesBeside, subsOf, vttFrom, type Sub } from './subs'
 import type { Skips } from './skips'
 import { LookAhead } from './ahead'
 import { ArchiveRoom } from './archiveRoom'
@@ -293,6 +294,8 @@ export class Vod {
     audio?: number
     wishes?: TrackWishes
     force?: 'direct' | 'remux' | 'transcode'
+    /** Subtitles that are pictures, to be drawn into the picture: their place in the list of subtitles */
+    burn?: number
     resume?: number
     /** Aborted when the player wants something else before it is known how to play this */
     gone?: AbortSignal
@@ -329,15 +332,25 @@ export class Vod {
         channelLabel(a.channels),
       ].filter(Boolean).join(' · '),
     }))
-    const subtitles: SubtitleInfo[] = (media?.subs ?? []).filter((s) => s.text).map((s, i) => ({
+    const subtitles: SubtitleInfo[] = this.subs(it, media).map((s, i) => ({
       index: i,
-      label: s.title || langName(s.lang) || `Subtitles ${i + 1}`,
+      label: [
+        s.title || langName(s.lang) || `Subtitles ${i + 1}`,
+        s.forced && !/forced/i.test(s.title ?? '') ? 'forced' : '',
+        s.sdh && !/sdh|cc/i.test(s.title ?? '') ? 'SDH' : '',
+      ].filter(Boolean).join(' · '),
       lang: s.lang,
       forced: s.forced,
-      url: `${base}/subs/${i}.vtt`,
+      url: s.picture ? '' : `${base}/subs/${i}.vtt`,
+      ...(s.picture ? { burn: true } : {}),
+      // (a provider's film is never asked of the provider a second time for them: see serveSubs)
+      ...(!s.picture && !it.local && it.kind !== 'catchup' && keepsFilms() ? { kept: true } : {}),
     }))
     const audio = opts.audio ?? (opts.wishes ? pickAudio(media?.audio ?? [], opts.wishes.audioLang) : 0)
-    const wanted = opts.wishes ? pickSubtitle(subtitles, media?.audio?.[audio]?.lang, opts.wishes) : -1
+    // (by themselves only those that are text: one that is pictures converts the film, which somebody has to ask for.
+    // Those come last in the list, so the place among the others is the place in all)
+    const texts = subtitles.filter((s) => !s.burn)
+    const wanted = opts.wishes ? pickSubtitle(texts, media?.audio?.[audio]?.lang, opts.wishes) : -1
     const subtitle = wanted < 0 ? undefined : wanted
     const a0 = media?.audio?.[audio]?.codec
     const profile = opts.quality && opts.quality !== 'original' ? PROFILES[opts.quality] : undefined
@@ -351,8 +364,15 @@ export class Vod {
 
     let mode: 'direct' | 'remux' | 'transcode'
     let reason = ''
+    const drawn = opts.burn === undefined ? undefined : this.subs(it, media)[opts.burn]
+    const burn = drawn?.picture ? drawn.index : undefined
+    // Subtitles that are pictures can only be shown as part of the picture: it is converted, with them in it
+    if (burn !== undefined) {
+      mode = 'transcode'
+      reason = 'Subtitles drawn into the picture'
+    }
     // (repackaged, a picture stays as it is: no help if that is what can't be played, or is to be smaller)
-    if (opts.force && !(opts.force === 'remux' && (!videoOk || tooBig))) {
+    else if (opts.force && !(opts.force === 'remux' && (!videoOk || tooBig))) {
       mode = opts.force
       reason = 'Chosen in the player'
     }
@@ -392,7 +412,7 @@ export class Vod {
 
     if (mode === 'transcode') {
       if (!await this.roomToConvert()) {
-        if (!videoOk) throw this.noRoom()
+        if (!videoOk || burn !== undefined) throw this.noRoom()
         mode = 'remux'
         reason += ' (transcoding limit reached; picture unchanged)'
       }
@@ -414,6 +434,7 @@ export class Vod {
     const q = new URLSearchParams({ mode })
     if (mode === 'transcode' && opts.quality) q.set('q', opts.quality)
     if (audio) q.set('audio', String(audio))
+    if (burn !== undefined && mode === 'transcode') q.set('burn', String(burn))
     // iPhone: HLS segments (it can't take a growing MP4 stream)
     if (caps.hls) {
       return {
@@ -795,8 +816,9 @@ export class Vod {
     const hdr = hdrOf(video)
     if (closed) return
     const copied = ['-c:v', 'copy', ...(hevc ? ['-tag:v', 'hvc1'] : [])]
+    const burn = mode === 'transcode' ? this.drawn(it, ctx.query.get('burn')) : undefined
     const convert = (sdr: HdrKind | undefined) => mode === 'transcode'
-      ? videoEncodeArgs(s, quality, { hdr: sdr, video, id: it.id })
+      ? videoEncodeArgs(s, quality, { hdr: sdr, video, id: it.id, burn })
       : undefined
     const http = /^https?:/i.test(it.input)
     // (catch-up is read from front to back: see serveHls)
@@ -845,7 +867,7 @@ export class Vod {
       '-i',
       input,
       '-map',
-      '0:v:0?',
+      enc?.map ?? '0:v:0?',
       '-map',
       `0:a:${audio}?`,
       ...(enc?.args ?? copied),
@@ -1013,8 +1035,9 @@ export class Vod {
       const id = src.item?.id ?? src.key
       // (worked out anew each time it is started: the way it failed is left out then)
       let enc: VideoArgs | undefined
+      const burn = mode === 'transcode' && src.item ? this.drawn(src.item, ctx.query.get('burn')) : undefined
       const convert = () => mode === 'transcode'
-        ? videoEncodeArgs(st, quality, { hdr: hdrOf(video), video, id })
+        ? videoEncodeArgs(st, quality, { hdr: hdrOf(video), video, id, burn })
         : undefined
       const http = /^https?:/i.test(src.input)
       let opened: HlsSession | undefined
@@ -1079,7 +1102,7 @@ export class Vod {
             ...(src.item ? timed(src.item) : []),
             ...seek,
             '-i', input,
-            '-map', '0:v:0?', '-map', `0:a:${audio}?`,
+            '-map', enc?.map ?? '0:v:0?', '-map', `0:a:${audio}?`,
             ...(enc?.args ?? ['-c:v', 'copy']),
             ...audioAacArgs(quality && PROFILES[quality] ? PROFILES[quality].abit : '192k'),
             '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1', '-max_muxing_queue_size', '2048',
@@ -1138,12 +1161,46 @@ export class Vod {
     return this.hls.servePlaylist(ctx, sess, this.app.auth.streamToken(user.id))
   }
 
-  /** A text subtitle track as WebVTT. */
+  /** The subtitles a film can be played with: its own tracks, and the files beside one from a library folder */
+  private subs (it: VodItem, media: MediaProbe | undefined): Sub[] {
+    const ours = it.local && (it.kind === 'movie' || it.kind === 'episode')
+    return subsOf(media, ours ? filesBeside(it.input) : [])
+  }
+
+  /** The track a player asks to have drawn into the picture, if the film has one of that number that is pictures */
+  private drawn (it: VodItem, asked: string | null): number | undefined {
+    const n = asked === null ? NaN : Number(asked)
+    return this.subs(it, this.known(it)).some((s) => s.picture && s.index === n) ? n : undefined
+  }
+
+  /** A text subtitle track, or a subtitle file beside the film, as WebVTT. */
   async serveSubs (ctx: Ctx, it: VodItem, index: number) {
     const media = await this.media(it)
-    const sub = (media?.subs ?? []).filter((x) => x.text)[index]
-    if (!sub) throw new HttpError(404, 'No such subtitle track')
+    const sub = this.subs(it, media)[index]
+    if (!sub || sub.picture) throw new HttpError(404, 'No such subtitle track')
     if (ctx.res.destroyed) return
+    if (sub.file) { this.sendSubFile(ctx, it, sub.file); return }
+    // A provider's film, from what was read of it while it plays (filmKept.ts): the stretch from `t` on, as far
+    // as it was read. The provider isn't asked, so a film on its one stream has subtitles too.
+    if (!it.local && ctx.query.get('kept') === '1') {
+      const from = Math.max(0, Number(ctx.query.get('t')) || 0)
+      const kept = await keptAddress(it.input)
+      ctx.res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' })
+      if (!kept || ctx.res.destroyed) { ctx.res.end('WEBVTT\n\n'); return }
+      const ff = spawnFfmpeg(
+        // (with the film's own times: the player knows where its picture's clock begins)
+        [
+          ...(from ? ['-ss', String(from)] : []), '-copyts', '-i', kept,
+          '-map', `0:${sub.index}`, '-f', 'webvtt', 'pipe:1',
+        ],
+        { label: 'subtitles ' + it.title, kind: 'remux' }
+      )
+      ctx.res.on('close', () => kill(ff))
+      // (where what was read ends, ffmpeg ends: what it had found by then is the answer)
+      ff.on('close', () => ctx.res.end())
+      ff.stdout.pipe(ctx.res, { end: false })
+      return
+    }
     let slot: Slot | null = null
     let p: FfProc | null = null
     const gone = new AbortController()
@@ -1163,6 +1220,7 @@ export class Vod {
     const args = [
       ...(http ? ['-user_agent', this.app.settings.userAgent] : []),
       ...(t ? ['-ss', String(t)] : []),
+      '-copyts',
       '-i',
       input,
       '-map',
@@ -1179,8 +1237,21 @@ export class Vod {
     }
     // (not kept by the browser: broken off in the middle, it would be all there ever is)
     ctx.res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' })
-    p.on('close', () => { slot?.release(); ctx.res.end() })
-    p.stdout.pipe(ctx.res, { end: false })
+    p.on('close', () => { slot?.release() })
+    // (counted from `t`, where the converted film's own clock begins: see vttFrom)
+    p.stdout.pipe(vttFrom(t)).pipe(ctx.res)
+  }
+
+  /** A subtitle file beside a film, as WebVTT: from `?t=` on, counted from there, as a converted film is */
+  private sendSubFile (ctx: Ctx, it: VodItem, file: string) {
+    const t = Math.max(0, Number(ctx.query.get('t')) || 0)
+    const p = spawnFfmpeg(
+      [...(t ? ['-ss', String(t)] : []), '-copyts', '-i', file, '-map', '0:s:0', '-f', 'webvtt', 'pipe:1'],
+      { label: 'subtitles ' + it.title, kind: 'remux' }
+    )
+    ctx.res.on('close', () => kill(p))
+    ctx.res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' })
+    p.stdout.pipe(vttFrom(t)).pipe(ctx.res)
   }
 }
 

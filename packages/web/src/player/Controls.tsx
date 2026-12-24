@@ -27,6 +27,8 @@ import { PlayerPanel } from './PlayerPanel'
 import { Working } from './Working'
 import { streamsOf } from './streams'
 import { usePlayingGame } from './StatsPanel'
+import { usePlayingAbout } from './AboutPanel'
+import { isSide } from './SidePanel'
 import { Spinner, ErrorCard, Volume } from './parts'
 
 export type Variant = 'dock' | 'full' | 'mini'
@@ -34,7 +36,7 @@ export type Variant = 'dock' | 'full' | 'mini'
 /** What is open over the picture: the list of channels (ChannelsPanel.tsx), or a page of the panel (PlayerPanel.tsx) */
 export type Panel = 'channels'
   | 'settings' | 'quality' | 'audio' | 'subs' | 'version' | 'info' | 'record' | 'sleep' | 'even' | 'together'
-  | 'stats'
+  | 'stats' | 'about'
 
 export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
   variant: Variant
@@ -76,6 +78,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
   const next = epgKey && item.kind === 'live' ? findNext(epg.get(epgKey), showTime) : undefined
   // Is it a game? Then its numbers are a button away
   const game = usePlayingGame()
+  const about = usePlayingAbout()
   const playing = s.status === 'playing' || s.status === 'buffering'
   const loading = s.status === 'loading' || s.status === 'buffering'
   const canSeek = s.timeshift || (!s.live && s.hasDuration)
@@ -135,7 +138,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
         className="player-click"
         onClick={() => {
           // (the game's numbers aren't over the picture: they stay)
-          if (panel && panel !== 'stats') { setPanel(null); return }
+          if (panel && !isSide(panel)) { setPanel(null); return }
           if (variant === 'dock') player.setMode('full'); else player.togglePlay()
         }}
       />
@@ -455,6 +458,16 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               <Icon name="trophy" />
             </button>
           )}
+          {about && !(tvLayout && variant === 'dock') && (
+            <button
+              className={'pbtn' + (panel === 'about' ? ' on' : '')}
+              onClick={() => toggle('about')}
+              aria-label={`About ${about.title}`}
+              title={`About ${about.title}: what it is about and who is in it, beside the picture`}
+            >
+              <Icon name="info" />
+            </button>
+          )}
           {streams.length > 0 && (
             <button
               className={'pbtn' + (panel === 'version' ? ' on' : '')}
@@ -476,7 +489,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
             </button>
           )}
           <button
-            className={'pbtn' + (panel && panel !== 'stats' && panel !== 'version' ? ' on' : '')}
+            className={'pbtn' + (panel && !isSide(panel) && panel !== 'version' ? ' on' : '')}
             onClick={() => toggle('settings')}
             aria-label="Playback options"
             title="Playback options: picture quality, audio track, subtitles, channel stream, even volume, sleep timer, and details of the stream"
@@ -492,17 +505,17 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           {!held && !couch && (variant !== 'full' || fs || !!document.documentElement.requestFullscreen) && (
             <button
               className="pbtn"
-              onClick={() => toggleFull(fs ? 'full' : 'dock')}
-              aria-label={fs ? 'Exit full screen' : 'Full screen'}
-              title={fs ? 'Exit full screen (F)' : 'Full screen (F)'}
+              onClick={() => toggleFull(fs && variant === 'full' ? 'full' : 'dock', true)}
+              aria-label={fs && variant === 'full' ? 'Exit full screen' : 'Full screen'}
+              title={fs && variant === 'full' ? 'Exit full screen (F)' : 'Full screen (F)'}
             >
-              <Icon name={fs ? 'exitfs' : 'fullscreen'} />
+              <Icon name={fs && variant === 'full' ? 'exitfs' : 'fullscreen'} />
             </button>
           )}
         </div>
       </div>
 
-      {panel && panel !== 'channels' && panel !== 'stats' && (
+      {panel && panel !== 'channels' && !isSide(panel) && (
         <PlayerPanel panel={panel} setPanel={setPanel} programmeDesc={programme?.desc} />
       )}
     </div>

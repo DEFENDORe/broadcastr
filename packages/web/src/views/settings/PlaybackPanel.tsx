@@ -116,6 +116,42 @@ export function PlaybackSettings () {
             </select>
           </Row>
         )}
+        <Row label="Subtitle size" hint="Also for the captions of a TV channel. Larger reads better from a couch.">
+          <select
+            value={s.subSize}
+            onChange={(e) => updateSettings({ subSize: e.target.value as typeof s.subSize })}
+            aria-label="Subtitle size"
+          >
+            <option value="small">Small</option>
+            <option value="normal">Normal</option>
+            <option value="large">Large</option>
+            <option value="largest">Largest</option>
+          </select>
+        </Row>
+        <Row label="Behind the words" hint="What the words stand on, so they can be read over a bright picture.">
+          <select
+            value={s.subBack}
+            onChange={(e) => updateSettings({ subBack: e.target.value as typeof s.subBack })}
+            aria-label="Behind the words of subtitles"
+          >
+            <option value="none">Nothing (an outline)</option>
+            <option value="shade">A dark shade</option>
+            <option value="solid">Black</option>
+          </select>
+        </Row>
+        <Row label="Subtitle colour">
+          <select
+            value={s.subColour}
+            onChange={(e) => updateSettings({ subColour: e.target.value as typeof s.subColour })}
+            aria-label="Subtitle colour"
+          >
+            <option value="white">White</option>
+            <option value="yellow">Yellow</option>
+          </select>
+        </Row>
+        <div className={`sub-sample sub-${s.subSize} back-${s.subBack} colour-${s.subColour}`} aria-hidden="true">
+          <span>This is how subtitles look.</span>
+        </div>
       </Group>
       <Group title="Elsewhere">
         <Row label="Default stream" hint="Which one plays of a channel, movie or show that comes in several.">

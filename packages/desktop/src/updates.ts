@@ -1,4 +1,4 @@
-// Getting a new version of the desktop app: asked for in Settings → Updates or in the app's menu, never by itself,
+// Getting a new version of the desktop app: asked for in the tray's menu, never by itself,
 // as this computer may be recording. The installers come from broadcastr's releases on GitHub; the updater checks
 // each against the SHA-512 published with it.
 //
@@ -17,9 +17,9 @@ const PAGE = 'https://github.com/DEFENDORe/broadcastr/releases/latest'
 interface Around {
   /** What would be cut off: "a recording is running" (empty: nothing) */
   busy: () => string
-  /** How far the download is, 0 to 1 (null: none is running) */
+  /** How far the download is, 0 to 1 (null: none is running): the tray says so */
   progress: (done: number | null) => void
-  /** Stops the server and lets the windows close */
+  /** Stops the server */
   prepareToQuit: () => Promise<void>
 }
 
@@ -33,7 +33,7 @@ function macSigned () {
 }
 
 /** Whether this copy of the app can install a new version by itself */
-export function canInstall () {
+function canInstall () {
   if (!app.isPackaged) return false
   if (process.platform === 'darwin') return macSigned()
   return process.platform === 'win32' || !!process.env.APPIMAGE

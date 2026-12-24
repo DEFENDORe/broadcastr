@@ -27,6 +27,8 @@ export function playbackRoutes (api: Api) {
       caps?: ClientCaps
       quality?: string
       audio?: number
+      /** Subtitles that are pictures, to draw into the picture: their place in the plan's list */
+      burn?: number
       force?: 'direct' | 'remux' | 'transcode'
       start?: number
       stop?: number
@@ -94,6 +96,7 @@ export function playbackRoutes (api: Api) {
       plan = await s.vod.plan(it, caps, {
         quality: b.quality ?? prefs.streamQuality,
         audio: b.audio,
+        burn: typeof b.burn === 'number' && b.burn >= 0 ? b.burn : undefined,
         gone: wish.signal,
         device: ctx.device,
         // (subtitles are in the preferred language unless another was chosen for them)

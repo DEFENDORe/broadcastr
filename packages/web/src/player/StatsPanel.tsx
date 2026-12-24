@@ -1,10 +1,8 @@
-// The game that is being watched, in numbers. Nobody opens this to stop watching, so it never lies over the picture:
-// on a big player the picture makes room and this is the column beside it; the small player on a page keeps its place,
-// and this goes beside or under it. The controls come and go meanwhile as they always do. The button for it is only
-// there while what plays is a game the Sports page knows (the same details as on that page).
+// The game that is being watched, in numbers, beside the picture (SidePanel.tsx has the frame it shares with what
+// TMDB knows of a film or a programme). The controls come and go meanwhile as they always do. The button for it is
+// only there while what plays is a game the Sports page knows (the same details as on that page).
 
-import { useEffect, useState, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, type RefObject } from 'react'
 import type { Game } from '@broadcastr/core/sports/espn'
 import { epg, findAt } from '../guide/epg'
 import { PadKey } from '../ui/ButtonHints'
@@ -13,6 +11,7 @@ import { gameById, useHidden, useSports, watchSports } from '../sports/store'
 import { GameDetails, type StatsKeys } from '../views/sports/GameStats'
 import { playingGuide } from './channelGuide'
 import { rewoundTo } from './position'
+import { SideSheet } from './SidePanel'
 import { usePlayer } from './state'
 
 /** How long before a programme's start in the guide a game's own programme may begin (ms): a replay is cut wider */
@@ -90,9 +89,6 @@ export function StatsColumn ({ game, close, keys, couch }: Props) {
   )
 }
 
-/** Room beside the small player from this width on (px); with less, it goes under it */
-const BESIDE = 340
-
 /** The small player on a page: beside it where there is room, else under it, over the rest of the page */
 export function StatsSheet ({ game, close, host }: {
   game: Game
@@ -101,49 +97,10 @@ export function StatsSheet ({ game, close, host }: {
 }) {
   const hidden = useHidden()
   const again = useWatchedAgain(game)
-  const [at, setAt] = useState<React.CSSProperties>()
   useEffect(() => watchSports(), [])
-  // (not a layout effect: when this opens with the player, the player isn't in `host` yet at that point)
-  useEffect(() => {
-    const place = () => {
-      const box = host.current?.getBoundingClientRect()
-      if (!box) return
-      const room = innerWidth - box.right
-      setAt(room >= BESIDE
-        ? { top: 0, bottom: 0, right: 0, width: Math.min(420, room - 12) }
-        : { top: Math.round(box.bottom), bottom: 0, left: 0, right: 0 })
-    }
-    place()
-    const watch = new ResizeObserver(place)
-    if (host.current) watch.observe(host.current)
-    addEventListener('resize', place)
-    return () => { watch.disconnect(); removeEventListener('resize', place) }
-  }, [host])
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      e.preventDefault()
-      close()
-    }
-    addEventListener('keydown', esc, true)
-    return () => removeEventListener('keydown', esc, true)
-  }, [close])
-  if (!at) return null
-  return createPortal(
-    // (what is pressed here isn't pressed on the player, whose child this is to React)
-    <aside
-      className={'gs-side sheet' + (at.left === 0 ? ' under' : '')}
-      style={at}
-      aria-label={`${game.away.name} at ${game.home.name}: details`}
-      onKeyDown={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      data-nav-section="stats"
-    >
+  return (
+    <SideSheet close={close} host={host} label={`${game.away.name} at ${game.home.name}: details`}>
       <GameDetails key={game.id} g={game} hidden={again || hidden(game)} again={again} onClose={close} />
-    </aside>,
-    document.body,
+    </SideSheet>
   )
 }

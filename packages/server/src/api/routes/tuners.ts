@@ -91,6 +91,15 @@ export function tunerRoutes (api: Api) {
     })
     ctx.res.end(data ?? undefined)
   })
+  // The closed captions of a channel, around where this viewer is (`at`: the moment it watches, ms): asked for
+  // every second or so while somebody has them on. `none`: its picture carries none that can be read.
+  r.get('/api/tuners/:id/captions', (ctx) => {
+    const t = tunerOf(api, ctx)
+    const at = Number(ctx.query.get('at'))
+    const key = `${me(ctx).id}:${(ctx.query.get('v') ?? '').slice(0, 80)}`
+    const events = Number.isFinite(at) ? t.captions(key, at) : []
+    return ctx.json(events ? { events } : { events: [], none: true })
+  })
   r.del('/api/tuners/:id/viewers/:v', (ctx) => {
     s.tuners.get(ctx.params.id)?.removeViewer(ctx.params.v)
     return ctx.json({ ok: true })

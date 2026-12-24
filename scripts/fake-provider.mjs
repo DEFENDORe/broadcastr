@@ -10,6 +10,7 @@
 //                                  [--tmdb-delay 60] the stand-in TMDB answers after this many ms, like the real one
 //                                  [--tmdb-limit 40] ...and answers 429 past this many requests a second
 //                                  [--adult]        one more movie, in a category named as adult content
+//                                  [--subs]         one more movie, with English and French subtitles in it
 //                                  [--logos]        channels get logos: dark, white, coloured, black-and-white, boxed
 // [--archive-rate 200] catch-up is sent at this many kB a second (else as fast as it goes)
 // [--archive-sd] News 24 SD keeps an archive as News 24 HD does, of one day
@@ -25,7 +26,9 @@
 
 import http from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, statSync, createReadStream, readdirSync, readFileSync } from 'node:fs'
+import {
+  existsSync, mkdirSync, statSync, createReadStream, readdirSync, readFileSync, writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 const args = process.argv.slice(2)
@@ -166,6 +169,27 @@ const MOVIES = [
     ext: 'mkv',
   },
 ]
+// --subs: one more movie, with subtitles in it (a line every five seconds, in English and in French)
+if (args.includes('--subs')) {
+  const lines = (word) => Array.from({ length: 12 }, (_, i) =>
+    `${i + 1}\n00:00:${String(i * 5 + 1).padStart(2, '0')},000 --> 00:00:${String(i * 5 + 4).padStart(2, '0')},000\n${word} ${i + 1}\n`).join('\n')
+  mkdirSync(DIR, { recursive: true })
+  writeFileSync(join(DIR, 'en.srt'), lines('Line'))
+  writeFileSync(join(DIR, 'fr.srt'), lines('Ligne'))
+  MOVIES.push({
+    id: 297,
+    name: 'Subtitled Film (2020)',
+    ext: 'mkv',
+    file: make('movie-subs.mkv', [
+      '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=60',
+      '-f', 'lavfi', '-i', 'sine=frequency=500:duration=60',
+      '-i', join(DIR, 'en.srt'), '-i', join(DIR, 'fr.srt'),
+      '-map', '0:v', '-map', '1:a', '-map', '2:s', '-map', '3:s',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'srt',
+      '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fre',
+    ]),
+  })
+}
 // A title in a category a provider would mark as adult, for "hide adult content"
 const ADULT = args.includes('--adult')
 if (ADULT) MOVIES.push({ id: 299, name: 'Late Night Test (2020)', file: MOVIES[0].file, ext: 'mp4', cat: '11' })
