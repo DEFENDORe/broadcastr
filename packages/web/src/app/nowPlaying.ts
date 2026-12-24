@@ -4,6 +4,7 @@
 import { createStore } from '../lib/store'
 import { playerStore } from '../player/state'
 import { whatPlays } from '../player/whatPlays'
+import { watchedAt } from '../player/position'
 import { groupOfList } from '../player/listGroup'
 import { sameChannel } from '../player/trail'
 import { backend } from '../backend'
@@ -16,15 +17,14 @@ import { showFull } from '../player/fullscreen'
 /**
  * Live TV listens to this: switch to `groupKey`, bring it into view in the list of groups, and focus `channelId` in
  * the guide/list, on the programme that is on at `time` (null: now). The guide then begins at the half hour of that
- * moment; `whole`: where that programme begins.
+ * moment.
  */
 export const liveReveal = createStore<{
   channelId: string | null
   groupKey: string | null
   time: number | null
-  whole: boolean
   n: number
-}>({ channelId: null, groupKey: null, time: null, whole: false, n: 0 })
+}>({ channelId: null, groupKey: null, time: null, n: 0 })
 
 /** Opens a title's page, unless that is where we are (opening it again would only add a Back step) */
 function openPage (kind: 'movie' | 'series', id: string) {
@@ -45,9 +45,10 @@ export async function goToNowPlaying () {
       const from = playing.lineup.some((c) => sameChannel(c, ch)) ? groupOfList(playing.lineup) : undefined
       const groupKey = from ?? await backend.channelGroupKey(ch)
       localStorage.setItem('broadcastr.liveGroup', groupKey)
-      // Live: the programme on now. Rewound, or from the archive: the one being watched
-      const time = whatPlays(itemRef(it), playing).at || null
-      liveReveal.set((s) => ({ channelId: ch.id, groupKey, time, whole: it.kind === 'catchup', n: s.n + 1 }))
+      // Live: the programme on now. Rewound, or from the archive: the one being watched, at the place in it
+      // that plays (the guide has a line there)
+      const time = watchedAt(playing) || whatPlays(itemRef(it), playing).at || null
+      liveReveal.set((s) => ({ channelId: ch.id, groupKey, time, n: s.n + 1 }))
       navigate('live')
       break
     }

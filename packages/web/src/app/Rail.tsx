@@ -97,7 +97,7 @@ export function RailItem ({ item: n, view, recording, busy }: {
       <Icon name={n.icon} size={22} />
       <span>{n.label}</span>
       {busy && (
-        <span className="rail-dot busy" title="Channels or a TV guide are being loaded. See Settings → IPTV sources." />
+        <span className="rail-dot busy" title="Channels or a TV guide are being loaded. See Settings → IPTV Manager." />
       )}
       {n.view === 'recordings' && recording && (
         <span className="rail-dot rec" title="Something is being recorded right now" />

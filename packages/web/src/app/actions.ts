@@ -52,8 +52,8 @@ export async function deleteEpgSource (id: string) {
   bump(['epg', 'programmes'])
 }
 
-export async function moveEpgSource (id: string, dir: -1 | 1) {
-  await backend.moveEpgSource(id, dir)
+export async function orderEpgSources (ids: string[]) {
+  await backend.orderEpgSources(ids)
   await backend.refreshEpgSources()
   bump(['epg'])
 }

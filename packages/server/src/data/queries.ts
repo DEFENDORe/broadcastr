@@ -426,7 +426,7 @@ export class Queries {
   /**
    * The groups there are, as the group lists have them. `plain`: as other apps are offered them, each under the
    * name its provider gave it, whatever the setting that lists them by their tags. `all_`: with those an admin
-   * left out of the lineup, marked `hidden`, for the Guide Manager.
+   * left out of the lineup, marked `hidden`, for the IPTV Manager.
    */
   groupsFor (viewer: Viewer, kind: ItemKind, plain = false, all_ = false): GroupEntry[] {
     const sources = this.catalog.all().filter((s) => s.enabled)

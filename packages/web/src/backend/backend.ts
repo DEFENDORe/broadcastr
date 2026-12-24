@@ -79,7 +79,7 @@ export class Backend {
 
   async refreshTmdb () { this.tmdb = (await this.tmdbStatus()).on; appStore.set({ tmdb: this.tmdb }) }
 
-  /** How the lists are made is the server's (the Guide Manager), and comes with the profile's own settings */
+  /** How the lists are made is the server's (the IPTV Manager), and comes with the profile's own settings */
   async refreshLineup () {
     const { combineVariants, qualityPref, hideNoGuide } = (await get('/api/me')).prefs as UserPrefs
     settingsStore.set({ ...settingsStore.get(), combineVariants, qualityPref, hideNoGuide })
@@ -126,7 +126,7 @@ export class Backend {
     return saved
   }
   async deleteEpgSource (id: string) { await del(`/api/epg/${ID(id)}`) }
-  async moveEpgSource (id: string, dir: -1 | 1) { await post(`/api/epg/${ID(id)}/move`, { dir }) }
+  async orderEpgSources (ids: string[]) { await post('/api/epg/order', { ids }) }
   async importEpg (id: string, file?: Blob) {
     if (file) await api(`/api/epg/${ID(id)}/upload?${q({ name: (file as File).name })}`, { method: 'POST', body: file })
     else await post(`/api/epg/${ID(id)}/refresh`)
@@ -135,11 +135,12 @@ export class Backend {
   // ---------------------------------------------------------------- browsing
 
   groups (kind: ItemKind) { return get<GroupEntry[]>(`/api/groups?${q({ kind })}`) }
-  /** … as the Guide Manager lists them: with those left out of the lineup, marked (admins) */
+  /** … as the IPTV Manager lists them: with those left out of the lineup, marked (admins) */
   managedGroups (kind: ItemKind) { return get<GroupEntry[]>(`/api/manage/groups?${q({ kind })}`) }
   /** A provider's group left out of the lineup, or back in it: for everybody (admins) */
-  async hideGroup (id: string, hidden: boolean) {
-    await post('/api/manage/group', { id, hidden })
+  async hideGroup (id: string, hidden: boolean) { await this.hideGroups([id], hidden) }
+  async hideGroups (ids: string[], hidden: boolean) {
+    await post('/api/manage/group', { ids, hidden })
     bump(['groups', 'channels', 'movies', 'series'])
   }
   channels (groupKey: string, sort: 'provider' | 'name') {

@@ -192,13 +192,13 @@ export function LiveView () {
   // "Now playing": switch to the playing channel's group and focus it
   const reveal = useStore(liveReveal, (s) => s)
   const pendingReveal = useRef<{
-    id: string, group: string | null, time: number | null, whole: boolean
+    id: string, group: string | null, time: number | null
   } | null>(null)
   useEffect(() => {
     if (reveal.n === revealConsumed || !reveal.channelId) return
     revealConsumed = reveal.n
     pendingReveal.current = {
-      id: reveal.channelId, group: reveal.groupKey, time: reveal.time, whole: reveal.whole,
+      id: reveal.channelId, group: reveal.groupKey, time: reveal.time,
     }
     setKind('')
     if (reveal.groupKey) setGroupKey(reveal.groupKey)
@@ -230,7 +230,7 @@ export function LiveView () {
       if (mode === 'guide') {
         // (the focus first: the guide puts its highlight on something in sight when it comes)
         guideRef.current?.focus()
-        guideRef.current?.showChannelNow(idx, want.time ?? undefined, want.whole)
+        guideRef.current?.showChannelNow(idx, want.time ?? undefined)
       } else {
         setListScrollTo({ id: rowId, n: Date.now() })
       }
@@ -349,7 +349,7 @@ export function LiveView () {
             {groupName} <span className="muted">{channels.length.toLocaleString()}</span>
           </h2>
           {couch && tvPlaying ? <Browsing sel={selected} playing={marked} /> : <span className="grow" />}
-          {/* (favourites are a profile's own, so their order is set here and not in the Guide Manager) */}
+          {/* (favourites are a profile's own, so their order is set here and not in the IPTV Manager) */}
           {favIds && favIds.length > 1 && !couch && (
             <button
               className="btn ghost small" title="Put your favorites in order"

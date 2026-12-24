@@ -172,7 +172,7 @@ export function SourceDialog ({ id }: { id?: string }) {
             <h3>What do you want to see?</h3>
             <FilterPrefsEditor prefs={form.filter} onChange={(filter) => up({ filter })} />
             <p className="muted small">
-              You can fine-tune individual groups after the first load (Settings → IPTV sources → Filter).
+              You can fine-tune individual groups after the first load (Settings → IPTV Manager → Sources → Filter).
             </p>
           </div>
         )}

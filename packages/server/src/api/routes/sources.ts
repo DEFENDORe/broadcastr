@@ -110,10 +110,13 @@ export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
     (ctx) => { s.catalog.cancel('epg:' + ctx.params.id); return ctx.json({ ok: true }) },
     'admin'
   )
+  // The order the guides are used in: the first that has programmes for a channel is its guide
   r.post(
-    '/api/epg/:id/move',
+    '/api/epg/order',
     async (ctx) => {
-      s.catalog.moveEpg(ctx.params.id, (await ctx.body<{ dir: -1 | 1 }>()).dir)
+      const ids = (await ctx.body<{ ids?: unknown }>()).ids
+      if (!Array.isArray(ids)) throw new HttpError(400, 'Which order?')
+      s.catalog.orderEpgs(ids.filter((x): x is string => typeof x === 'string').slice(0, 1000))
       return ctx.json({ ok: true })
     },
     'admin'

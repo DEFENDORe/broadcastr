@@ -202,12 +202,13 @@ export class Catalog {
     this.app.changed(['epg', 'programmes'])
   }
 
-  moveEpg (id: string, dir: -1 | 1) {
+  /** The guides in this order; one that isn't named keeps its place after those that are */
+  orderEpgs (ids: string[]) {
+    const place = new Map(ids.map((id, i) => [id, i]))
     const list = this.epgs()
-    const i = list.findIndex((e) => e.id === id)
-    const j = i + dir
-    if (i < 0 || j < 0 || j >= list.length) return
-    ;[list[i], list[j]] = [list[j], list[i]]
+    if (!list.some((e) => place.has(e.id))) return
+    // (a stable sort: those not named stay in the order they had)
+    list.sort((a, b) => (place.get(a.id) ?? 1e9) - (place.get(b.id) ?? 1e9))
     this.db.tx(() =>
       list.forEach((e, k) => {
         e.order = k

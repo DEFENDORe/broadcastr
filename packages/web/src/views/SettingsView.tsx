@@ -12,7 +12,7 @@ import { bump } from '../input/highlight'
 import { useCouch } from '../input/couch'
 import { shell } from '../shell/shell'
 import { FilterDialog } from './settings/FilterEditor'
-import { ServerPanel, IptvOptions } from './settings/ServerPanel'
+import { ServerPanel } from './settings/ServerPanel'
 import { LibraryPanel } from './settings/LibraryPanel'
 import { UsersPanel, ProfilePanel } from './settings/UsersPanel'
 import { DevicesPanel } from './settings/DevicesPanel'
@@ -21,18 +21,17 @@ import { UpdatePanel, useUpdate } from './settings/UpdatePanel'
 import { NotifyPanel } from './settings/NotifyPanel'
 import { BackupPanel } from './settings/BackupPanel'
 import { SourceDialog } from './settings/SourceDialog'
-import { SourcesSettings } from './settings/SourcesPanel'
 import { ControlsHelp } from './settings/ControlsPanel'
 import { GeneralSettings } from './settings/GeneralPanel'
 import { PlaybackSettings } from './settings/PlaybackPanel'
 import { ScopeTag, type Scope } from './settings/parts'
 import { ServerArtwork } from './settings/ArtworkPanel'
 import { SportsSettings } from './settings/SportsPanel'
-import { GuideManager } from './settings/GuideManager'
+import { IptvManager } from './settings/IptvManager'
+import { AddGuideDialog } from './settings/AddGuideDialog'
 import { VersionsDialog } from './settings/VersionsDialog'
 import { ChannelLookDialog } from './settings/ChannelLookDialog'
 import { TeamsDialog } from './settings/TeamsDialog'
-import { GuideSettings } from './settings/GuidePanel'
 
 interface SectionDef {
   id: SettingsSection
@@ -104,19 +103,10 @@ const GROUPS: SectionGroup[] = [
     sections: [
       {
         id: 'iptv',
-        label: 'IPTV sources',
+        label: 'IPTV Manager',
         icon: 'tv',
-        blurb: 'Xtream logins, M3U playlists and XMLTV guides',
+        blurb: 'Sources, guides, groups and channels: the lineup for everybody',
         admin: true,
-        scope: 'all',
-      },
-      {
-        id: 'channels',
-        label: 'Guide Manager',
-        icon: 'list',
-        blurb: 'The lineup for everybody: groups, order, names, hidden channels, guides',
-        admin: true,
-        server: true,
         scope: 'all',
       },
       {
@@ -269,6 +259,7 @@ export function SettingsView () {
         </p>
         {dialog?.kind === 'source' && <SourceDialog id={dialog.id} />}
         {dialog?.kind === 'filter' && <FilterDialog id={dialog.id} />}
+        {dialog?.kind === 'addGuide' && <AddGuideDialog />}
       </div>
     )
   }
@@ -313,11 +304,10 @@ export function SettingsView () {
           {current.id === 'profile' && <ProfilePanel />}
           {current.id === 'playback' && <PlaybackSettings />}
           {current.id === 'controls' && <ControlsHelp />}
-          {current.id === 'channels' && <GuideManager />}
           {current.id === 'sports' && <SportsSettings />}
           {current.id === 'updates' && <UpdatePanel />}
           {current.id === 'notify' && <NotifyPanel />}
-          {current.id === 'iptv' && <><SourcesSettings /><GuideSettings /><IptvOptions /></>}
+          {current.id === 'iptv' && <IptvManager />}
           {current.id === 'library' && <LibraryPanel />}
           {current.id === 'art' && <ServerArtwork />}
           {current.id === 'server' && <ServerPanel />}
@@ -330,6 +320,7 @@ export function SettingsView () {
       </div>
       {dialog?.kind === 'source' && <SourceDialog id={dialog.id} />}
       {dialog?.kind === 'filter' && <FilterDialog id={dialog.id} />}
+      {dialog?.kind === 'addGuide' && <AddGuideDialog />}
       {dialog?.kind === 'versions' && <VersionsDialog id={dialog.id} />}
       {dialog?.kind === 'channelLook' && <ChannelLookDialog id={dialog.id} />}
       {dialog?.kind === 'teams' && <TeamsDialog league={dialog.league} />}

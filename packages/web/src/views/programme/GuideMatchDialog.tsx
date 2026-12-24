@@ -106,7 +106,7 @@ export function GuideMatchDialog () {
         </p>
         <SearchField value={q} onChange={setQ} placeholder="A channel, or what’s on now" />
         <div className="gm-list">
-          {!guides && <p className="muted">No guides added yet (Settings → IPTV sources).</p>}
+          {!guides && <p className="muted">No guides added yet (Settings → IPTV Manager → Guides).</p>}
           {shown.map((g) => (
             <button
               key={g.key}

@@ -4,7 +4,6 @@
 import { useSettings } from '../../app/state'
 import { updateSettings } from '../../app/actions'
 import { KINDS } from '@broadcastr/core/lib/genre'
-import { OFF, OWN, PALETTE, shownKinds } from '../../guide/kindColours'
 import { Row, Toggle } from './parts'
 
 /** Pixels for an hour, and for a row: a name says more than a number, and needs no typing on a TV */
@@ -28,47 +27,12 @@ function Size ({ value, sizes, label, onChange }: {
   )
 }
 
-/** What the bar at the beginning of a programme says: only the kinds that have one */
-function ColourKey ({ shown }: { shown: Set<string> }) {
-  if (!shown.size) return null
+/** What the bar at the beginning of a programme says */
+function ColourKey () {
   return (
     <div className="kind-key">
       <b>Colours in the guide</b>
-      <ul>
-        {KINDS.filter(([kind]) => shown.has(kind)).map(([kind, name]) => (
-          <li key={kind} className={'genre-' + kind}>{name}</li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-/** Each kind with the colour it has, to give it another or none */
-function KindColours ({ chosen }: { chosen: Record<string, string> }) {
-  const set = (kind: string, colour: string) => {
-    const next = { ...chosen }
-    if (colour) next[kind] = colour
-    else delete next[kind]
-    updateSettings({ guideKindColours: next })
-  }
-  return (
-    <div className="kind-rows kind-key" data-nav-lines>
-      {KINDS.map(([kind, name]) => {
-        const now = chosen[kind] ?? ''
-        const own = PALETTE.find(([key]) => key === OWN[kind])?.[1] ?? ''
-        return (
-          <label key={kind} className={'kind-row genre-' + kind + (now === OFF ? ' none' : '')}>
-            <span>{name}</span>
-            <select value={now} aria-label={`Colour of ${name}`} onChange={(e) => set(kind, e.target.value)}>
-              <option value="">{own} (its own)</option>
-              {PALETTE.filter(([key]) => key !== OWN[kind]).map(([key, label]) => (
-                <option key={key} value={key}>{label}</option>
-              ))}
-              <option value={OFF}>No colour</option>
-            </select>
-          </label>
-        )
-      })}
+      <ul>{KINDS.map(([kind, name]) => <li key={kind} className={'genre-' + kind}>{name}</li>)}</ul>
     </div>
   )
 }
@@ -115,9 +79,7 @@ export function GuideLooks ({ brief }: { brief?: boolean }) {
           onChange={(v) => updateSettings({ guideKinds: v })}
         />
       </Row>
-      {s.guideKinds && (brief
-        ? <ColourKey shown={shownKinds(true, s.guideKindColours)} />
-        : <KindColours chosen={s.guideKindColours} />)}
+      {s.guideKinds && <ColourKey />}
     </>
   )
 }

@@ -25,7 +25,7 @@ export interface GroupEntry {
   locked?: boolean
   /** A section title in the list ("Your library"), not a category */
   heading?: boolean
-  /** A provider's group an admin left out of the lineup (only the Guide Manager is told of those) */
+  /** A provider's group an admin left out of the lineup (only the IPTV Manager is told of those) */
   hidden?: boolean
   /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
   sub?: boolean

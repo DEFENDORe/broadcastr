@@ -186,7 +186,7 @@ const MIGRATIONS: string[] = [
   );
   `,
   `
-  -- The lineup is the server's: one for everybody, set up by an admin (the Guide Manager), and what other apps
+  -- The lineup is the server's: one for everybody, set up by an admin (the IPTV Manager), and what other apps
   -- are given. Hidden channels, the stream that plays first, the order of lists and the groups somebody made were
   -- each profile's before: what the first admin had becomes the server's, and only Favourites stay a profile's.
   CREATE TABLE guide_channels (channel_id TEXT PRIMARY KEY, hidden INTEGER, first INTEGER);

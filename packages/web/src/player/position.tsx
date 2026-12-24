@@ -13,6 +13,20 @@ import { usePlayer, type PlayerState } from './state'
  */
 export const rewoundTo = (p: PlayerState) => (p.timeshift && p.live ? Math.floor(p.position / 15_000) * 15_000 : 0)
 
+/**
+ * The moment of a channel's past that is being watched (wall-clock ms), to the quarter minute: rewound to, or
+ * from the archive. 0 when it is live, and for anything that is no channel.
+ */
+export const watchedAt = (p: PlayerState) => {
+  const it = p.item
+  if (it?.kind === 'catchup') {
+    // (a game's end is stretched on purpose: it is still that programme)
+    const at = Math.min(it.programme.start + p.position * 1000, it.programme.stop - 1)
+    return Math.floor(Math.max(it.programme.start, at) / 15_000) * 15_000
+  }
+  return it?.kind === 'live' && !p.atLive ? rewoundTo(p) : 0
+}
+
 /** How far behind live, as "−1:23" */
 export function Behind () {
   const secs = usePlayer((p) => Math.max(0, Math.round((p.liveEdge - p.position) / 1000)))

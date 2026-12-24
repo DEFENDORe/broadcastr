@@ -28,7 +28,7 @@ export class UserData {
       p.sportsLeagues = [...new Set([...p.sportsLeagues, ...fresh])]
       p.sportsLeaguesSeen = [...DEFAULT_PREFS.sportsLeagues]
     }
-    // How channels and titles are listed is the server's (the Guide Manager), the same for everybody
+    // How channels and titles are listed is the server's (the IPTV Manager), the same for everybody
     const s = this.app.settings
     return { ...p, combineVariants: s.combineVariants, qualityPref: s.qualityPref, hideNoGuide: s.hideNoGuide,
       showHidden: false }

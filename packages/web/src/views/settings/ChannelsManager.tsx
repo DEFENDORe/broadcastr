@@ -1,4 +1,4 @@
-// The Guide Manager's channels: every channel in one list, to see and change what was chosen for it: its name and
+// The IPTV Manager's channels: every channel in one list, to see and change what was chosen for it: its name and
 // picture, whether it is hidden, which guide it has, which of its streams (HD, FHD …) plays by default, and which
 // channels it is made of, by their names or by hand. Searching finds any channel, so the same list is where such
 // a choice is made for one that hasn't got one yet. All of it is the server's: for everybody, and for other apps.

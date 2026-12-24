@@ -43,12 +43,14 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   })
   // A provider's group left out of the lineup, or back in it
   r.post('/api/manage/group', async (ctx) => {
-    const b = await ctx.body<{ id?: unknown, hidden?: unknown }>()
-    if (typeof b.id !== 'string' || !b.id) throw new HttpError(400, 'Which group?')
-    s.lineup.hideGroup(b.id.slice(0, 500), b.hidden !== false)
+    const b = await ctx.body<{ id?: unknown, ids?: unknown, hidden?: unknown }>()
+    const ids = (Array.isArray(b.ids) ? b.ids : [b.id])
+      .filter((x): x is string => typeof x === 'string' && !!x).slice(0, 5000).map((x) => x.slice(0, 500))
+    if (!ids.length) throw new HttpError(400, 'Which group?')
+    s.lineup.hideGroups(ids, b.hidden !== false)
     return ctx.json({ ok: true })
   }, 'admin')
-  // Every group of a kind as the Guide Manager lists them: under the names their provider gave them, and those
+  // Every group of a kind as the IPTV Manager lists them: under the names their provider gave them, and those
   // left out too, marked
   r.get('/api/manage/groups', (ctx) => {
     const kind = ctx.query.get('kind')

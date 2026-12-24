@@ -365,7 +365,8 @@ test('a guide with nothing for a channel gives way to the next; an event speaks 
     Reds: 'Reds vs Blues',
   })
   // Moved to the top, it wins everywhere
-  await call(`/api/epg/${more.id}/move`, { dir: -1 })
+  await call('/api/epg/order', { ids: [more.id] })
+  assert.equal((await call('/api/epg'))[0].id, more.id, 'the others keep their order after it')
   assert.equal((await upcoming()).NEWS, 'Other news')
 })
 

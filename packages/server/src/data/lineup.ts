@@ -1,4 +1,4 @@
-// The server's lineup, as an admin set it up in the Guide Manager: which channels are hidden, which stream of a
+// The server's lineup, as an admin set it up in the IPTV Manager: which channels are hidden, which stream of a
 // channel plays first, the order of the groups and of the channels in one, and which of a provider's groups are
 // left out. One for everybody, and what other apps are given: only Favourites (and their order) are a profile's.
 // The groups an admin made are in myGroups.ts; names, pictures, merges and guides in looks.ts, joins.ts, queries.ts.
@@ -88,9 +88,13 @@ export class Lineup {
   }
 
   /** A provider's group left out of the lineup, or back in it */
-  hideGroup (groupId: string, hidden: boolean) {
-    if (hidden) this.db.run('INSERT OR IGNORE INTO guide_hidden_groups (group_id) VALUES (?)', groupId)
-    else this.db.run('DELETE FROM guide_hidden_groups WHERE group_id = ?', groupId)
+  hideGroups (groupIds: string[], hidden: boolean) {
+    this.db.tx(() => {
+      for (const id of groupIds) {
+        if (hidden) this.db.run('INSERT OR IGNORE INTO guide_hidden_groups (group_id) VALUES (?)', id)
+        else this.db.run('DELETE FROM guide_hidden_groups WHERE group_id = ?', id)
+      }
+    })
     this.app.changed(['groups', 'channels', 'movies', 'series'])
   }
 

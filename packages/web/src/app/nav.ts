@@ -15,6 +15,7 @@ export interface NavState {
   /** Overlay dialogs (remote: the remote of another device, and the list of them) */
   dialog: { kind: 'source', id?: string }
     | { kind: 'filter', id: string }
+    | { kind: 'addGuide' }
     | { kind: 'programme' }
     | { kind: 'guideMatch' }
     | { kind: 'versions', id: string }
@@ -83,12 +84,13 @@ export const openTitle = (kind: 'series' | 'movie', id: string) => {
 export const openDialog = (dialog: NavState['dialog']) => push({ ...navStore.get(), dialog })
 
 /** Settings is split into sections; this is the one on screen. */
-export type SettingsSection = 'general' | 'profile' | 'playback' | 'controls' | 'channels' | 'sports'
+export type SettingsSection = 'general' | 'profile' | 'playback' | 'controls' | 'sports'
   | 'iptv' | 'library' | 'art' | 'users' | 'parental' | 'server' | 'backups' | 'devices' | 'notify' | 'updates'
 /** Sections from before Settings was regrouped, and where they went */
 const MOVED: Record<string, SettingsSection> = {
   sources: 'iptv',
   guides: 'iptv',
+  channels: 'iptv',
   data: 'profile',
   guide: 'general',
   device: 'general',

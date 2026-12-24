@@ -1,4 +1,4 @@
-// Putting a list in order: the lines of the Guide Manager's groups, and the channels of one group in a dialog.
+// Putting a list in order: the lines of the IPTV Manager's groups, and the channels of one group in a dialog.
 // Each line has its buttons (up, down, to the top), so it works alike with a mouse, a finger, a keyboard, a
 // controller and a remote; a mouse can also drag a line by its handle (`dragLine.ts`). The order is the
 // server's, for everybody and for other apps (a profile's favourites are its own); what was never placed comes

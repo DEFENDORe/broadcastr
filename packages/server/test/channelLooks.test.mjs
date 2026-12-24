@@ -290,9 +290,14 @@ test('the lineup is the server’s: an admin sets it up, everybody has it, and o
       assert.deepEqual((await call('/api/search?q=kids%20one')).channels, [])
     })
   }
-  // (the Guide Manager still lists what was left out, to bring it back)
+  // (the IPTV Manager still lists what was left out, to bring it back)
   assert.equal((await call('/api/manage/groups?kind=live')).find((x) => x.key === kids).hidden, true)
 
+  // Several groups at once, as the manager's "Leave all out" does
+  await call('/api/manage/group', { ids: [kids, 'nothing of that name'], hidden: true })
+  assert.ok(!(await call('/api/groups?kind=live')).some((x) => x.key === kids))
+  await call('/api/manage/group', { ids: [kids, 'nothing of that name'], hidden: false })
+  assert.ok((await call('/api/groups?kind=live')).some((x) => x.key === kids))
   // Nobody else changes it
   await as(guest, async () => {
     for (const [path, body] of [

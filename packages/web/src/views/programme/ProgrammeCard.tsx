@@ -258,7 +258,7 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
             name={state.hidden ? 'Show channel again' : 'Hide channel'}
             on={state.hidden}
             tip={state.hidden ? 'Show this channel in the guide and lists again'
-              : 'Take this channel out of the guide and channel lists, for everybody. Bring it back in Settings → Guide Manager.'}
+              : 'Take this channel out of the guide and channel lists, for everybody. Bring it back in Settings → IPTV Manager.'}
             run={act(a.hide)}
           />
         )}

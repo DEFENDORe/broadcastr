@@ -1294,7 +1294,7 @@ test('a list of titles has each copy by its id alone, and plots only when asked 
 
 test('groups of your own: made, filled, listed under a heading of theirs, renamed, backed up, removed', async () => {
   const groups = (kind) => api('GET', '/api/groups?kind=' + kind)
-  // Their heading is there, and nothing in the list but groups (they are made in Settings → Guide Manager)
+  // Their heading is there, and nothing in the list but groups (they are made in Settings → IPTV Manager)
   let live = await groups('live')
   let at = live.findIndex((g) => g.key === 'h:my')
   assert.equal(live[at].name, 'Custom groups')
@@ -1323,7 +1323,7 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   ).then((r) => r.json())
   const cats = await asked('get_live_categories')
   assert.equal(cats[0].category_name, 'Late night')
-  assert.ok(cats.length > 1 && !cats.some((c) => /Guide Manager|Custom groups/.test(c.category_name)))
+  assert.ok(cats.length > 1 && !cats.some((c) => /IPTV Manager|Custom groups/.test(c.category_name)))
   const inIt = await asked('get_live_streams&category_id=' + cats[0].category_id)
   assert.deepEqual(inIt.map((c) => [c.name, c.category_id]), [a, b].map((c) => [c.name, cats[0].category_id]))
   const everything = await asked('get_live_streams')

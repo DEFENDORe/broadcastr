@@ -143,7 +143,7 @@ export function PhoneTop ({ view, sportsOn, busy, recording, playing }: {
         {busy && (
           <span
             className="rail-dot busy"
-            title="Channels or a TV guide are being loaded. See Settings → IPTV sources."
+            title="Channels or a TV guide are being loaded. See Settings → IPTV Manager."
           />
         )}
       </button>

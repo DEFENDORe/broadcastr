@@ -244,13 +244,13 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           {admin && variants.length > 1 && item.channel.id !== variants[0].id && (
             <button
               className="sp-opt"
-              title="This stream plays whenever anybody picks this channel. Change it in Settings → Guide Manager."
+              title="This stream plays whenever anybody picks this channel. Change it in Settings → IPTV Manager."
               onClick={() => {
                 close()
                 const { id } = item.channel
                 backend.setChannels(variants.map((v) => v.id), { first: id }).then(() => {
                   void askStreams()
-                  toast('This is the channel’s default stream from now on. Change it in Settings → Guide Manager.')
+                  toast('This is the channel’s default stream from now on. Change it in Settings → IPTV Manager.')
                 }, (e) => toast(errMsg(e), 'error'))
               }}
             >

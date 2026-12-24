@@ -16,7 +16,6 @@ import { useEpgVersion, useNow, useElementSize, useMediaQuery } from '../lib/hoo
 import { HOUR, MINUTE, fmtTime, clamp } from '@broadcastr/core/lib/util'
 import { useSports, useHidden, gameById, scoreLine } from '../sports/store'
 import { useSettings } from '../app/state'
-import { shownKinds } from './kindColours'
 import { canCatchup } from '@broadcastr/core/lib/catchup'
 import { keysMode, padMode, remoteMode } from '../input/mode'
 import { shift } from '../input/feel'
@@ -25,6 +24,7 @@ import { bump } from '../input/highlight'
 import { isCalm, useLight } from '../lib/light'
 import { isCouch, useCouch } from '../input/couch'
 import { playsIn, type Playing } from '../player/whatPlays'
+import { PlayLine } from './PlayLine'
 import { FILLER_STEP, buildBlocks, blockAt, type Block } from './blocks'
 import { ChannelCell, ProgrammeCell, NowButton } from './cells'
 import { fitTexts } from './inSight'
@@ -55,7 +55,7 @@ export interface GuideHandle {
   /** Focuses and reveals a channel row. */
   focusRow: (row: number) => void
   /** Centers a channel row at the current time and focuses what's on now. */
-  showChannelNow: (row: number, time?: number, whole?: boolean) => void
+  showChannelNow: (row: number, time?: number) => void
 }
 
 interface Props {
@@ -122,8 +122,6 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   const hidden = useHidden()
   const splitFiller = useSettings((s) => !s.guideContinuousFiller)
   const kindsOn = useSettings((s) => s.guideKinds)
-  const kindColours = useSettings((s) => s.guideKindColours)
-  const kinds = useMemo(() => shownKinds(kindsOn, kindColours), [kindsOn, kindColours])
 
   // Fixed time range for this mount (re-anchored hourly)
   const anchorHour = Math.floor(now / HOUR)
@@ -421,13 +419,11 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     scrollToNow,
     scrollToTime,
     focusRow: (row: number) => move(row, Math.max(focus.t, tOf(sp.scrollLeft)), true),
-    showChannelNow: (row: number, time?: number, whole?: boolean) => {
+    showChannelNow: (row: number, time?: number) => {
       const el = sp
       if (!el) return
       // (yesterday's game, watched from the archive, is further back than the guide goes)
       if (time !== undefined && time < rangeStart) time = undefined
-      const blocks = channels[row] ? blocksFor(channels[row]) : []
-      const block = time !== undefined ? blocks[blockAt(blocks, time)] : undefined
       following.current = false
       // Show where it landed with a short glow (the highlight ring is for the keyboard and controllers)
       if (
@@ -441,11 +437,9 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       }
       setFocus({ row, t: (time ?? Date.now()) + 1 })
       markProgrammatic(900)
-      // Now: the current half-hour (like the Now button). Earlier: the half-hour of that moment, or all of a
-      // programme from the archive, unless it is still on
-      if (whole && block && block.stop > Date.now()) time = undefined
-      const from = whole && block?.p ? block.start : time ?? 0
-      const left = time === undefined ? halfHourX() : Math.max(0, xOf(Math.floor(from / (30 * MINUTE)) * 30 * MINUTE))
+      // Now: the current half-hour (like the Now button). Earlier (rewound, or from the archive): the half-hour of
+      // the moment that plays, where the line of what plays is
+      const left = time === undefined ? halfHourX() : Math.max(0, xOf(Math.floor(time / (30 * MINUTE)) * 30 * MINUTE))
       const top = Math.max(0, row * rowHeight - (el.clientHeight - TIMEBAR_H) / 2 + rowHeight / 2)
       // (glide: it takes over from whatever is still sliding. Hundreds of channels are jumped, not slid past.)
       if (Math.abs(top - el.scrollTop) > el.clientHeight * 2) el.scrollTop = top
@@ -862,7 +856,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       const cut = x < scroll.left + chunkW * ahead && x + w > scroll.left
       cells.push(
         <ProgrammeCell key={b.start} row={r} block={b} x={x} w={w} h={rowHeight} now={now} cut={cut}
-          kind={p?.genre && kinds.has(p.genre) ? p.genre : undefined}
+          kind={kindsOn ? p?.genre : undefined}
           focused={focused} flashed={flashed} loading={loading}
           playing={!!on && playsIn(on, b, now)} device={on?.device}
           archive={!!p && b.stop <= now && canCatchup(ch, p.start, now)}
@@ -949,6 +943,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
           <div className="g-ticks-clip" style={{ left: headerW }}><div className="g-ticks" ref={ticksRef}>
             {labels}
             <div className="g-now-tick" style={{ left: nowX }} />
+            {playing && !playing.device && <PlayLine xOf={xOf} tick />}
           </div></div>
         </div>
       <div
@@ -963,6 +958,8 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
           {dayLines}
           {rows}
           <div className="g-now-line" style={{ left: nowX }} />
+          {/* (where a channel of this list is being watched, when that isn't now) */}
+          {playing && !playing.device && <PlayLine xOf={xOf} />}
         </div>
       </div>
       </div>
