@@ -19,7 +19,7 @@ export function SportsSettings () {
     <Group title="Sports tab">
       <Row
         label="Show Sports"
-        hint={"The Sports tab, live scores on guide programmes, and the \"Sports on now\" button in the guide. Turn it off if you don't follow sports."}
+        hint={"The Sports tab, live scores on guide programmes, and games counted as sport by the guide’s “On now” filter. Turn it off if you don't follow sports."}
       >
         <Toggle checked={s.sportsEnabled} onChange={(v) => updateSettings({ sportsEnabled: v })} label="Show Sports" />
       </Row>

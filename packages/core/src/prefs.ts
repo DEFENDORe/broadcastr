@@ -17,7 +17,7 @@ export interface UserPrefs {
   showPicks: boolean
   /** … and as rows on Home */
   homePicks: boolean
-  /** Sports: the Sports tab and its extras in the guide (score badges, "Sports on now") */
+  /** Sports: the Sports tab and its extras in the guide (score badges, games among what is "on now") */
   sportsEnabled: boolean
   /** Sports: leagues to follow (ESPN slugs like "hockey/nhl"), live scores on/off, spoiler-free */
   sportsLeagues: string[]
@@ -31,6 +31,10 @@ export interface UserPrefs {
   spoilerDays: string[]
   /** Guide: one continuous "No information" block per gap (else 2-hour pieces) */
   guideContinuousFiller: boolean
+  /** Guide: a bar of colour on each programme for the kind of thing it is */
+  guideKinds: boolean
+  /** … and for a kind, another colour than its own (a name from the web client's palette) or 'off' for none */
+  guideKindColours: Record<string, string>
   /** Show HD/FHD/SD/backup versions of a channel as one row */
   combineVariants: boolean
   /** Which version plays first: best quality, HD (skip 4K), or lowest (saves data) */
@@ -69,6 +73,8 @@ export const DEFAULT_PREFS: UserPrefs = {
   spoilerFree: false,
   spoilerDays: [],
   guideContinuousFiller: true,
+  guideKinds: true,
+  guideKindColours: {},
   combineVariants: true,
   qualityPref: 'hd',
   homeCountry: 'auto',

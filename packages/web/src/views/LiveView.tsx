@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Channel } from '@broadcastr/core/types'
+import { KINDS, type Kind } from '@broadcastr/core/lib/genre'
 import { channelsFor, groupsFor } from '../data/queries'
 import { useAsync, useDataVersion, useEpgVersion, useNow, useMediaQuery, useSticky } from '../lib/hooks'
 import { useApp, useSettings, toast } from '../app/state'
@@ -46,11 +47,14 @@ import { GuideOptions } from '../guide/GuideOptions'
 
 let revealConsumed = 0
 
-/** epgKeys airing sport right now (from the guide's genres/titles, plus games matched to programmes). */
-async function sportsNowKeys (progGame: Map<string, string>) {
+/** The kinds the filter above the guide offers, in its order, with the words for one */
+const FILTERS: Kind[] = ['sports', 'movie', 'series', 'news', 'kids', 'docs', 'music']
+const kindName = (k: Kind) => KINDS.find(([kind]) => kind === k)?.[1] ?? k
+
+/** Guide channels with a game on right now that the scoreboards know (its programme need not say it is sport) */
+function gamesNowKeys (progGame: Map<string, string>) {
   const now = Date.now()
   const keys = new Set<string>()
-  for (const k of await backend.sportsOnNow()) keys.add(k)
   for (const k of progGame.keys()) {
     const [key, start] = [k.slice(0, k.lastIndexOf('|')), Number(k.slice(k.lastIndexOf('|') + 1))]
     if (start <= now && start > now - 5 * HOUR) keys.add(key)
@@ -129,17 +133,16 @@ export function LiveView () {
   // Neither the groups nor a first list of channels are here yet: the guide's shape, and no word of there being none
   const coming = !allChannels.length && (activeKey ? loaded.key !== activeKey : groupsComing)
   const sportsOn = useSettings((s) => s.sportsEnabled)
-  const [sportsOnlyPref, setSportsOnly] = useSticky('live.sportsOnly', false)
-  const sportsOnly = sportsOn && sportsOnlyPref
+  // Only the channels with one kind of programme on right now, if somebody chose a kind (kept while away)
+  const [kind, setKind] = useSticky<Kind | ''>('live.kind', '')
   const progGame = useSports((s) => s.progGame)
   const minute = Math.floor(useNow(60_000) / 300_000)
-  // Checked all the time (cheap), so the button can show how many channels have sport on and grey out when none do
-  const [sport] = useAsync(
-    async () => (sportsOn ? { keys: await sportsNowKeys(progGame), of: progGame } : null),
-    [progGame, minute, version, sportsOn],
-    null as { keys: Set<string>, of: Map<string, string> } | null
+  // Asked all the time (cheap), so the list can say how many channels have each kind on, and grey out those none has
+  const [kindsOn] = useAsync(
+    async () => ({ kinds: await backend.kindsNow(), of: progGame }),
+    [progGame, minute, version],
+    null as { kinds: Record<string, string[]>, of: Map<string, string> } | null
   )
-  const sportKeys = sport?.keys ?? null
   const liveEventIds = useSports((s) => {
     const ids = new Set<string>()
     for (const g of s.games) {
@@ -149,33 +152,40 @@ export function LiveView () {
     }
     return [...ids].sort().join(',')
   })
-  const sportyChannels = useMemo(() => {
-    if (!sportKeys) return null
-    const events = new Set(liveEventIds ? liveEventIds.split(',') : [])
-    return allChannels.filter((c) => (c.epgKey && sportKeys.has(c.epgKey)) || events.has(c.id))
-  }, [allChannels, sportKeys, liveEventIds])
-  const sportsCount = sportyChannels?.length ?? 0
+  const byKind = useMemo(() => {
+    if (!kindsOn) return null
+    const out = new Map<Kind, Channel[]>()
+    for (const k of FILTERS) {
+      const keys = new Set(kindsOn.kinds[k] ?? [])
+      // (a game the scoreboards know is sport whatever its programme says, and so is a channel made for one)
+      const events = new Set(k === 'sports' && sportsOn && liveEventIds ? liveEventIds.split(',') : [])
+      if (k === 'sports' && sportsOn) for (const key of gamesNowKeys(kindsOn.of)) keys.add(key)
+      out.set(k, allChannels.filter((c) => (c.epgKey && keys.has(c.epgKey)) || events.has(c.id)))
+    }
+    return out
+  }, [allChannels, kindsOn, liveEventIds, sportsOn])
+  const ofKind = kind ? byKind?.get(kind) ?? null : null
+  const kindCount = ofKind?.length ?? 0
+  const anyKind = !!byKind && FILTERS.some((k) => byKind.get(k)!.length > 0)
   // It turns itself off when the last of them ends, and also when there turn out to be none on coming back to the
   // page: it is kept while the page is away, and the count going from nothing to nothing was no change to notice.
-  // Not before the count is known, though: in this group's own list, and with the games that are on, as an event
-  // channel is only sport by one of them, and those answer last when the page has just started.
+  // Not before the count is known, though: in this group's own list, and for sport with the games that are on, as
+  // an event channel is only sport by one of them, and those answer last when the page has just started.
   const gamesIn = useSports((s) => s.updated > 0 || !!s.error)
   const gamesAsked = useSettings((s) => s.sportsScores && s.sportsLeagues.length > 0)
-  const sportsKnown = !!sportyChannels && !!activeKey && loaded.key === activeKey
-    && sport?.of === progGame && (gamesIn || !gamesAsked)
+  const kindKnown = !!ofKind && !!activeKey && loaded.key === activeKey
+    && (kind !== 'sports' || !sportsOn || (kindsOn?.of === progGame && (gamesIn || !gamesAsked)))
   useEffect(() => {
-    if (sportsOnly && sportsKnown && sportsCount === 0) {
-      setSportsOnly(false)
-      toast('No sport on in this group anymore')
+    if (kind && kindKnown && kindCount === 0) {
+      setKind('')
+      toast(`No ${kindName(kind).toLowerCase()} on in this group anymore`)
     }
-  }, [sportsCount, sportsKnown]) // eslint-disable-line react-hooks/exhaustive-deps
-  const channels = useMemo(() => sportsOnly && sportyChannels ? sportyChannels : allChannels, [
-    allChannels, sportsOnly, sportyChannels,
-  ])
+  }, [kindCount, kindKnown]) // eslint-disable-line react-hooks/exhaustive-deps
+  const channels = useMemo(() => ofKind ?? allChannels, [allChannels, ofKind])
   const schedVersion = useDataVersion('schedules')
   const [marks] = useAsync(() => scheduleIndex(), [schedVersion], new Map<string, Set<string>>())
-  const favIds = useMemo(() => activeKey === 'fav' && !sportsOnly ? channels.map((c) => c.id) : null, [
-    activeKey, sportsOnly, channels,
+  const favIds = useMemo(() => activeKey === 'fav' && !kind ? channels.map((c) => c.id) : null, [
+    activeKey, kind, channels,
   ])
   // (what plays from this list remembers the group it is: "Now playing" comes back to it)
   useEffect(() => { if (loaded.key) listIs(channels, loaded.key) }, [channels, loaded.key])
@@ -190,7 +200,7 @@ export function LiveView () {
     pendingReveal.current = {
       id: reveal.channelId, group: reveal.groupKey, time: reveal.time, whole: reveal.whole,
     }
-    setSportsOnly(false)
+    setKind('')
     if (reveal.groupKey) setGroupKey(reveal.groupKey)
   }, [reveal.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const [listScrollTo, setListScrollTo] = useState<{ id: string, n: number } | null>(null)
@@ -349,21 +359,34 @@ export function LiveView () {
               {compact ? '' : 'Arrange'}
             </button>
           )}
-          {/* (the TV layout only has it while there is sport, or while it is on: it is the way to turn it off) */}
-          {sportsOn && (!couch || sportsCount > 0 || sportsOnly) && (
-          <button
-            className={'btn ghost small sports-toggle' + (sportsOnly ? ' on' : '')}
-            onClick={() => setSportsOnly((v) => !v)}
-            disabled={!sportsOnly && sportsCount === 0} aria-pressed={sportsOnly}
-            title={sportsOnly ? 'Show all channels again'
-              : sportsCount ? `Show only the ${sportsCount} channel${sportsCount === 1 ? '' : 's'} in this group with sport on right now`
-              : sportyChannels ? 'No sport on in this group right now'
-              : 'Checking…'}
-          >
-            <Icon name="trophy" size={16} />
-            {compact ? '' : 'Sports on now'}
-            {sportsCount > 0 && <span className="count-pill">{sportsCount}</span>}
-          </button>
+          {/* (the TV layout only has it while there is something to pick, or while it is on: to turn it off) */}
+          {(!couch || anyKind || kind) && (
+            <label
+              className={'jump kind-filter' + (kind ? ' on genre-' + kind : '')}
+              title="Show only the channels of this group with one kind of programme on right now"
+            >
+              <Icon name="rows" size={18} />
+              <select
+                className="jump-select"
+                value={kind}
+                aria-label="Only channels with this kind of programme on now"
+                onChange={(e) => {
+                  setKind(e.target.value as Kind | '')
+                  e.currentTarget.blur()
+                  requestAnimationFrame(() => guideRef.current?.focus())
+                }}
+              >
+                <option value="">On now: everything</option>
+                {FILTERS.map((k) => {
+                  const n = byKind?.get(k)?.length ?? 0
+                  return (
+                    <option key={k} value={k} disabled={!n && k !== kind}>
+                      {kindName(k)}{n ? ` (${n})` : ''}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
           )}
           {mode === 'guide' && (
             // On a phone the list hides behind a clock button (the styles do that), so the row keeps its room
@@ -425,10 +448,10 @@ export function LiveView () {
                   onOpen={onOpen}
                   onMenu={onMenu}
                   marks={marks}
-                  listKey={`${loaded.key}|${sort}|${sportsOnly}`}
+                  listKey={`${loaded.key}|${sort}|${kind}`}
                   watching={watching}
                   fullSources={fullSources}
-                  emptyText={sportsOnly ? 'Nothing in this group is showing sport right now.'
+                  emptyText={kind ? `Nothing in this group has ${kindName(kind).toLowerCase()} on right now.`
                     : groups.length ? 'No channels in this group.'
                     : loadingChannels ? 'Your channels are being loaded. They appear here by themselves.'
                     : 'No channels yet. Add a source in Settings.'}

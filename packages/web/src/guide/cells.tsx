@@ -94,7 +94,7 @@ function cellTip (block: Block, live: boolean, past: boolean, archive: boolean, 
 }
 
 export const ProgrammeCell = memo(function ProgrammeCell ({
-  row, block, x, w, h, now, cut, focused, flashed, playing, device, loading, archive, remind, record, badge,
+  row, block, x, w, h, now, cut, kind, focused, flashed, playing, device, loading, archive, remind, record, badge,
   badgeLive, onPick, onMenu,
 }: {
   row: number
@@ -105,6 +105,8 @@ export const ProgrammeCell = memo(function ProgrammeCell ({
   now: number
   /** Its title keeps in sight beside the channel names */
   cut: boolean
+  /** The kind of programme it is, if that has a colour in the guide */
+  kind?: string
   focused: boolean
   flashed?: boolean
   /** It is being watched: live, rewound to, or from the archive */
@@ -132,7 +134,7 @@ export const ProgrammeCell = memo(function ProgrammeCell ({
     + (playing ? ' playing' : '')
     + (cut ? ' cut' : '')
     + (!p ? ' filler' : '')
-    + (p?.genre ? ' genre-' + p.genre : '')
+    + (kind ? ' genre-' + kind : '')
     + (archive ? ' archive' : '')
   return (
     <div

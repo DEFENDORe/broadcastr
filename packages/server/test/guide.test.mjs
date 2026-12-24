@@ -378,7 +378,7 @@ const patch = (path, body) =>
 
 test('sport on now, and the guide reads its indexes, not the whole programmes table', async () => {
   const sports = (await call('/api/channels?group=all')).find((c) => c.name.startsWith('US| SPORTS'))
-  assert.deepEqual(await call('/api/guide/sports-now'), [sports.epgKey])
+  assert.deepEqual((await call('/api/guide/kinds-now')).sports, [sports.epgKey])
   // The game on the scoreboard is found in that channel's guide (src/data/sports.ts)
   await patch('/api/admin/settings', { sportsApi: `http://127.0.0.1:${FILES}` })
   await patch('/api/me/prefs', { sportsScores: true, sportsLeagues: ['hockey/nhl'] })

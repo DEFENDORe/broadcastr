@@ -10,6 +10,7 @@ import { QuestionBox } from '../ui/Question'
 import { isIos } from '../player/engines'
 import { Asleep, SleepNote } from '../player/SleepNote'
 import { useApp, useSettings, appStore } from './state'
+import { applyKindColours } from '../guide/kindColours'
 import { SetupScreen, ProfilePicker, OfflineScreen } from '../views/SignIn'
 import { closeDialog, useNav, replaceView } from './nav'
 import { lazyView } from './lazyView'
@@ -68,6 +69,8 @@ export function App () {
   useEffect(() => { if (ready && auth === 'ok' && off) replaceView('live') }, [ready, auth, off])
 
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+  const kindColours = useSettings((s) => s.guideKindColours)
+  useEffect(() => { applyKindColours(kindColours) }, [kindColours])
   // Phones: the browser's own bars take the colour of the app's bars (Safari tints its toolbar with it)
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]')

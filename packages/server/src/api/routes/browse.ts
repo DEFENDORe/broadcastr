@@ -131,11 +131,13 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     s.shifts.set(typeof b.epgKey === 'string' ? b.epgKey : '', b.minutes)
     return ctx.json({ ok: true })
   }, 'admin')
-  r.get('/api/guide/sports-now', (ctx) => {
+  // The guide channels with each kind of programme on right now, for the filter above the guide
+  r.get('/api/guide/kinds-now', (ctx) => {
     const now = Date.now()
-    return ctx.json(app.db.all<{ epg_key: string }>(
-      "SELECT DISTINCT epg_key FROM programmes WHERE start <= ? AND stop > ? AND (genre = 'sports')",
-      now, now
-    ).map((r) => r.epg_key))
+    const out: Record<string, string[]> = {}
+    for (const r of app.db.all<{ epg_key: string, genre: string }>(
+      'SELECT DISTINCT epg_key, genre FROM programmes WHERE start <= ? AND stop > ? AND genre IS NOT NULL', now, now
+    )) (out[r.genre] ??= []).push(r.epg_key)
+    return ctx.json(out)
   })
 }

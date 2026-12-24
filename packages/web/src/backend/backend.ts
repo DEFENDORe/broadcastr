@@ -201,7 +201,8 @@ export class Backend {
   /** How many channels have a guide chosen by hand (admins) */
   async guidesByHand () { return (await get<{ channels: number }>('/api/guide/match')).channels }
   /** Guide keys of channels showing sport right now */
-  async sportsOnNow () { return new Set(await get<string[]>('/api/guide/sports-now')) }
+  /** The guide channels with each kind of programme on right now */
+  kindsNow () { return get<Record<string, string[]>>('/api/guide/kinds-now') }
 
   // ---------------------------------------------------------------- user state
 

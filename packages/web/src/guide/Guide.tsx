@@ -16,6 +16,7 @@ import { useEpgVersion, useNow, useElementSize, useMediaQuery } from '../lib/hoo
 import { HOUR, MINUTE, fmtTime, clamp } from '@broadcastr/core/lib/util'
 import { useSports, useHidden, gameById, scoreLine } from '../sports/store'
 import { useSettings } from '../app/state'
+import { shownKinds } from './kindColours'
 import { canCatchup } from '@broadcastr/core/lib/catchup'
 import { keysMode, padMode, remoteMode } from '../input/mode'
 import { shift } from '../input/feel'
@@ -120,6 +121,9 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   useSports((s) => s.updated)
   const hidden = useHidden()
   const splitFiller = useSettings((s) => !s.guideContinuousFiller)
+  const kindsOn = useSettings((s) => s.guideKinds)
+  const kindColours = useSettings((s) => s.guideKindColours)
+  const kinds = useMemo(() => shownKinds(kindsOn, kindColours), [kindsOn, kindColours])
 
   // Fixed time range for this mount (re-anchored hourly)
   const anchorHour = Math.floor(now / HOUR)
@@ -858,6 +862,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       const cut = x < scroll.left + chunkW * ahead && x + w > scroll.left
       cells.push(
         <ProgrammeCell key={b.start} row={r} block={b} x={x} w={w} h={rowHeight} now={now} cut={cut}
+          kind={p?.genre && kinds.has(p.genre) ? p.genre : undefined}
           focused={focused} flashed={flashed} loading={loading}
           playing={!!on && playsIn(on, b, now)} device={on?.device}
           archive={!!p && b.stop <= now && canCatchup(ch, p.start, now)}

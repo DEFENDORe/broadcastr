@@ -3415,3 +3415,23 @@ html.couch .hero-info .ontv-people { display: none; }
   html:not(.couch) .hero-info.with-poster { --ph: 150px; padding-left: calc(var(--ph) * 2 / 3 + 14px); }
   html:not(.couch) .hero-info .ontv-genre { display: none; }
 }
+
+/* The colours of the guide's kinds can be chosen (guide/kindColours.ts tells the page which, as --k-…), and the
+   filter above the guide wears the colour of the kind it is set to */
+.g-prog.genre-sports, .kind-key .genre-sports, .kind-filter.genre-sports { --gc: var(--k-sports, #2fbf71); }
+.g-prog.genre-news, .kind-key .genre-news, .kind-filter.genre-news { --gc: var(--k-news, #4a90e2); }
+.g-prog.genre-kids, .kind-key .genre-kids, .kind-filter.genre-kids { --gc: var(--k-kids, #f5a623); }
+.g-prog.genre-movie, .kind-key .genre-movie, .kind-filter.genre-movie { --gc: var(--k-movie, #b05cff); }
+.g-prog.genre-music, .kind-key .genre-music, .kind-filter.genre-music { --gc: var(--k-music, #ff5fa2); }
+.g-prog.genre-series, .kind-key .genre-series, .kind-filter.genre-series { --gc: var(--k-series, #8a93a6); }
+.g-prog.genre-docs, .kind-key .genre-docs, .kind-filter.genre-docs { --gc: var(--k-docs, #14c4c9); }
+.kind-filter.on > .jump-select { border-color: var(--gc); box-shadow: inset 3px 0 0 var(--gc); }
+.kind-filter.on { color: var(--gc); border-color: var(--gc); }
+.kind-rows { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 14px; }
+.kind-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.kind-row::before { content: ''; width: 4px; height: 20px; border-radius: 2px; background: var(--gc, transparent); flex: none; }
+.kind-row.none::before { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.kind-row > span { flex: 1; min-width: 0; }
+.kind-row > select { flex: none; min-width: 150px; }
+.kind-key li.none { opacity: .45; }
+.kind-key li.none::before { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
