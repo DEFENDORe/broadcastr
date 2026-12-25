@@ -3,6 +3,7 @@
 //
 //   A types the letter, X deletes, Y is a space, Menu is Done, B closes.
 //   A remote has only OK and Back: the keyboard's own keys delete, space and finish.
+//   ⇧ is for one capital letter; pressed twice quickly it stays (caps lock) until pressed again.
 //
 // Our own rather than the console's: it works the same in the desktop app (which has none), and a
 // console's keyboard pops up as soon as a box is merely passed over. It writes into the real text
@@ -45,6 +46,21 @@ export const typingStore = createStore<{
   open: { label: string, secret: boolean, digits: boolean, type: (text: string) => void, done: () => void } | null
 }>({ open: null })
 
+/** A second press of ⇧ within this (ms) keeps the capitals on */
+const TWICE = 600
+/** As many earlier texts as are offered above the keys */
+const OFFERED = 4
+
+const offers = new WeakMap<Element, () => string[]>()
+/**
+ * What was typed into this box before (a search): the keyboard offers those that fit what is typed so far, above
+ * its keys, as it is the only thing the arrows reach while it is open. Returns a function that ends it.
+ */
+export function offerWhileTyping (box: HTMLInputElement | HTMLTextAreaElement, list: () => string[]) {
+  offers.set(box, list)
+  return () => { offers.delete(box) }
+}
+
 export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
   if (document.querySelector('.osk') || box.disabled || box.readOnly) return
   const secret = box instanceof HTMLInputElement && box.type === 'password'
@@ -63,7 +79,9 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
   let replace = number
 
   let text = box.value
-  let shift = !secret && !digits && !address && !text
+  // One capital letter, or all of them until ⇧ is pressed again
+  let shift: false | 'once' | 'lock' = !secret && !digits && !address && !text ? 'once' : false
+  let shiftAt = 0
   let symbols = false
 
   const shade = document.createElement('div')
@@ -82,6 +100,8 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
   line.append(label, shown)
   const keys = document.createElement('div')
   keys.className = 'osk-keys'
+  const offered = document.createElement('div')
+  offered.className = 'osk-offers'
   // What the buttons do here (with a mouse or a real keyboard there is no need)
   const hints = document.createElement('div')
   hints.className = 'pad-hints'
@@ -89,7 +109,7 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
     : [['x', 'X', 'Delete'], ...(digits ? [] : [['y', 'Y', 'Space']]), ['menu', '☰', 'Done'], ['b', 'B', 'Close']]
   hints.innerHTML = buttons.map(([cls, key, does]) =>
     `<span class="pad-hint"><kbd class="pad-btn b-${cls}">${key}</kbd>${does}</span>`).join('')
-  panel.append(line, keys, hints)
+  panel.append(line, offered, keys, hints)
   shade.appendChild(panel)
 
   const show = (fresh = false) => {
@@ -109,12 +129,22 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
       text = box.value
     }
     show(typed)
+    offer()
     clearTimeout(hide)
     if (secret && typed) hide = setTimeout(() => show(), 900)
   }
   const type = (what: string) => {
     set((replace ? '' : text) + (shift ? what.toUpperCase() : what), true)
-    if (shift) { shift = false; letters() }
+    if (shift === 'once') { shift = false; letters() }
+  }
+  /** As it comes, whatever ⇧ says */
+  const plain = (what: string) => {
+    if (shift === 'once') shift = false
+    const was = shift
+    shift = false
+    type(what)
+    shift = was
+    letters()
   }
   const erase = () => set(text.slice(0, -1))
   const away = () => { shade.remove(); typingStore.set({ open: null }) }
@@ -150,7 +180,13 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
   }
   const letters = () => {
     for (const { b, at } of faces) { b.textContent = face(at); b.setAttribute('aria-label', face(at)) }
-    capital?.classList.toggle('on', shift)
+    capital?.classList.toggle('on', !!shift)
+    capital?.classList.toggle('lock', shift === 'lock')
+    if (capital) {
+      capital.textContent = shift === 'lock' ? '⇪' : '⇧'
+      capital.setAttribute('aria-label', shift === 'lock' ? 'Capital letters, on' : 'Capital letter')
+      capital.setAttribute('aria-pressed', String(!!shift))
+    }
     other?.classList.toggle('on', symbols)
     if (other) other.textContent = symbols ? 'abc' : '#+='
   }
@@ -167,7 +203,20 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
     button('0', () => type('0'))
     button('Done', done, 'go')
   } else {
-    capital = button('⇧', () => { shift = !shift; letters() }, 'side', 'Capital letter')
+    capital = button(
+      '⇧',
+      () => {
+        const now = performance.now()
+        // Twice quickly: they stay. Once: the next letter, or off again.
+        if (shift === 'lock') shift = false
+        else if (now - shiftAt < TWICE) shift = 'lock'
+        else shift = shift ? false : 'once'
+        shiftAt = shift === 'lock' ? 0 : now
+        letters()
+      },
+      'side',
+      'Capital letter'
+    )
     other = button(
       '#+=',
       () => {
@@ -181,11 +230,29 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
     if (address) {
       button(':', () => type(':'))
       button('/', () => type('/'))
-      button('.com', () => { shift = false; type('.com') }, 'side')
-      button('http://', () => { shift = false; type('http://') }, 'side')
+      button('.com', () => plain('.com'), 'side')
+      button('http://', () => plain('http://'), 'side')
     } else button('space', () => type(' '), 'space', 'Space')
     button('⌫', erase, 'side', 'Delete')
     button('Done', done, 'go')
+  }
+
+  // What was typed here before and fits what is typed now: chosen, it is the text, and that is done
+  const list = offers.get(box)
+  const offer = () => {
+    if (!list) return
+    const typed = text.trim().toLowerCase()
+    const fit = list().filter((x) => x.toLowerCase() !== typed && x.toLowerCase().includes(typed)).slice(0, OFFERED)
+    offered.textContent = ''
+    for (const x of fit) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'osk-key offer'
+      b.textContent = x
+      b.setAttribute('aria-label', `Search for ${x} again`)
+      b.addEventListener('click', () => { set(x); done() })
+      offered.appendChild(b)
+    }
   }
 
   shade.addEventListener('keydown', (e) => {
@@ -215,6 +282,7 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
   // The box can go away underneath (the page was changed some other way): then so does this
   const gone = setInterval(() => { if (!box.isConnected) away(); if (!shade.isConnected) clearInterval(gone) }, 250)
   show()
+  offer()
   letters()
   typingStore.set({ open: { label: name, secret, digits, type: (what) => set(what), done } })
   // Start where most words do not: the middle of the letters is nearest to everything

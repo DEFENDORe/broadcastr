@@ -98,7 +98,7 @@ export function usePlayingAbout (): About | null | undefined {
   }
 }
 
-function AboutBody ({ a, close, keys }: { a: About, close: () => void, keys?: RefObject<SideKeys | null> }) {
+export function AboutBody ({ a, close, keys }: { a: About, close: () => void, keys?: RefObject<SideKeys | null> }) {
   const body = useRef<HTMLDivElement>(null)
   // (the TV layout: up and down read on, the rest is the player's as ever)
   useEffect(() => {

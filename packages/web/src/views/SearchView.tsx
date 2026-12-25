@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keysMode, padMode } from '../input/mode'
-import { openKeyboard } from '../input/keyboard'
+import { offerWhileTyping, openKeyboard } from '../input/keyboard'
 import { fallbackPoster, isWeakPoster } from '../data/art'
 import { search, searchProgrammes } from '../data/queries'
 import { forgetSearches, recentSearches, rememberSearch } from '../data/searches'
@@ -79,7 +79,8 @@ export function SearchView () {
   // What was searched for before, on this device: a word is long to type on a TV
   const profile = useApp((s) => s.user?.id) ?? ''
   const [recent, setRecent] = useState(() => recentSearches(profile))
-  const remember = () => setRecent(rememberSearch(profile, q))
+  // (what is in the box, not `q`: our keyboard says it is done before this is drawn again)
+  const remember = () => setRecent(rememberSearch(profile, input.current?.value ?? q))
   useEffect(() => {
     const box = input.current
     box?.focus()
@@ -103,6 +104,11 @@ export function SearchView () {
     box.addEventListener('keydown', enter)
     return () => { box.removeEventListener('change', done); box.removeEventListener('keydown', enter) }
   })
+  // While our keyboard is open it is all the arrows reach: it offers the earlier searches itself
+  useEffect(() => {
+    const box = input.current
+    return box ? offerWhileTyping(box, () => recentSearches(profile)) : undefined
+  }, [profile])
   useEffect(() => { sessionStorage.setItem('broadcastr.q', q) }, [q])
   // (the server answers nothing for a letter or two, so don't ask)
   const term = dq.trim()
@@ -176,6 +182,7 @@ export function SearchView () {
             ))}
             <button
               className="btn ghost small"
+              data-nav
               onClick={() => { forgetSearches(profile); setRecent([]); input.current?.focus() }}
             >
               Clear history

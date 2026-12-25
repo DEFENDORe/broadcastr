@@ -1,6 +1,6 @@
 // A channel's row as blocks: its programmes, with the gaps between them filled.
 
-import { MINUTE, HOUR, clamp } from '@broadcastr/core/lib/util'
+import { MINUTE, clamp } from '@broadcastr/core/lib/util'
 import type { Programme } from '@broadcastr/core/types'
 
 /** Keyboard step inside a long "No information" block */
@@ -12,19 +12,11 @@ export interface Block {
   p?: Programme // undefined = "No information" filler
 }
 
-export function buildBlocks (list: Programme[] | undefined, from: number, to: number, split: boolean): Block[] {
+export function buildBlocks (list: Programme[] | undefined, from: number, to: number): Block[] {
   const out: Block[] = []
   let cursor = from
-  // One continuous "No information" block per gap (keyboard steps through it in half-hours),
-  // or (setting) hour-aligned 2-hour pieces like a classic guide
-  const filler = (a: number, b: number) => {
-    if (!split) { if (b > a) out.push({ start: a, stop: b }); return }
-    while (a < b) {
-      const next = Math.min(b, Math.floor(a / (2 * HOUR)) * (2 * HOUR) + 2 * HOUR)
-      out.push({ start: a, stop: next })
-      a = next
-    }
-  }
+  // One "No information" block per gap, however long: the keyboard steps through it in half-hours
+  const filler = (a: number, b: number) => { if (b > a) out.push({ start: a, stop: b }) }
   if (list) {
     for (const p of list) {
       if (p.stop <= from || p.start >= to) continue

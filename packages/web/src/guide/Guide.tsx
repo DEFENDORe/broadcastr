@@ -120,7 +120,6 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   const progGame = useSports((s) => s.progGame)
   useSports((s) => s.updated)
   const hidden = useHidden()
-  const splitFiller = useSettings((s) => !s.guideContinuousFiller)
   const kindsOn = useSettings((s) => s.guideKinds)
 
   // Fixed time range for this mount (re-anchored hourly)
@@ -215,7 +214,6 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     v: number
     from: number
     key?: string
-    split: boolean
     blocks: Block[]
   }>())
   const blocksFor = useCallback((ch: Channel): Block[] => {
@@ -226,18 +224,17 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       && cached.v === epgVersion
       && cached.from === rangeStart
       && cached.key === key
-      && cached.split === splitFiller
     ) {
       return cached.blocks
     }
     const list = key ? epg.get(key) : []
-    const blocks = buildBlocks(list, rangeStart, rangeEnd, splitFiller)
+    const blocks = buildBlocks(list, rangeStart, rangeEnd)
     // Don't cache while still loading, so the real data replaces the filler
     if (list !== undefined) {
-      blockCache.current.set(ch.id, { v: epgVersion, from: rangeStart, key, split: splitFiller, blocks })
+      blockCache.current.set(ch.id, { v: epgVersion, from: rangeStart, key, blocks })
     }
     return blocks
-  }, [epgVersion, rangeStart, rangeEnd, splitFiller])
+  }, [epgVersion, rangeStart, rangeEnd])
 
   // ---- Focus model
   const [focus, setFocus] = useState<{ row: number, t: number }>({ row: 0, t: now })

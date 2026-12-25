@@ -3541,3 +3541,26 @@ html.couch .ab-cast small { font-size: 14.5px; }
 /* (the browser's own drawing of them is off: nothing of theirs shows twice) */
 .player-video::cue { color: transparent; background: transparent; }
 .sub-sample { position: relative; height: 200px; margin: 4px 0 12px; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, #7c93a8, #d8c9a0 55%, #5e7a59); }
+
+/* A programme's card: who is in it is one line of names; faces and parts are in its details (Details.tsx),
+   which is what is beside the picture while it is watched, as a dialog. */
+.ontv-with { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.couch .ontv-with { font-size: 15px; }
+.dialog.about-prog { width: min(520px, 100%); max-height: min(86vh, 760px); overflow: hidden; gap: 0; outline: none; }
+.dialog.about-prog .ab-head { padding-top: 0; }
+.dialog.about-prog .ab-head > .close-x, .dialog.about-prog .ab-head > button:last-child { top: -8px; right: -8px; }
+html.couch .dialog.about-prog { width: 680px; }
+
+/* While TMDB is asked about a programme: the shapes of what it adds, so the card has its size from the start */
+.ontv-wait-poster { aspect-ratio: 2 / 3; border-radius: 8px; }
+.ontv-wait i { display: block; height: 1.15em; width: 3.2em; border-radius: 6px; }
+.ontv-wait i.wide { width: 6em; }
+.ontv-wait i.line { height: .9em; width: 78%; margin-top: 7px; }
+.ontv-wait i.line.short { width: 46%; }
+
+/* The on-screen keyboard: what was typed in this box before, above the keys, and capitals that stay */
+.osk-offers { display: flex; gap: 8px; margin-bottom: 10px; }
+.osk-offers:empty { display: none; }
+.osk-key.offer { flex: 1 1 0; min-width: 0; padding: 0 12px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osk-key.side.lock { background: var(--accent); color: #fff; }
+.osk-key.side.lock:focus { background: var(--ring); color: #0b0f15; }

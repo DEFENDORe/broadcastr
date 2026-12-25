@@ -41,8 +41,11 @@ function ask (p: Programme): Promise<OnTv | null> {
 /** What TMDB knows of this programme, once it does: nothing while it is asked, and nothing if it knows none */
 export const useOnTv = (p: Programme | undefined | null): OnTv | null => useOnTvKnown(p) ?? null
 
-/** The same, told apart: undefined while it is asked, null when TMDB knows none (or it isn't that kind of thing) */
-export function useOnTvKnown (p: Programme | undefined | null): OnTv | null | undefined {
+/**
+ * The same, told apart: undefined while it is asked, null when TMDB knows none (or it isn't that kind of thing).
+ * `now`: asked at once, as somebody opened this programme and isn't passing it.
+ */
+export function useOnTvKnown (p: Programme | undefined | null, now = false): OnTv | null | undefined {
   const on = useApp((s) => s.tmdb)
   const wanted = on && p && p.title && !NOT_THESE.has(p.genre ?? '') ? p : null
   const key = wanted ? keyOf(wanted) : ''
@@ -52,7 +55,7 @@ export function useOnTvKnown (p: Programme | undefined | null): OnTv | null | un
     let live = true
     const t = setTimeout(() => {
       void ask(wanted).then((about) => { if (live) setGot({ key, about }) })
-    }, STAYED)
+    }, now ? 0 : STAYED)
     return () => { live = false; clearTimeout(t) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!key) return null
@@ -69,6 +72,23 @@ export function OnTvPoster ({ about, className = '' }: { about: OnTv | null, cla
     />
   )
 }
+
+/**
+ * Where the poster, the marks and the names will be, while TMDB is asked: a card that has them grows by a good
+ * deal, and without these it did so under the pointer, a moment after it opened.
+ */
+export const OnTvPosterWaiting = ({ className = '' }: { className?: string }) =>
+  <div className={'ontv-poster ontv-wait-poster skel skel-box ' + className} aria-hidden="true" />
+export const OnTvFactsWaiting = () => (
+  <div className="ontv-facts ontv-wait skel-box" aria-hidden="true">
+    <i className="skel" /><i className="skel" /><i className="skel wide" />
+  </div>
+)
+export const OnTvCastWaiting = () => (
+  <div className="ontv-more ontv-wait skel-box" aria-hidden="true">
+    <i className="skel line" /><i className="skel line short" />
+  </div>
+)
 
 /** The year, how it is rated, for what age, and what kind of thing it is: one line of small marks */
 export function OnTvFacts ({ about }: { about: OnTv | null }) {
@@ -113,28 +133,19 @@ export function OnTvPeople ({ about, most = 6 }: { about: OnTv | null, most?: nu
   )
 }
 
-/** Who is in it, with their pictures, and where all of this comes from */
+/** Names in the one line of who is in it */
+const NAMES = 4
+
+/**
+ * Who is in it, in one line of names, and where all of this comes from. Their pictures and parts are in the
+ * details (Details.tsx): a card of things to do is no place for a row of faces.
+ */
 export function OnTvCast ({ about }: { about: OnTv | null }) {
   if (!about) return null
   return (
     <div className="ontv-more">
       {about.cast.length > 0 && (
-        <div className="ontv-cast">
-          {about.cast.map((c) => (
-            <div
-              key={c.id + (c.character ?? '')} className="ontv-person"
-              title={c.character ? `${c.name} as ${c.character}` : c.name}
-            >
-              <span className="ontv-photo">
-                {c.photo
-                  ? <img src={c.photo} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  : <span>{c.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>}
-              </span>
-              <b>{c.name}</b>
-              {c.character && <small>{c.character}</small>}
-            </div>
-          ))}
-        </div>
+        <div className="ontv-with">With {about.cast.slice(0, NAMES).map((c) => c.name).join(', ')}</div>
       )}
       <TmdbNotice className="ontv-credit" />
     </div>

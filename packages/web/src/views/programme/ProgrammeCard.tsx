@@ -14,7 +14,10 @@ import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
 import { PlayingTag } from '../../ui/PlayingMark'
 import { GameBadge } from './ProgrammeActions'
-import { OnTvCast, OnTvFacts, OnTvPoster, useOnTv } from './OnTv'
+import { detailsName, ProgrammeDetails, useGameOf } from './Details'
+import {
+  OnTvCast, OnTvCastWaiting, OnTvFacts, OnTvFactsWaiting, OnTvPoster, OnTvPosterWaiting, useOnTvKnown,
+} from './OnTv'
 import { programmeStore } from './store'
 import { lockTip, moveFavourite, toggleLock, useProgramme, whenIs } from './useProgramme'
 
@@ -85,12 +88,20 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
   // (the whole card has what TMDB knows of a film or a show; the short one is a menu, and stays one)
-  const about = useOnTv(whole ? p : null)
+  const known = useOnTvKnown(whole ? p : null, true)
+  const about = known ?? null
+  /** TMDB is being asked: its room is kept meanwhile */
+  const asking = known === undefined
+  const game = useGameOf(ch.epgKey, p?.start)
+  const more = p ? detailsName(game, about) : null
+  const [details, setDetails] = useState(false)
 
   return (
     <>
-      <header className={'pmenu-head' + (about?.poster ? ' with-poster' : '')}>
-        <OnTvPoster about={about} className="pmenu-poster" />
+      <header className={'pmenu-head' + (about?.poster || asking ? ' with-poster' : '')}>
+        {asking
+          ? <OnTvPosterWaiting className="pmenu-poster" />
+          : <OnTvPoster about={about} className="pmenu-poster" />}
         <div className="pmenu-ch">
           <Logo src={ch.logo} name={ch.name} />
           <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
@@ -108,11 +119,19 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
         )}
         {through !== null && p && <div className="pmenu-bar"><div style={{ width: through + '%' }} /></div>}
         {whole && <GameBadge epgKey={ch.epgKey} start={p?.start} />}
-        <OnTvFacts about={about} />
+        {asking ? <OnTvFactsWaiting /> : <OnTvFacts about={about} />}
         {(p?.desc || about?.overview) && <p className="pmenu-desc">{p?.desc || about?.overview}</p>}
-        <OnTvCast about={about} />
+        {asking ? <OnTvCastWaiting /> : <OnTvCast about={about} />}
       </header>
       <div className="pmenu-items" role="menu">
+        {more && (
+          <Item
+            icon={game ? 'trophy' : 'info'}
+            name={more + '…'}
+            tip={game ? 'The score, and the game’s and the players’ numbers' : 'Who is in it, and what TMDB knows of it'}
+            run={() => setDetails(true)}
+          />
+        )}
         {about?.here && (
           <Item
             icon="library"
@@ -263,6 +282,9 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
           />
         )}
       </div>
+      {details && p && (
+        <ProgrammeDetails epgKey={ch.epgKey} p={p} about={about} onClose={() => setDetails(false)} />
+      )}
     </>
   )
 }

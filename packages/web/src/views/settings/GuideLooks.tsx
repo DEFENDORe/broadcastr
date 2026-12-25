@@ -60,16 +60,6 @@ export function GuideLooks ({ brief }: { brief?: boolean }) {
         />
       </Row>
       <Row
-        label={brief ? 'Join empty stretches' : 'Join empty stretches into one block'}
-        hint={hint('Where a guide has nothing listed: one long “No information” block instead of a row of half-hours.')}
-      >
-        <Toggle
-          label="Join empty stretches into one block"
-          checked={s.guideContinuousFiller}
-          onChange={(v) => updateSettings({ guideContinuousFiller: v })}
-        />
-      </Row>
-      <Row
         label={brief ? 'Colours by kind' : 'Colours by kind of programme'}
         hint={hint('A bar of colour at the beginning of each programme says what it is: a movie, sport, news… Off: the guide has none.')}
       >

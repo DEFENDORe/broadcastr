@@ -29,8 +29,6 @@ export interface UserPrefs {
   spoilerFree: boolean
   /** Sports: days whose games' scores are hidden ("2026-12-18"), while spoiler-free is off */
   spoilerDays: string[]
-  /** Guide: one continuous "No information" block per gap (else 2-hour pieces) */
-  guideContinuousFiller: boolean
   /** Guide: a bar of colour on each programme for the kind of thing it is */
   guideKinds: boolean
   /** Show HD/FHD/SD/backup versions of a channel as one row */
@@ -76,7 +74,6 @@ export const DEFAULT_PREFS: UserPrefs = {
   sportsScores: true,
   spoilerFree: false,
   spoilerDays: [],
-  guideContinuousFiller: true,
   guideKinds: true,
   combineVariants: true,
   qualityPref: 'hd',

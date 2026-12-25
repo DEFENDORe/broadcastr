@@ -2,7 +2,7 @@
 // the top and one line for each thing to do, so the guide stays in sight beside it and up and down
 // are all it takes. (With a mouse it is the pop-up and the card: ProgrammeCard.tsx.)
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Channel, SeriesRule } from '@broadcastr/core/types'
 import type { Block } from '../../guide/blocks'
 import { get, del } from '../../backend/http'
@@ -16,7 +16,10 @@ import { PlayingTag } from '../../ui/PlayingMark'
 import { ask } from '../../ui/ask'
 import { errMsg, fmtTime } from '@broadcastr/core/lib/util'
 import { GameBadge } from './ProgrammeActions'
-import { OnTvCast, OnTvFacts, OnTvPoster, useOnTv } from './OnTv'
+import { detailsName, ProgrammeDetails, useGameOf } from './Details'
+import {
+  OnTvCast, OnTvCastWaiting, OnTvFacts, OnTvFactsWaiting, OnTvPoster, OnTvPosterWaiting, useOnTvKnown,
+} from './OnTv'
 import { moveFavourite, ruleFor, toggleLock, useProgramme, whenIs } from './useProgramme'
 import { PadKey } from '../../ui/ButtonHints'
 import { CloseX } from '../../ui/CloseX'
@@ -83,15 +86,23 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
   }
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
-  const about = useOnTv(p)
+  const known = useOnTvKnown(p, true)
+  const about = known ?? null
+  /** TMDB is being asked: its room is kept meanwhile */
+  const asking = known === undefined
+  const game = useGameOf(ch.epgKey, p?.start)
+  const more = p ? detailsName(game, about) : null
+  const [details, setDetails] = useState(false)
   const shift = (by: -1 | 1) => moveFavourite(favIds!, ch.id, by)
 
   return (
     <div className="dialog-backdrop sheet-back" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
       <div className="sheet" role="dialog" aria-label={p?.title ?? ch.name} data-nav-scope>
         <CloseX onClose={closeDialog} />
-        <header className={'sheet-head' + (about?.poster ? ' with-poster' : '')}>
-          <OnTvPoster about={about} className="sheet-poster" />
+        <header className={'sheet-head' + (about?.poster || asking ? ' with-poster' : '')}>
+          {asking
+            ? <OnTvPosterWaiting className="sheet-poster" />
+            : <OnTvPoster about={about} className="sheet-poster" />}
           <div className="sheet-ch">
             <Logo src={ch.logo} name={ch.name} />
             <span>{ch.num !== undefined ? ch.num + ' · ' : ''}{ch.name}</span>
@@ -107,9 +118,9 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
           {through !== null && p && <div className="sheet-bar"><div style={{ width: through + '%' }} /></div>}
           <GameBadge epgKey={ch.epgKey} start={p?.start} />
           {p?.sub && <div className="sheet-sub">{p.sub}</div>}
-          <OnTvFacts about={about} />
+          {asking ? <OnTvFactsWaiting /> : <OnTvFacts about={about} />}
           {(p?.desc || about?.overview) && <p>{p?.desc || about?.overview}</p>}
-          <OnTvCast about={about} />
+          {asking ? <OnTvCastWaiting /> : <OnTvCast about={about} />}
         </header>
         <div className="sheet-body" ref={lines} data-nav-lines>
           <Lines title="This programme">
@@ -129,6 +140,14 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
                 icon={behind || a.playing ? 'live' : 'play'}
                 name={behind || a.playing ? 'Go live' : 'Watch'}
                 run={a.watch}
+              />
+            )}
+            {more && (
+              <Line
+                icon={game ? 'trophy' : 'info'}
+                name={more}
+                hint={game ? 'The score and the numbers' : 'What TMDB knows of it'}
+                run={() => setDetails(true)}
               />
             )}
             {about?.here && (
@@ -246,6 +265,9 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
           <span className="pad-hint"><PadKey button="B" />Close</span>
         </div>
       </div>
+      {details && p && (
+        <ProgrammeDetails epgKey={ch.epgKey} p={p} about={about} onClose={() => setDetails(false)} />
+      )}
     </div>
   )
 }
