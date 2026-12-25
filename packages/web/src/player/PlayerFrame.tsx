@@ -33,6 +33,7 @@ import { ZapCard } from './ZapCard'
 import { StatsColumn, StatsSheet, usePlayingGame } from './StatsPanel'
 import { AboutColumn, AboutSheet, usePlayingAbout } from './AboutPanel'
 import { isSide, type Side, type SideKeys } from './SidePanel'
+import { Subtitles } from './Subtitles'
 
 let wasPlaying = false
 
@@ -319,6 +320,7 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
           : (
             <>
               {pip ? <PipCard /> : <ZapCard />}
+              <Subtitles />
               <Controls variant={shown} sideways={sideways} panel={panel} setPanel={setPanel} onBar={onBar} />
               {split && panel === 'stats' && game && (
                 <StatsColumn game={game} close={closeStats} keys={statsKeys} couch={couch} />

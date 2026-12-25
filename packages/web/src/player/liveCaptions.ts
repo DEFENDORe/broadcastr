@@ -54,7 +54,8 @@ export class LiveCaptions {
     el.label = 'Captions'
     el.dataset.live = '1'
     this.video.appendChild(el)
-    el.track.mode = 'showing'
+    // (kept, not drawn by the browser: the app draws what is due itself, see Subtitles.tsx)
+    el.track.mode = 'hidden'
     this.timer = setInterval(() => void this.ask(), EVERY)
     void this.ask()
   }
@@ -62,6 +63,9 @@ export class LiveCaptions {
   stop () {
     clearInterval(this.timer)
     this.timer = undefined
+    // (its lines first, and off: a caption that was showing went on showing after its track was gone)
+    this.clear()
+    if (this.el) this.el.track.mode = 'disabled'
     this.el?.remove()
     this.el = null
     this.open = null
@@ -88,7 +92,7 @@ export class LiveCaptions {
     // (the stream was asked for again, and the video's clock is another: what was placed by the old one is gone)
     if (this.base !== undefined && Math.abs(this.base - at.base) > 0.5) this.clear()
     this.base = at.base
-    if (track.mode !== 'showing') track.mode = 'showing'
+    if (track.mode !== 'hidden') track.mode = 'hidden'
     const placed = placeCaptions(answer.events ?? [], at.base, this.open?.placed ?? null)
     if (placed.closeAt !== undefined && this.open) this.open.cue.endTime = placed.closeAt
     let lastCue: VTTCue | null = null

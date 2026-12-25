@@ -7,6 +7,10 @@ import { settingsSection } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
 import { useEvenness, canEven, chooseEvenness, EVENNESS, type Evenness } from '../../player/evenSound'
 import { Group, Row } from './parts'
+import { SUB_SIZES } from '../../player/Subtitles'
+
+/** How high the sample of the subtitles is (px): a picture in small */
+const SAMPLE_HEIGHT = 200
 
 function EvenRow () {
   const even = useEvenness()
@@ -116,7 +120,10 @@ export function PlaybackSettings () {
             </select>
           </Row>
         )}
-        <Row label="Subtitle size" hint="Also for the captions of a TV channel. Larger reads better from a couch.">
+        <Row
+          label="Subtitle size"
+          hint="Also for the captions of a TV channel. They are as big as the picture is high, so they grow with it."
+        >
           <select
             value={s.subSize}
             onChange={(e) => updateSettings({ subSize: e.target.value as typeof s.subSize })}
@@ -149,8 +156,25 @@ export function PlaybackSettings () {
             <option value="yellow">Yellow</option>
           </select>
         </Row>
-        <div className={`sub-sample sub-${s.subSize} back-${s.subBack} colour-${s.subColour}`} aria-hidden="true">
-          <span>This is how subtitles look.</span>
+        <Row label="Where they stand" hint="Higher keeps them clear of a channel’s own ticker or scores.">
+          <select
+            value={s.subPlace}
+            onChange={(e) => updateSettings({ subPlace: e.target.value as typeof s.subPlace })}
+            aria-label="Where subtitles stand"
+          >
+            <option value="bottom">At the bottom</option>
+            <option value="raised">A little higher</option>
+            <option value="higher">Higher</option>
+            <option value="top">At the top</option>
+          </select>
+        </Row>
+        <div className="sub-sample" aria-hidden="true">
+          <div
+            className={`subs-over back-${s.subBack} colour-${s.subColour} place-${s.subPlace}`}
+            style={{ fontSize: Math.round(SAMPLE_HEIGHT * SUB_SIZES[s.subSize]) }}
+          >
+            <div>This is how subtitles look.</div>
+          </div>
         </div>
       </Group>
       <Group title="Elsewhere">

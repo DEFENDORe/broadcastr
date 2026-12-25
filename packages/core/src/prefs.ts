@@ -55,6 +55,8 @@ export interface UserPrefs {
   subSize: 'small' | 'normal' | 'large' | 'largest'
   subBack: 'none' | 'shade' | 'solid'
   subColour: 'white' | 'yellow'
+  /** … and where on the picture they stand */
+  subPlace: 'bottom' | 'raised' | 'higher' | 'top'
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -88,6 +90,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   subSize: 'normal',
   subBack: 'shade',
   subColour: 'white',
+  subPlace: 'bottom',
 }
 
 export interface GroupEntry {

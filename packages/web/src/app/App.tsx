@@ -67,12 +67,6 @@ export function App () {
   useEffect(() => { if (ready && auth === 'ok' && off) replaceView('live') }, [ready, auth, off])
 
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
-  // How subtitles and captions are drawn (the styles go by these: `::cue` can't be reached any other way)
-  const subs = useSettings((s) => `${s.subSize} ${s.subBack} ${s.subColour}`)
-  useEffect(() => {
-    const [size, back, colour] = subs.split(' ')
-    Object.assign(document.documentElement.dataset, { subSize: size, subBack: back, subColour: colour })
-  }, [subs])
   // Phones: the browser's own bars take the colour of the app's bars (Safari tints its toolbar with it)
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]')

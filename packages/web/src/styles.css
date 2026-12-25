@@ -3526,20 +3526,18 @@ html.couch .ab-cast small { font-size: 14.5px; }
   .ab-overview { font-size: 13px; }
 }
 
-/* How subtitles and a channel's captions are drawn: a profile's choice (Settings → Playback), told to the page as
-   data-sub-… on <html>. Only what `::cue` allows: size, colour, what is behind the words, an outline. */
-.player-video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .7); }
-html[data-sub-size="small"] .player-video::cue { font-size: .85em; }
-html[data-sub-size="large"] .player-video::cue { font-size: 1.45em; }
-html[data-sub-size="largest"] .player-video::cue { font-size: 1.9em; }
-html[data-sub-back="none"] .player-video::cue { background: transparent; text-shadow: 0 0 3px #000, 0 0 3px #000, 1px 1px 2px #000, -1px -1px 2px #000; }
-html[data-sub-back="solid"] .player-video::cue { background: #000; }
-html[data-sub-colour="yellow"] .player-video::cue { color: #ffe14d; }
-.sub-sample { display: grid; place-items: center; margin: 4px 0 12px; padding: 22px 12px; border-radius: 10px; background: linear-gradient(135deg, #7c93a8, #d8c9a0 55%, #5e7a59); }
-.sub-sample > span { font-size: 17.6px; color: #fff; background: rgba(0, 0, 0, .7); padding: 1px 6px; }
-.sub-sample.sub-small > span { font-size: 13.6px; }
-.sub-sample.sub-large > span { font-size: 23.2px; }
-.sub-sample.sub-largest > span { font-size: 30.4px; }
-.sub-sample.back-none > span { background: transparent; text-shadow: 0 0 3px #000, 0 0 3px #000, 1px 1px 2px #000, -1px -1px 2px #000; }
-.sub-sample.back-solid > span { background: #000; }
-.sub-sample.colour-yellow > span { color: #ffe14d; }
+/* Subtitles and a channel's captions, drawn by the app over the picture (player/Subtitles.tsx): as big as the
+   player is high (set there), and how and where the profile wants them (Settings → Playback). */
+.subs-over { position: absolute; left: 6%; right: 6%; bottom: 7%; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: .12em; pointer-events: none; text-align: center; line-height: 1.25; font-weight: 600; color: #fff; }
+.subs-over > div { max-width: 100%; padding: .08em .45em .12em; border-radius: .18em; background: rgba(0, 0, 0, .68); white-space: pre-line; overflow-wrap: anywhere; }
+.subs-over.back-solid > div { background: #000; }
+.subs-over.back-none > div { background: transparent; text-shadow: 0 0 .12em #000, 0 0 .12em #000, .05em .05em .1em #000, -.05em -.05em .1em #000; }
+.subs-over.colour-yellow { color: #ffe14d; }
+.subs-over.place-raised { bottom: 16%; }
+.subs-over.place-higher { bottom: 28%; }
+.subs-over.place-top { bottom: auto; top: 7%; }
+/* (beside a game's numbers or what TMDB knows, the picture is the part to the left) */
+.player-frame.split > .subs-over { right: calc(var(--side) + 4%); left: 4%; }
+/* (the browser's own drawing of them is off: nothing of theirs shows twice) */
+.player-video::cue { color: transparent; background: transparent; }
+.sub-sample { position: relative; height: 200px; margin: 4px 0 12px; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, #7c93a8, #d8c9a0 55%, #5e7a59); }

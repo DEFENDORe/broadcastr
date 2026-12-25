@@ -772,7 +772,8 @@ class PlayerController {
   private applySubtitle () {
     const want = get().subtitle
     const tracks = this.video.textTracks
-    for (let i = 0; i < tracks.length; i++) tracks[i].mode = i === want ? 'showing' : 'disabled'
+    // (`hidden`: the track keeps its lines and says which are due; the app draws them itself, see Subtitles.tsx)
+    for (let i = 0; i < tracks.length; i++) tracks[i].mode = i === want ? 'hidden' : 'disabled'
     void this.feedSubs()
   }
 
