@@ -1,6 +1,6 @@
 // How long a provider counts a programme from its archive after it ended (stream/archiveCounted.ts): what the log
 // is told, and what it is spared.
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import { mkdtempSync } from 'node:fs'
@@ -15,6 +15,10 @@ buildSync({
   bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent',
 })
 const { archiveEnded } = await import(pathToFileURL(out).href)
+
+// Its timers don't keep a server that is stopping; Node 22 ends a test that waits for nothing else
+const awake = setInterval(() => {}, 1000)
+after(() => clearInterval(awake))
 
 // (far enough apart that a timer late by tens of milliseconds, with every test running at once, changes nothing)
 const LOOKS = [80, 240, 400, 560]
