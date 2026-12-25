@@ -3,15 +3,11 @@
 // the card, which is still there when this closes.
 
 import { useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import type { Programme } from '@broadcastr/core/types'
-import { AboutBody } from '../../player/AboutPanel'
+import { AboutDialog } from '../../player/AboutPanel'
 import { gameById, useHidden, useSports } from '../../sports/store'
 import { GameStatsDialog } from '../sports/GameStats'
 import type { OnTv } from '@broadcastr/core/lib/tmdb'
-
-/** What an arrow scrolls by (px) */
-const STEP = 140
 
 /** The game a programme is, if the scoreboards know it */
 export function useGameOf (epgKey: string | undefined, start: number | undefined) {
@@ -37,53 +33,23 @@ export function ProgrammeDetails ({ epgKey, p, about, onClose }: {
   useEffect(() => () => from.current?.focus?.({ preventScroll: true }), [])
   if (game) return <GameStatsDialog g={game} hidden={hidden(game)} onClose={onClose} />
   if (!about) return null
-  return <AboutDialog p={p} about={about} onClose={onClose} />
-}
-
-function AboutDialog ({ p, about, onClose }: { p: Programme, about: OnTv, onClose: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    box.current?.focus({ preventScroll: true })
-    // Esc, B or a remote's Back closes it, and nothing behind it; up and down read on
-    const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation()
-        e.preventDefault()
-        onClose()
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.stopImmediatePropagation()
-        e.preventDefault()
-        box.current?.querySelector('.ab-body')
-          ?.scrollBy({ top: e.key === 'ArrowUp' ? -STEP : STEP, behavior: 'smooth' })
-      }
-    }
-    window.addEventListener('keydown', k, true)
-    return () => window.removeEventListener('keydown', k, true)
-  }, [onClose])
-  return createPortal(
-    <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div
-        ref={box} className="dialog about-prog ab-in" role="dialog" aria-label={`About ${about.title}`}
-        tabIndex={-1} data-nav-scope
-      >
-        <AboutBody
-          close={onClose}
-          a={{
-            key: `${about.kind}:${about.tmdbId}`,
-            title: about.title,
-            sub: p.sub,
-            year: about.year,
-            vote: about.vote,
-            certification: about.certification,
-            genres: about.genres,
-            tagline: about.tagline,
-            overview: p.desc || about.overview,
-            poster: about.poster,
-            cast: about.cast,
-          }}
-        />
-      </div>
-    </div>,
-    document.body,
+  return (
+    <AboutDialog
+      close={onClose}
+      about={{
+        key: `${about.kind}:${about.tmdbId}`,
+        title: about.title,
+        // (what the guide says of this showing: an episode's name, mostly)
+        sub: p.sub,
+        year: about.year,
+        vote: about.vote,
+        certification: about.certification,
+        genres: about.genres,
+        tagline: about.tagline,
+        overview: p.desc || about.overview,
+        poster: about.poster,
+        cast: about.cast,
+      }}
+    />
   )
 }

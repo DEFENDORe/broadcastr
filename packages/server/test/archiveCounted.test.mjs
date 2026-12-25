@@ -16,7 +16,8 @@ buildSync({
 })
 const { archiveEnded } = await import(pathToFileURL(out).href)
 
-const LOOKS = [20, 60, 100, 140]
+// (far enough apart that a timer late by tens of milliseconds, with every test running at once, changes nothing)
+const LOOKS = [80, 240, 400, 560]
 /** A provider that counts the stream for `ms` after it ended; ours is open again after `again` */
 const watch = async (key, ms, again = Infinity) => {
   const began = Date.now()
@@ -38,7 +39,7 @@ test('let go of at once: nothing is said, and it is asked once', async () => {
 })
 
 test('counted for a while: said once, with what it was', async () => {
-  const { lines, asked } = await watch('b', 80)
+  const { lines, asked } = await watch('b', 320)
   assert.equal(asked, 3)
   assert.equal(lines.length, 1)
   assert.match(lines[0], /went on counting a programme from its archive \(210 minutes\) that had been open for 11 s/)
@@ -51,7 +52,7 @@ test('counted to the end of the looks: said so', async () => {
 })
 
 test('something else plays there meanwhile: it is asked no more, and said that it still counted', async () => {
-  const { lines, asked } = await watch('d', 10_000, 70)
+  const { lines, asked } = await watch('d', 10_000, 320)
   assert.equal(asked, 2)
   assert.match(lines[0], /was still counting .* when the next stream was asked for/)
 })

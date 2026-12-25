@@ -9,7 +9,7 @@ import { channelsFor } from '../data/queries'
 import type { Channel } from '@broadcastr/core/types'
 import { isCouch } from '../input/couch'
 import { distantKey } from '../input/distant'
-import { typingStore } from '../input/keyboard'
+import { openKeyboard, typingStore } from '../input/keyboard'
 import { usingController } from '../input/mode'
 import { enterPage } from '../input/spatial'
 import { errMsg } from '@broadcastr/core/lib/util'
@@ -73,6 +73,16 @@ function search () {
   usingController(true)
   navigate('search')
   if (isCouch()) enterPage()
+  // Whoever pressed Search on a phone came to type: the keyboard at once, also with earlier searches to pick from
+  // (it offers them itself) and when the page was open already. Once the page is drawn.
+  const open = (tries: number) => {
+    const box = document.querySelector<HTMLInputElement>('.search-view input')
+    if (box) {
+      box.focus({ preventScroll: true })
+      openKeyboard(box)
+    } else if (tries > 0) setTimeout(() => open(tries - 1), 100)
+  }
+  setTimeout(() => open(20), 0)
 }
 
 /** The picture over the whole screen, or back to the pages */

@@ -30,8 +30,8 @@ import { MiniControls } from './MiniControls'
 import { ChannelsPanel } from './ChannelsPanel'
 import { TypedNumber, forgetTyped, goToTyped, isTyping } from './Typed'
 import { ZapCard } from './ZapCard'
-import { StatsColumn, StatsSheet, usePlayingGame } from './StatsPanel'
-import { AboutColumn, AboutSheet, usePlayingAbout } from './AboutPanel'
+import { StatsColumn, StatsOver, usePlayingGame } from './StatsPanel'
+import { AboutColumn, AboutOver, usePlayingAbout } from './AboutPanel'
 import { isSide, type Side, type SideKeys } from './SidePanel'
 import { Subtitles } from './Subtitles'
 
@@ -329,10 +329,10 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
                 <AboutColumn about={about} close={closeStats} keys={statsKeys} couch={couch} />
               )}
               {panel === 'stats' && game && shown === 'dock' && (
-                <StatsSheet game={game} close={closeStats} host={host} />
+                <StatsOver game={game} close={closeStats} />
               )}
               {panel === 'about' && about && shown === 'dock' && (
-                <AboutSheet about={about} close={closeStats} host={host} />
+                <AboutOver about={about} close={closeStats} />
               )}
               {panel === 'channels' && <ChannelsPanel close={closeChannels} />}
               <SkipButton />

@@ -19,7 +19,13 @@ const TABS = ['game', 'away', 'home'] as const
 const LIVE_EVERY = 30_000
 
 /** A game's details as a dialog over the page */
-export function GameStatsDialog ({ g, hidden, onClose }: { g: Game, hidden: boolean, onClose: () => void }) {
+export function GameStatsDialog ({ g, hidden, again, onClose }: {
+  g: Game
+  hidden: boolean
+  /** An old game shown again: how it ended is only said when asked */
+  again?: boolean
+  onClose: () => void
+}) {
   // Esc, B or a remote's Back closes it, and nothing behind it
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -40,7 +46,7 @@ export function GameStatsDialog ({ g, hidden, onClose }: { g: Game, hidden: bool
         aria-label={`${g.away.name} at ${g.home.name}: details`}
         data-nav-scope
       >
-        <GameDetails g={g} hidden={hidden} onClose={onClose} dialog />
+        <GameDetails g={g} hidden={hidden} again={again} onClose={onClose} dialog />
       </div>
     </div>,
     document.body,

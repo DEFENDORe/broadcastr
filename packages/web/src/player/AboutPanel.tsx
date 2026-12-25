@@ -3,6 +3,7 @@
 // it is only there when there is something to show. Nothing in it takes the focus: it is to be read.
 
 import { useEffect, useRef, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { CastMember } from '@broadcastr/core/lib/tmdb'
 import { backend } from '../backend'
 import { epg, findAt } from '../guide/epg'
@@ -15,13 +16,17 @@ import { useOnTvKnown } from '../views/programme/OnTv'
 import { useArt } from '../views/vod/hooks'
 import { playingGuide } from './channelGuide'
 import { rewoundTo } from './position'
-import { SideSheet, type SideKeys } from './SidePanel'
+import { OverPage, type SideKeys } from './SidePanel'
 import { usePlayer } from './state'
 
 /** People of a cast that are listed */
 const CAST = 10
+/** … and in the dialog, where they are a row to scroll along */
+const CAST_WIDE = 20
 /** What an arrow scrolls by (px) */
 const STEP = 140
+/** … and along the cast */
+const ALONG = 240
 
 export interface About {
   /** What it is of: another one is another page, scrolled to its top */
@@ -98,7 +103,25 @@ export function usePlayingAbout (): About | null | undefined {
   }
 }
 
-export function AboutBody ({ a, close, keys }: { a: About, close: () => void, keys?: RefObject<SideKeys | null> }) {
+/** One of the cast: a face, or the first letters of the name where there is none */
+function Person ({ c }: { c: CastMember }) {
+  return (
+    <li title={c.character ? `${c.name} as ${c.character}` : c.name}>
+      {c.photo
+        ? <img src={c.photo} alt="" loading="lazy" referrerPolicy="no-referrer" />
+        : <i>{c.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</i>}
+      <span><b>{c.name}</b>{c.character && <small>{c.character}</small>}</span>
+    </li>
+  )
+}
+
+/**
+ * `wide`: a dialog, with room to the sides, where the cast is a row to scroll along; the column beside the picture
+ * lists them one under the other.
+ */
+function AboutBody ({ a, close, keys, wide }: {
+  a: About, close: () => void, keys?: RefObject<SideKeys | null>, wide?: boolean
+}) {
   const body = useRef<HTMLDivElement>(null)
   // (the TV layout: up and down read on, the rest is the player's as ever)
   useEffect(() => {
@@ -131,30 +154,58 @@ export function AboutBody ({ a, close, keys }: { a: About, close: () => void, ke
           {genres.length > 0 && (
             <div className="ontv-facts">{genres.map((g) => <span key={g} className="ontv-genre">{g}</span>)}</div>
           )}
+          {wide && a.tagline && <p className="ab-tagline">{a.tagline}</p>}
         </div>
         <CloseX onClose={close} />
       </div>
       <div className="ab-body" ref={body}>
-        {a.tagline && <p className="ab-tagline">{a.tagline}</p>}
+        {!wide && a.tagline && <p className="ab-tagline">{a.tagline}</p>}
         {a.overview && <p className="ab-overview">{a.overview}</p>}
         {a.cast.length > 0 && (
           <>
             <h4>Cast</h4>
-            <ul className="ab-cast">
-              {a.cast.slice(0, CAST).map((c) => (
-                <li key={c.id + (c.character ?? '')}>
-                  {c.photo
-                    ? <img src={c.photo} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                    : <i>{c.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</i>}
-                  <span><b>{c.name}</b>{c.character && <small>{c.character}</small>}</span>
-                </li>
-              ))}
+            <ul className={'ab-cast' + (wide ? ' along' : '')}>
+              {a.cast.slice(0, wide ? CAST_WIDE : CAST).map((c) => <Person key={c.id + (c.character ?? '')} c={c} />)}
             </ul>
           </>
         )}
         <TmdbNotice className="ab-credit" />
       </div>
     </>
+  )
+}
+
+/**
+ * All of it as a dialog over the page: from a programme's card (views/programme/Details.tsx), and from the small
+ * player on a page. Up and down read on, left and right go along the cast.
+ */
+export function AboutDialog ({ about, close }: { about: About, close: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true })
+    // Esc, B or a remote's Back closes it, and nothing behind it
+    const k = (e: KeyboardEvent) => {
+      const by = { ArrowUp: [0, -STEP], ArrowDown: [0, STEP], ArrowLeft: [-ALONG, 0], ArrowRight: [ALONG, 0] }[e.key]
+      if (e.key !== 'Escape' && !by) return
+      e.stopImmediatePropagation()
+      e.preventDefault()
+      if (!by) close()
+      else if (by[0]) box.current?.querySelector('.ab-cast')?.scrollBy({ left: by[0], behavior: 'smooth' })
+      else box.current?.querySelector('.ab-body')?.scrollBy({ top: by[1], behavior: 'smooth' })
+    }
+    window.addEventListener('keydown', k, true)
+    return () => window.removeEventListener('keydown', k, true)
+  }, [close])
+  return createPortal(
+    <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
+      <div
+        ref={box} className="dialog about-prog ab-in" role="dialog" aria-label={`About ${about.title}`}
+        tabIndex={-1} data-nav-scope
+      >
+        <AboutBody a={about} close={close} wide />
+      </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -175,13 +226,6 @@ export function AboutColumn ({ about, close, keys, couch }: {
   )
 }
 
-/** The small player on a page: beside it where there is room, else under it */
-export function AboutSheet ({ about, close, host }: {
-  about: About, close: () => void, host: RefObject<HTMLElement | null>
-}) {
-  return (
-    <SideSheet close={close} host={host} label={`About ${about.title}`}>
-      <div className="ab-side ab-in"><AboutBody a={about} close={close} /></div>
-    </SideSheet>
-  )
-}
+/** The small player on a page: the dialog, over the page */
+export const AboutOver = ({ about, close }: { about: About, close: () => void }) =>
+  <OverPage><AboutDialog about={about} close={close} /></OverPage>

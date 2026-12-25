@@ -8,10 +8,10 @@ import { epg, findAt } from '../guide/epg'
 import { PadKey } from '../ui/ButtonHints'
 import { useEpgVersion, useNow } from '../lib/hooks'
 import { gameById, useHidden, useSports, watchSports } from '../sports/store'
-import { GameDetails, type StatsKeys } from '../views/sports/GameStats'
+import { GameDetails, GameStatsDialog, type StatsKeys } from '../views/sports/GameStats'
 import { playingGuide } from './channelGuide'
 import { rewoundTo } from './position'
-import { SideSheet } from './SidePanel'
+import { OverPage } from './SidePanel'
 import { usePlayer } from './state'
 
 /** How long before a programme's start in the guide a game's own programme may begin (ms): a replay is cut wider */
@@ -89,18 +89,14 @@ export function StatsColumn ({ game, close, keys, couch }: Props) {
   )
 }
 
-/** The small player on a page: beside it where there is room, else under it, over the rest of the page */
-export function StatsSheet ({ game, close, host }: {
-  game: Game
-  close: () => void
-  host: RefObject<HTMLElement | null>
-}) {
+/** The small player on a page: the Sports page's dialog, over the page */
+export function StatsOver ({ game, close }: { game: Game, close: () => void }) {
   const hidden = useHidden()
   const again = useWatchedAgain(game)
   useEffect(() => watchSports(), [])
   return (
-    <SideSheet close={close} host={host} label={`${game.away.name} at ${game.home.name}: details`}>
-      <GameDetails key={game.id} g={game} hidden={again || hidden(game)} again={again} onClose={close} />
-    </SideSheet>
+    <OverPage>
+      <GameStatsDialog key={game.id} g={game} hidden={again || hidden(game)} again={again} onClose={close} />
+    </OverPage>
   )
 }
