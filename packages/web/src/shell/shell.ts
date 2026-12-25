@@ -79,6 +79,20 @@ const outer = tvPage()
 /** Set when tv.html is showing this page: how large it is drawn can be changed */
 export const tvScreen = outer?.broadcastrTv ?? null
 
+/**
+ * The document whose full screen is the browser's: this page's, or tv.html's around it. Asked of the page in the
+ * frame, the browser would show the frame as it is, without tv.html's enlarging. (A TV app has no full screen to
+ * ask for: it has the screen.)
+ */
+export const screenDoc: Document = outer?.document ?? document
+/** Hear the browser going into full screen and out of it. tv.html outlives this page: it is told no more then. */
+export function onScreenChange (fn: () => void) {
+  screenDoc.addEventListener('fullscreenchange', fn)
+  const stop = () => screenDoc.removeEventListener('fullscreenchange', fn)
+  if (screenDoc !== document) window.addEventListener('pagehide', (e) => { if (!e.persisted) stop() })
+  return stop
+}
+
 function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
   const page = outer ?? window
   const host = page.broadcastrHost ?? window.broadcastrHost

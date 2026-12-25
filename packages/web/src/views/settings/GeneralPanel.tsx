@@ -4,6 +4,7 @@ import { channelOrder, setChannelOrder, type ChannelOrder } from '../../data/cha
 import { setStartsLive, startsLive } from '../../app/startLive'
 import { useEffect, useState } from 'react'
 import { tvScreen, shell } from '../../shell/shell'
+import { chooseWebSize, hasWebSize, webSize, type WebSize } from '../../shell/webSize'
 import { useSticky } from '../../lib/hooks'
 import { useStore } from '../../lib/store'
 import { couchStore, chooseCouch, type CouchChoice } from '../../input/couch'
@@ -30,6 +31,31 @@ function TvSize () {
         <option value="smallest">Smallest</option>
         <option value="small">Small</option>
         <option value="auto">Automatic</option>
+        <option value="large">Large</option>
+        <option value="largest">Largest</option>
+      </select>
+    </Row>
+  )
+}
+
+/** A browser on a computer: its TV layout, by so much more or less than the browser draws by itself (webSize.ts) */
+function WebSizeRow () {
+  const [size, setSize] = useState(webSize)
+  return (
+    <Row
+      label="Size of the TV layout"
+      scope="device"
+      hint="How large the TV layout is drawn in this browser. Changing to or from the browser’s own starts the page again."
+    >
+      <select
+        value={size}
+        onChange={(e) => { setSize(e.target.value as WebSize); chooseWebSize(e.target.value as WebSize) }}
+        aria-label="Size of the TV layout"
+        title="Smaller fits more channels and posters in the window; larger reads better from further away."
+      >
+        <option value="smallest">Smallest</option>
+        <option value="small">Small</option>
+        <option value="auto">The browser’s own</option>
         <option value="large">Large</option>
         <option value="largest">Largest</option>
       </select>
@@ -84,7 +110,7 @@ function StartRow () {
     <Row
       label="Start on the last channel"
       scope="device"
-      hint="When the app opens, the channel you watched last plays at once, as on a TV that is switched on. A browser may wait for a first click before it plays sound."
+      hint="When the app opens, the channel you watched last plays at once, as on a TV that is switched on, unless nothing was playing on this device when you left. A browser may wait for a first click before it plays sound."
     >
       <Toggle label="Start on the last channel" checked={on} onChange={(v) => { setStartsLive(v); setOn(v) }} />
     </Row>
@@ -125,8 +151,9 @@ export function GeneralSettings () {
             </button>
           </div>
         </Row>
-        {tvScreen && <TvSize />}
+        {tvScreen && !tvScreen.web && <TvSize />}
         {!shell?.tv && <CouchRow />}
+        {hasWebSize() && <WebSizeRow />}
         <LightRow />
         <StartRow />
       </Group>
@@ -139,13 +166,19 @@ export function GeneralSettings () {
           <Toggle label="Home page" checked={s.showHome} onChange={(v) => updateSettings({ showHome: v })} />
         </Row>
         <Row
-          label="Recommended"
-          hint="A group in Movies and in Series with what is popular and new this week, of the titles you have. It needs TMDB turned on (Posters & details)."
+          label="Browse Movies and Series"
+          hint="Movies and Series as rows of what is popular, new, on each streaming service and of each genre, of the titles you have, with a switch to the list of categories. Off: by category only. It needs TMDB turned on (Posters & details)."
         >
-          <Toggle label="Recommended" checked={s.showPicks} onChange={(v) => updateSettings({ showPicks: v })} />
+          <Toggle
+            label="Browse Movies and Series" checked={s.showPicks}
+            onChange={(v) => updateSettings({ showPicks: v })}
+          />
         </Row>
         {s.showHome && (
-          <Row label="Recommended on Home" hint="The same titles as two rows on the Home page.">
+          <Row
+            label="Recommended on Home"
+            hint="What is popular and new this week, of the titles you have, as two rows."
+          >
             <Toggle
               label="Recommended on Home"
               checked={s.homePicks}

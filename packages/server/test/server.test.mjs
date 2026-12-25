@@ -900,7 +900,9 @@ test('fixing a TMDB match for a show from your own folders', async () => {
     await assert.rejects(api('POST', '/api/meta/match', { kind: 'series', id: other.id, tmdbId: 202 }), /400/)
   } finally {
     await api('PATCH', '/api/admin/settings', { tmdbEnabled: false, tmdbKey: '', tmdbApi: '' })
+    // (the genres may still be being asked for)
     tmdb.close()
+    tmdb.closeAllConnections()
   }
 })
 
@@ -1356,6 +1358,47 @@ test('groups of your own: made, filled, listed under a heading of theirs, rename
   assert.ok(!(await groups('live')).some((g) => g.key === 'my:' + id))
 })
 
+test('search: the best answer first, and a typo put right when nothing is called that', async () => {
+  const find = (q) => api('GET', '/api/search?q=' + encodeURIComponent(q))
+  const exact = await find('big test movie')
+  assert.match(exact.movies[0].name, /^Big Test Movie/)
+  assert.equal(exact.meant, undefined)
+  // (punctuation and an accent are nothing)
+  assert.match((await find('Bíg-Test: movie')).movies[0].name, /^Big Test Movie/)
+  const typo = await find('big tset moive')
+  assert.equal(typo.meant, 'big test movie')
+  assert.match(typo.movies[0].name, /^Big Test Movie/)
+  // What is near nothing is nothing
+  const none = await find('qqqqzzzz')
+  assert.deepEqual([none.movies.length, none.series.length, none.channels.length, none.meant], [0, 0, 0, undefined])
+})
+
+test('Home: the channels a profile usually has on at about this time, and its own rows', async () => {
+  const usual = async () => (await api('GET', '/api/channels?group=usual')).map((c) => c.id)
+  const before = await usual()
+  const all = await api('GET', '/api/channels?group=all')
+  const ch = all.find((c) => !before.includes(c.id))
+  // Half an hour of it at this time yesterday is a habit; five minutes of another is none
+  const yesterday = Date.now() - 86400_000
+  const watched = (id, channel, seconds) => api('POST', '/api/plays', {
+    final: true,
+    play: {
+      id, kind: 'live', itemId: channel.id, groupId: channel.id, title: channel.name,
+      started: yesterday, updated: yesterday + seconds * 1000, seconds,
+    },
+  })
+  const other = all.find((c) => c.id !== ch.id && !before.includes(c.id))
+  await watched('usual-1', ch, 1800)
+  await watched('usual-2', other, 300)
+  const now = await usual()
+  assert.ok(now.includes(ch.id))
+  assert.ok(!now.includes(other.id))
+  // (no group of the list: it is Home's)
+  assert.ok(!(await api('GET', '/api/groups?kind=live')).some((g) => g.key === 'usual'))
+  // Its own rows of titles are from what it watched to some length: without that, or without TMDB, there are none
+  assert.deepEqual(await api('GET', '/api/home/for-you'), [])
+})
+
 test('Recommended: what TMDB says is popular and new, of the titles there are', async () => {
   const { createServer } = await import('node:http')
   const lists = {
@@ -1365,14 +1408,33 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
     ],
     '/3/movie/now_playing': [{ id: 9003, title: 'Big Test Movie', release_date: '2021-06-01' }],
     '/3/movie/popular': [{ id: 9001, title: 'Late Night Test', release_date: '2020-03-01' }],
+    '/3/movie/top_rated': [{ id: 9004, title: 'Server Film' }],
+    // (a genre: asked for by its number)
+    '/3/discover/movie?28': [
+      { id: 9003, title: 'Big Test Movie', release_date: '2021-06-01' },
+      { id: 9004, title: 'Server Film' },
+      { id: 9005, title: 'Sync Film' },
+      { id: 9001, title: 'Late Night Test', release_date: '2020-03-01' },
+    ],
+    '/3/discover/movie?35': [{ id: 9005, title: 'Sync Film' }],
+    // (a streaming service: asked for by its number, for the country the server is in)
+    '/3/discover/movie?on8': [
+      { id: 9005, title: 'Sync Film' }, { id: 9004, title: 'Server Film' },
+      { id: 9003, title: 'Big Test Movie', release_date: '2021-06-01' },
+      { id: 9001, title: 'Late Night Test', release_date: '2020-03-01' },
+    ],
   }
   const tmdb = createServer((req, res) => {
     const u = new URL(req.url, 'http://x')
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ results: u.searchParams.get('page') === '1' ? lists[u.pathname] ?? [] : [] }))
+    const genre = u.searchParams.get('with_genres')
+    const on = u.searchParams.get('with_watch_providers')
+    if (on) assert.match(u.searchParams.get('watch_region') ?? '', /^[A-Z]{2}$/)
+    const list = lists[u.pathname + (genre ? '?' + genre : on ? '?on' + on : '')] ?? []
+    res.end(JSON.stringify({ results: u.searchParams.get('page') === '1' ? list : [] }))
   })
   await new Promise((r) => tmdb.listen(0, '127.0.0.1', r))
-  const has = async () => (await api('GET', '/api/groups?kind=movie')).some((g) => g.key === 'picks')
+  const has = async () => (await api('GET', '/api/vod?kind=movie&group=picks')).length > 0
   try {
     assert.equal(await has(), false, 'not without TMDB')
     await api('PATCH', '/api/admin/settings', {
@@ -1386,14 +1448,38 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
     const rows = await api('GET', '/api/vod?kind=movie&group=picks')
     assert.deepEqual(rows.map((m) => m.name.replace(/ FHD$/, '')), ['Late Night Test (2020)', 'Big Test Movie (2021)'])
     assert.equal(rows[1].versions.length, 2, 'both copies of a title, as one')
-    // A profile can do without the group; the list is still there for Home, which has a switch of its own
+    // Discover: a row for each list there is something of, a title in the first of TMDB's lists that has it,
+    // and a genre only with enough of it here to be worth a row
+    const named = (m) => m.name.replace(/ \(\d+\).*$/, '')
+    const discover = async () => api('GET', '/api/vod/discover?kind=movie')
+    await waitFor(async () => (await discover()).some((r) => r.key === 'picks:genre:28'))
+    const found = await discover()
+    const row = (key) => found.find((r) => r.key === key)?.items.map(named)
+    assert.deepEqual(row('picks:trending'), ['Late Night Test'])
+    assert.deepEqual(row('picks:fresh'), ['Big Test Movie'])
+    assert.equal(row('picks:popular'), undefined, 'all of it was in a row before')
+    assert.deepEqual(row('picks:top'), ['Server Film'])
+    assert.deepEqual(row('picks:genre:28'), ['Big Test Movie', 'Server Film', 'Sync Film', 'Late Night Test'])
+    assert.equal(row('picks:genre:35'), undefined, 'one comedy is no row')
+    assert.deepEqual(row('picks:on:8'), ['Sync Film', 'Server Film', 'Big Test Movie', 'Late Night Test'])
+    assert.equal(found.find((r) => r.key === 'picks:on:8').name, 'Popular on Netflix')
+    // Your own folders have a row each, by their name
+    const own = found.filter((r) => !/^(picks:|recent$|fav$)/.test(r.key))
+    assert.ok(own.some((r) => r.items.some((m) => /^(Server|Sync) Film$/.test(named(m)))), JSON.stringify(own))
+    assert.equal(found[0].items[0].plot, undefined, 'as a list has them')
+    // … and the whole of a row is a list like any other; the category list has none of them, nor what is recommended
+    assert.ok(!(await api('GET', '/api/groups?kind=movie')).some((g) => g.key.startsWith('picks')))
+    assert.equal((await api('GET', '/api/vod?kind=movie&group=picks:genre:28')).length, 4)
+    // A profile can do without the rows in Movies and Series; the list is still there for Home, which has a
+    // switch of its own
     await api('PATCH', '/api/me/prefs', { showPicks: false })
-    assert.equal(await has(), false)
     assert.equal((await api('GET', '/api/vod?kind=movie&group=picks')).length, 2)
     await api('PATCH', '/api/me/prefs', { showPicks: true })
   } finally {
     await api('PATCH', '/api/admin/settings', { tmdbEnabled: false, tmdbKey: '', tmdbApi: '' })
+    // (the genres may still be being asked for)
     tmdb.close()
+    tmdb.closeAllConnections()
   }
   assert.equal(await has(), false)
 })

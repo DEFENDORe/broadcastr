@@ -11,6 +11,7 @@ import { installSpatialNav } from './input/spatial'
 import { installGamepad } from './input/gamepad'
 import { installInputMode, remoteMode, usingController } from './input/mode'
 import { shell } from './shell/shell'
+import { followLayout } from './shell/webSize'
 import * as queries from './data/queries'
 import { closeVideo, player } from './player/controller'
 import { playerStore } from './player/state'
@@ -57,6 +58,7 @@ installLastChannel()
   queries,
 }
 
+followLayout()
 createRoot(document.getElementById('root')!).render(<Guarded what="app"><App /></Guarded>)
 preloadPlayers()
 

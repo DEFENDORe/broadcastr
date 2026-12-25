@@ -393,6 +393,9 @@ function pageEntry (main = false): HTMLElement | null {
 }
 
 let entering = 0
+/** Tries (of 50 ms) after which a pane that was to be entered and isn't on the page is taken for not coming */
+const GONE = 5
+
 /**
  * Moves the focus into the page, or one pane of it, once that has something to focus: for a press
  * that changes what is on the page (a page picked in the side menu, a group, a settings section).
@@ -407,7 +410,11 @@ export function enterPage (pane?: string, main = false) {
     if (turn !== entering) return
     if (document.activeElement !== from && from?.isConnected && document.activeElement !== document.body) return
     const section = pane ? document.querySelector<HTMLElement>(`[data-nav-section="${pane}"]`) : null
-    const el = pane ? (section && shown(section) ? sectionEntry(section) : null) : pageEntry(main && tries < 24)
+    // (a pane that isn't there after a moment isn't coming: Movies browsed as rows has no list of categories.
+    // Then the page itself is what is entered)
+    const el = pane
+      ? (section && shown(section) ? sectionEntry(section) : !section && tries > GONE ? pageEntry(false) : null)
+      : pageEntry(main && tries < 24)
     // (a list that is still loading has nothing in it: wait a little for that, don't settle for its
     // toolbar; nor, for as long, for a pane that has nothing to choose yet)
     const loading = el === section ? tries < 10 : el?.closest('[data-nav-group="toolbar"]') && tries < 24

@@ -63,7 +63,7 @@ A new release installs over an older one (`-r`), and a test build over an older 
 
 ## What to check first
 
-- **The remote.** Every button of the remote that comes with the TV: arrows, OK, holding OK, Back. Settings → Controller → "Check a controller" shows each press as the app saw it.
+- **The remote.** Every button of the remote that comes with the TV: arrows, OK, holding OK, Back.
 - **Back.** It should close one thing at a time and never leave the app from inside it; in the side menu the first press closes the video, if there is one, and the second leaves.
 - **A controller**, if there is one: that it moves one step per press, and B goes back once.
 - **Video.** Live TV, a movie that plays directly, one the server converts, and one in HEVC (what a TV can play differs a lot).

@@ -18,6 +18,7 @@ import { player, smallMode } from '../player/controller'
 import { playerStore, usePlayer } from '../player/state'
 import { useMediaQuery } from '../lib/hooks'
 import { Icon } from './Icon'
+import { screenDoc } from '../shell/shell'
 
 /** A phone held sideways (short and touch-first; tablets are taller than this even in landscape) */
 const PHONE_LANDSCAPE = '(orientation: landscape) and (pointer: coarse) and (max-height: 540px)'
@@ -39,7 +40,7 @@ export function PhoneOrientation () {
   useEffect(() => {
     // Upright again: full screen was for watching sideways, so it ends (the browser's own full screen,
     // on Android, has its own way out and is left alone)
-    if (was.current && !sideways && playerStore.get().mode === 'full' && !document.fullscreenElement) {
+    if (was.current && !sideways && playerStore.get().mode === 'full' && !screenDoc.fullscreenElement) {
       player.setMode(smallMode())
     }
     was.current = sideways

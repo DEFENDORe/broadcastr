@@ -13,7 +13,7 @@ export interface UserPrefs {
   showHidden: boolean
   /** The Home page: in the menu, and what a TV app opens on */
   showHome: boolean
-  /** "Recommended" (what is popular and new, of what there is here): as a group in Movies and Series */
+  /** What is popular and new, of what there is here: Movies and Series browsed as rows of it (else by category only) */
   showPicks: boolean
   /** … and as rows on Home */
   homePicks: boolean
@@ -112,6 +112,8 @@ export const ALL_OF = 'all:'
 export const MY_GROUP = 'my:'
 /** What is popular and new, of what there is here */
 export const PICKS = 'picks'
+/** … or one of the lists it is made of, or a genre (core/src/lib/discover.ts): `picks:trending`, `picks:genre:28` */
+export const isPicks = (key: string) => key === PICKS || key.startsWith(PICKS + ':')
 
 /** A group somebody made themselves; `has`: one of the things asked about is in it */
 export interface MyGroup { id: string, name: string, count: number, has?: boolean }
@@ -132,7 +134,8 @@ const MADE_LISTS = new Set(['fav', 'new', 'recent', 'all', 'continue', PICKS])
  * Only a real category can be locked or offered to other apps.
  */
 export const isCategoryKey = (key: string) =>
-  !MADE_LISTS.has(key) && !key.startsWith('h:') && !key.startsWith(ALL_OF) && !key.startsWith(MY_GROUP)
+  !MADE_LISTS.has(key) && !isPicks(key) && !key.startsWith('h:') && !key.startsWith(ALL_OF) &&
+  !key.startsWith(MY_GROUP)
 
 /** Continue-watching rows */
 export type ContinueItem =

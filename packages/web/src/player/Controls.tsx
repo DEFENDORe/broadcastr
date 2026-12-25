@@ -30,6 +30,7 @@ import { usePlayingGame } from './StatsPanel'
 import { usePlayingAbout } from './AboutPanel'
 import { isSide } from './SidePanel'
 import { Spinner, ErrorCard, Volume } from './parts'
+import { screenDoc } from '../shell/shell'
 
 export type Variant = 'dock' | 'full' | 'mini'
 
@@ -132,6 +133,32 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
     </>
   )
 
+  // A game's numbers and what TMDB knows of what plays. In the TV layout right after Play, where the highlight
+  // starts: they were at the far end of the bar, a dozen presses away while a game was on.
+  const sideButtons = (
+    <>
+      {game && !(tvLayout && variant === 'dock') && (
+        <button
+          className={'pbtn' + (panel === 'stats' ? ' on' : '')}
+          onClick={() => toggle('stats')}
+          aria-label="Game stats"
+          title={`${game.away.short} at ${game.home.short}: the score by period, who scored, and the teams' and players' numbers`}
+        >
+          <Icon name="trophy" />
+        </button>
+      )}
+      {about && !(tvLayout && variant === 'dock') && (
+        <button
+          className={'pbtn' + (panel === 'about' ? ' on' : '')}
+          onClick={() => toggle('about')}
+          aria-label={`About ${about.title}`}
+          title={`About ${about.title}: what it is about and who is in it, beside the picture`}
+        >
+          <Icon name="info" />
+        </button>
+      )}
+    </>
+  )
   return (
     <div className="pc">
       <div
@@ -316,6 +343,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           >
             <Icon name={playing ? 'pause' : 'play'} size={24} />
           </button>
+          {couch && sideButtons}
           {canSeek && (
             <button
               className="pbtn hide-xs"
@@ -448,26 +476,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
                 </button>
               )
           )}
-          {game && !(tvLayout && variant === 'dock') && (
-            <button
-              className={'pbtn' + (panel === 'stats' ? ' on' : '')}
-              onClick={() => toggle('stats')}
-              aria-label="Game stats"
-              title={`${game.away.short} at ${game.home.short}: the score by period, who scored, and the teams' and players' numbers`}
-            >
-              <Icon name="trophy" />
-            </button>
-          )}
-          {about && !(tvLayout && variant === 'dock') && (
-            <button
-              className={'pbtn' + (panel === 'about' ? ' on' : '')}
-              onClick={() => toggle('about')}
-              aria-label={`About ${about.title}`}
-              title={`About ${about.title}: what it is about and who is in it, beside the picture`}
-            >
-              <Icon name="info" />
-            </button>
-          )}
+          {!couch && sideButtons}
           {streams.length > 0 && (
             <button
               className={'pbtn' + (panel === 'version' ? ' on' : '')}
@@ -502,7 +511,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
             : !couch && <PipButton className={variant === 'dock' && !isPhone() ? 'pbtn' : 'pbtn hide-sm'} />}
           {/* Full screen: not while a phone is held sideways (it already is), nor in the big player on
               an iPhone, which has no further full screen to go to */}
-          {!held && !couch && (variant !== 'full' || fs || !!document.documentElement.requestFullscreen) && (
+          {!held && !couch && (variant !== 'full' || fs || !!screenDoc.documentElement.requestFullscreen) && (
             <button
               className="pbtn"
               onClick={() => toggleFull(fs && variant === 'full' ? 'full' : 'dock', true)}

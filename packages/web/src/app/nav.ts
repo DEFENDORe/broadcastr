@@ -29,6 +29,8 @@ export interface NavState {
     | null
   /** Phones and the TV layout: a Settings section is open (Settings itself is the list of sections) */
   section?: boolean
+  /** Movies and Series, browsed as rows: the whole of one row is open as a list (Back returns to the rows) */
+  shelf?: { key: string, name: string } | null
 }
 
 /** Pages that moved: Reminders is the "Coming up" tab of Recordings */
@@ -54,12 +56,12 @@ export const navigate = (asked: View) => {
   if (asked === 'reminders') recordingsTab.set('upcoming')
   const view = MOVED_VIEWS[asked] ?? asked
   const s = navStore.get()
-  if (s.view === view && !s.detail && !s.dialog && !s.section) return
-  push({ view, detail: null, dialog: null, section: false })
+  if (s.view === view && !s.detail && !s.dialog && !s.section && !s.shelf) return
+  push({ view, detail: null, dialog: null, section: false, shelf: null })
 }
 /** In place of a page that has been turned off: Back must not lead to it again */
 export function replaceView (view: View) {
-  const state: NavState = { view, detail: null, dialog: null, section: false }
+  const state: NavState = { view, detail: null, dialog: null, section: false, shelf: null }
   navStore.set(state)
   localStorage.setItem('broadcastr.view', view)
   history.replaceState({ broadcastr: state, depth }, '')
@@ -77,8 +79,12 @@ export const openDetail = (kind: 'series' | 'movie', id: string, from?: { ids: s
 export const openTitle = (kind: 'series' | 'movie', id: string) => {
   detailContext.set({ from: null })
   const view: View = kind === 'movie' ? 'movies' : 'series'
-  push({ ...navStore.get(), view, detail: { kind, id }, dialog: null, section: false })
+  const s = navStore.get()
+  // (from another page, a row that was open on this one has nothing to do with it)
+  push({ ...s, view, detail: { kind, id }, dialog: null, section: false, shelf: s.view === view ? s.shelf : null })
 }
+/** The whole of a row of Movies or Series, as a list: one Back step returns to the rows */
+export const openShelf = (shelf: { key: string, name: string }) => push({ ...navStore.get(), shelf })
 /** Views that show the player docked at the top instead of the corner mini player */
 ;(globalThis as { __broadcastrView?: () => string }).__broadcastrView = () => navStore.get().view
 
@@ -159,7 +165,7 @@ export function installHistory () {
     depth = e.state?.depth ?? 0
     if (st) {
       // (the store merges: anything the saved state doesn't have is cleared, not kept)
-      navStore.set({ section: false, ...st })
+      navStore.set({ section: false, shelf: null, ...st })
       localStorage.setItem('broadcastr.view', st.view)
     }
   })

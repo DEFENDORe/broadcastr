@@ -8,7 +8,12 @@ import type {
   Channel, Group, ItemKind, Movie, Series, Episode, Programme, Source,
   ManagedChannel, ManagedChannels, ManagedFilter,
 } from '@broadcastr/core/types'
-import { ALL_OF, MY_GROUP, PICKS, type GroupEntry, type UserPrefs } from '@broadcastr/core/prefs'
+import {
+  ALL_OF, MY_GROUP, PICKS, isCategoryKey, isPicks, type GroupEntry, type UserPrefs,
+} from '@broadcastr/core/prefs'
+import { GENRES, LISTS, SERVICES, listTitle, type DiscoverRow } from '@broadcastr/core/lib/discover'
+import { fold, hasWords, meant, otherWays, rank } from '@broadcastr/core/lib/searchWords'
+import { usualAt } from '@broadcastr/core/lib/usual'
 import { channelNames } from '@broadcastr/core/lib/epgMatch'
 import { freeGuide, guideSuits } from '@broadcastr/core/lib/freeGuides'
 import { isDated } from '@broadcastr/core/lib/eventName'
@@ -51,6 +56,16 @@ function guideWords (said: string): string | undefined {
 }
 
 /** Written without spaces between the words: the search index takes a whole title for one word there */
+/** How far back what was watched says what is usually on (ms) */
+const USUAL_FROM = 60 * 86400_000
+/** A search of more words than this isn't put right: it is a sentence, and each word costs a look at every word */
+const MOST_WORDS = 6
+/** A genre with fewer titles here than this is no group and no row */
+const FEWEST = 4
+/** Titles in a row of Discover, and the most a genre takes of what TMDB's own lists didn't have */
+const ROW_MOST = 24
+const GENRE_MOST = 300
+
 const NO_SPACES = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u
 
 export interface Viewer {
@@ -399,7 +414,74 @@ export class Queries {
   private sourceNames () { return new Map(this.catalog.all().map((s) => [s.id, s.name])) }
 
   /** What is popular and new, of what there is here: each title's copies (data/picks.ts; set once that exists) */
-  picked?: (kind: 'movie' | 'series') => string[][]
+  picked?: (kind: 'movie' | 'series', list?: string) => string[][]
+  /** TMDB's lists there is anything of: a row of Discover each, and a genre is a group as well */
+  pickLists?: (kind: 'movie' | 'series') => string[]
+  /** The titles of the group a key of that kind names: `picks`, or `picks:` and a list */
+  private pickedBy (kind: 'movie' | 'series', groupKey: string): string[][] {
+    const list = groupKey === PICKS ? undefined : groupKey.slice(PICKS.length + 1)
+    const picked = this.picked?.(kind, list) ?? []
+    if (!list?.startsWith('genre:')) return picked
+    // A genre: TMDB's best known of it first, then every other title here that it says is of that genre (what
+    // was matched to it knows: a library's titles all are, a provider's once somebody has looked at them)
+    const had = new Set(picked.flat())
+    const more = (this.ofGenre().get(Number(list.slice('genre:'.length))) ?? []).filter((id) => !had.has(id))
+    return [...picked, ...more.slice(0, GENRE_MOST).map((id) => [id])]
+  }
+
+  private genreIds: { v: string, map: Map<number, string[]> } | null = null
+  /** The titles TMDB matched, by each of its genres' numbers (films and shows together: a list is of one kind) */
+  private ofGenre () {
+    const v = this.app.v('matches', 'art')
+    if (this.genreIds?.v !== v) {
+      const map = new Map<number, string[]>()
+      for (const r of this.db.stmt(
+        "SELECT a.id id, j.value genre FROM art a, json_each(a.data, '$.genres') j WHERE json_extract(a.data, '$.manual') IS NOT 'none'"
+      ).iterate() as Iterable<{ id: string, genre: number }>) {
+        const l = map.get(r.genre); if (l) l.push(r.id); else map.set(r.genre, [r.id])
+      }
+      this.genreIds = { v, map }
+    }
+    return this.genreIds.map
+  }
+
+  /**
+   * Discover: a row for each of TMDB's lists and genres that there is enough of here, with what was added last and
+   * the favourites among them. Each row is the beginning of a group, by the rules of that group (locks, kids).
+   * What is in an earlier one of TMDB's lists isn't repeated in the next: they overlap a good deal.
+   */
+  async discover (viewer: Viewer, kind: 'movie' | 'series'): Promise<DiscoverRow<Movie | Series>[]> {
+    const names = new Set(this.pickLists?.(kind) ?? [])
+    if (!names.size) return []
+    const rows: DiscoverRow<Movie | Series>[] = []
+    const shown = new Set<string>()
+    const row = async (key: string, name: string, fewest: number, once = false) => {
+      let items = await this.vodFor(viewer, kind, key)
+      if (once) items = items.filter((x) => !shown.has(x.id))
+      if (items.length < fewest) return
+      const more = items.length > ROW_MOST
+      items = items.slice(0, ROW_MOST)
+      if (once) for (const x of items) shown.add(x.id)
+      rows.push({ key, name, items, ...(more ? { more } : {}) })
+    }
+    for (const list of LISTS) {
+      if (names.has(list)) await row(`${PICKS}:${list}`, listTitle(kind, list)!, 1, true)
+      // (what is new here goes with what is new everywhere)
+      if (list === 'fresh') await row('recent', 'Recently added', 1)
+    }
+    // What is watched most on each streaming service, where there is enough of it here to say so
+    for (const [id] of SERVICES) {
+      if (names.has(`on:${id}`)) await row(`${PICKS}:on:${id}`, listTitle(kind, `on:${id}`)!, FEWEST)
+    }
+    await row('fav', 'Your favourites', 1)
+    // Your own folders and media servers, a row each
+    for (const g of this.groupsFor(viewer, kind)) {
+      if (g.heading || g.locked || !isCategoryKey(g.key)) continue
+      if (isOwnSource(this.group(g.key)?.source_id ?? '')) await row(g.key, g.name, 1)
+    }
+    for (const [id, name] of GENRES[kind]) if (names.has(`genre:${id}`)) await row(`${PICKS}:genre:${id}`, name, FEWEST)
+    return rows
+  }
 
   /** The groups an admin made (data/myGroups.ts), as the group list has them */
   private myGroups (kind: ItemKind) {
@@ -461,10 +543,7 @@ export class Queries {
     if (fresh) out.push({ key: 'new', name: 'New episodes', count: fresh, icon: 'bell' })
     if (favCount) out.push({ key: 'fav', name: 'Favorites', count: favCount, icon: 'star' })
     if (kind !== 'live') {
-      // (a profile may do without the group; Home asks for the list by itself)
-      if (viewer.prefs.showPicks !== false && this.picked?.(kind).length) {
-        out.push({ key: PICKS, name: 'Recommended', icon: 'spark' })
-      }
+      // (what is recommended is no group of this list: it is rows on Home and of Movies and Series, browsed)
       const table = kind === 'movie' ? 'movies' : 'series'
       if (this.db.get(`SELECT 1 FROM ${table} WHERE added > 0 LIMIT 1`)) {
         out.push({ key: 'recent', name: 'Recently added', icon: 'plus' })
@@ -670,7 +749,8 @@ export class Queries {
    */
   channelsKey (viewer: Viewer, groupKey: string, sort: 'provider' | 'name' = 'provider'): string | undefined {
     const p = viewer.prefs
-    if (groupKey === 'fav' || groupKey === 'recent' || groupKey.startsWith(MY_GROUP)) return undefined
+    const own = groupKey === 'fav' || groupKey === 'recent' || groupKey === 'usual' || groupKey.startsWith(MY_GROUP)
+    if (own) return undefined
     return [
       'ch',
       viewer.id,
@@ -747,6 +827,13 @@ export class Queries {
       list = this.channelsByIds(favs).filter((c) => ids.has(c.sourceId))
     } else if (groupKey === 'recent') {
       list = this.channelsByIds(this.recentChannelIds(viewer.id)).filter((c) => ids.has(c.sourceId))
+    } else if (groupKey === 'usual') {
+      // What is usually on at about this time (core/src/lib/usual.ts): Home's first row of channels
+      const plays = this.db.all<{ id: string, started: number, seconds: number }>(
+        "SELECT group_id id, started, seconds FROM plays WHERE user_id = ? AND kind IN ('live', 'catchup') AND started > ?",
+        viewer.id, Date.now() - USUAL_FROM
+      )
+      list = this.channelsByIds(usualAt(plays, Date.now())).filter((c) => ids.has(c.sourceId))
     } else if (groupKey.startsWith(MY_GROUP)) {
       list = this.channelsByIds(this.myItems(groupKey)).filter((c) => ids.has(c.sourceId))
     } else if (groupKey === 'all') {
@@ -845,7 +932,7 @@ export class Queries {
     groupKey: string,
     sort: 'provider' | 'name' | 'added' = 'provider'
   ): string | undefined {
-    const own = groupKey === 'fav' || groupKey === 'new' || groupKey === PICKS || groupKey.startsWith(MY_GROUP)
+    const own = groupKey === 'fav' || groupKey === 'new' || isPicks(groupKey) || groupKey.startsWith(MY_GROUP)
     if (own) return undefined
     const p = viewer.prefs
     return [
@@ -876,11 +963,18 @@ export class Queries {
     return { ...x, name: a.title || x.name, year: a.year || x.year, poster: x.poster || a.poster }
   }
 
+  /** These titles, in this order, as a list has them: by the rules of every list (locks, kids, what was left out) */
+  titlesOf (viewer: Viewer, kind: 'movie' | 'series', ids: string[]): (Movie | Series)[] {
+    return this.parental.markVod(kind, this.buildVod(viewer, kind, 'ids', 'provider', ids))
+  }
+
   private buildVod (
     viewer: Viewer,
     kind: 'movie' | 'series',
     groupKey: string,
-    sort: 'provider' | 'name' | 'added'
+    sort: 'provider' | 'name' | 'added',
+    /** Not a group: these titles */
+    given?: string[]
   ): (Movie | Series)[] {
     const table = kind === 'movie' ? 'movies' : 'series'
     const cols = kind === 'movie' ? MOVIE_COLS : SERIES_COLS
@@ -890,18 +984,18 @@ export class Queries {
     const p = viewer.prefs
     setPreferredLang(p.lang || 'en')
     let list: (Movie | Series)[]
-    if (groupKey === 'fav' || groupKey === 'new' || groupKey === PICKS || groupKey.startsWith(MY_GROUP)) {
+    if (given || groupKey === 'fav' || groupKey === 'new' || isPicks(groupKey) || groupKey.startsWith(MY_GROUP)) {
       const news = kind === 'series'
         ? this.newEpisodes(viewer.id)
         : new Map<string, { season: number, episode: number }[]>()
-      const favs = groupKey === 'new' ? [...news.keys()]
+      const favs = given ?? (groupKey === 'new' ? [...news.keys()]
         : groupKey.startsWith(MY_GROUP) ? this.myItems(groupKey)
         // (every copy of each title, the titles in TMDB's order: copies are made one below, where that is wanted)
-        : groupKey === PICKS ? (this.picked?.(kind) ?? []).flat()
+        : isPicks(groupKey) ? this.pickedBy(kind, groupKey).flat()
         : this.db.all<{ item_id: string }>(
           'SELECT item_id FROM favorites WHERE user_id = ? AND kind = ? ORDER BY added DESC',
           viewer.id, kind
-        ).map((r) => r.item_id)
+        ).map((r) => r.item_id))
       const st = this.db.stmt(`SELECT ${cols} FROM ${table} WHERE id = ?`)
       list = favs.map((id) => st.get(id))
         .filter(Boolean)
@@ -943,7 +1037,7 @@ export class Queries {
         : []
     }
     // "Hide adult content" hides those categories; the lists that span categories leave their titles out too
-    const spans = groupKey === 'all' || groupKey === PICKS || !!this.allOf(groupKey)
+    const spans = !!given || groupKey === 'all' || isPicks(groupKey) || !!this.allOf(groupKey)
     if (spans && (p.hideAdult || viewer.kids)) list = list.filter((x) => !ADULT.test(x.group))
     if (spans) list = this.shownGroups(kind, list)
     if (viewer.kids) {
@@ -1065,24 +1159,70 @@ export class Queries {
     ).iterate() as Iterable<{ id: string, name: string, source_id: string }>) {
       // (a channel is found by what an admin called it as well)
       const named = table === 'channels' ? shownName({ id: r.id, sourceId: r.source_id, name: r.name }) : r.name
-      rows.push([r.id, (named !== r.name ? named + ' ' + r.name : r.name).toLowerCase(), r.source_id])
+      rows.push([r.id, fold(named !== r.name ? named + ' ' + r.name : r.name), r.source_id])
     }
     this.index.set(table, { v, rows })
     return rows
   }
 
-  search (viewer: Viewer, q: string, limit = 60) {
-    const s = q.trim().toLowerCase()
+  private vocabulary: { v: string, words: Map<string, number> } | null = null
+  /** Every word the names of channels and titles have, with how many of them have it: what a typo is put right by */
+  private wordsThereAre () {
+    const v = this.app.v('channels', 'movies', 'series')
+    if (this.vocabulary?.v !== v) {
+      const words = new Map<string, number>()
+      for (const table of ['channels', 'movies', 'series'] as const) {
+        for (const [, name] of this.searchIndex(table)) {
+          for (const w of name.split(' ')) if (w.length > 2) words.set(w, (words.get(w) ?? 0) + 1)
+        }
+      }
+      this.vocabulary = { v, words }
+    }
+    return this.vocabulary.words
+  }
+
+  /**
+   * Channels, movies and series by name: forgiving of how a number, an accent or an apostrophe was written, the
+   * best answer first. When there is nothing at all, a word that is in no name is put right by the nearest that
+   * is, and `meant` says what was searched for in its place (core/src/lib/searchWords.ts).
+   */
+  search (viewer: Viewer, q: string, limit = 60): {
+    channels: Channel[], movies: Movie[], series: Series[], meant?: string
+  } {
+    const found = this.searchFor(viewer, q, limit)
+    if (found.channels.length || found.movies.length || found.series.length) return found
+    const words = fold(q).split(' ').filter(Boolean)
+    const vocabulary = this.wordsThereAre()
+    const known = (w: string) => {
+      const ways = [w, ...otherWays(w).parts, ...otherWays(w).whole]
+      for (const v of vocabulary.keys()) if (ways.some((x) => v.includes(x))) return true
+      return false
+    }
+    const right = words.length <= MOST_WORDS ? meant(words, known, vocabulary) : undefined
+    if (!right) return found
+    const again = this.searchFor(viewer, right.join(' '), limit)
+    const any = again.channels.length || again.movies.length || again.series.length
+    return any ? { ...again, meant: right.join(' ') } : found
+  }
+
+  private searchFor (viewer: Viewer, q: string, limit: number) {
+    const s = fold(q)
     if (s.length < 2) return { channels: [], movies: [], series: [] }
     const ids = new Set(this.catalog.enabledIds())
-    const words = s.split(/\s+/)
+    const words = s.split(' ')
     const hidden = viewer.prefs.showHidden ? new Set<string>() : this.hiddenSet()
     // (what somebody may not see is left out before it is cut to so many, or nothing at all might be left)
     const find = <T>(table: 'channels' | 'movies' | 'series', load: (id: string) => T | undefined, ok: (x: T) =>
     boolean) => {
-      const hits: T[] = []
+      // The names first, which costs little, and the best of them before the rest; then as many as are wanted
+      // of those somebody may see
+      const named: { id: string, at: number }[] = []
       for (const [id, name, sid] of this.searchIndex(table)) {
-        if (!ids.has(sid) || hidden.has(id) || !words.every((w) => name.includes(w))) continue
+        if (ids.has(sid) && !hidden.has(id) && hasWords(name, words)) named.push({ id, at: rank(name, s, words) })
+      }
+      named.sort((a, b) => a.at - b.at)
+      const hits: T[] = []
+      for (const { id } of named) {
         const x = load(id)
         if (!x || !ok(x)) continue
         hits.push(x)

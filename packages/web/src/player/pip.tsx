@@ -6,6 +6,7 @@ import { Icon } from '../ui/Icon'
 import { player } from './controller'
 import { playerStore } from './state'
 import { placeVideo, parking } from './place'
+import { screenDoc } from '../shell/shell'
 
 /** Picture in picture: while it's on, the video stays parked off-page (moving it would end PiP)
  *  and the frames show a small "PiP" tile in its place. `n` bumps to make a frame re-adopt it. */
@@ -28,7 +29,7 @@ export function wirePip () {
     pipStore.set({ on: true, n: pipStore.get().n })
     // Watching in the floating window: shrink the app's own player so you can browse
     if (playerStore.get().mode === 'full') {
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+      if (screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
       player.setMode('mini')
     }
   })

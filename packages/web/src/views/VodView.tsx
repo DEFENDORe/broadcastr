@@ -1,7 +1,10 @@
-// Movies & Series: browsing by category (the grid and list are in TitleGrid.tsx) and the detail pages.
+// Movies & Series, two ways, with a switch between them that is kept on the device: browsed as a media centre
+// (vod/Discover.tsx: a picture, rows to wander along, no list of categories; the whole of a row opens as a list,
+// and Back returns to the rows), or by category, with the list of them beside a grid (TitleGrid.tsx). And the
+// detail pages.
 
 import { useMemo, useState, useDeferredValue } from 'react'
-import { groupsFor, vodFor } from '../data/queries'
+import { groupsFor, search, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useSticky } from '../lib/hooks'
 import { GroupPanel } from '../ui/GroupPanel'
 import { Icon } from '../ui/Icon'
@@ -11,8 +14,10 @@ import { ContinueGrid } from '../ui/ContinueRow'
 import { TitleGrid, LayoutSwitch, type Layout } from './vod/TitleGrid'
 import { backend } from '../backend'
 import { useStore } from '../lib/store'
-import { useNav } from '../app/nav'
+import { goBack, openShelf, useNav } from '../app/nav'
 import type { ContinueItem } from '@broadcastr/core/prefs'
+import { useApp, useSettings } from '../app/state'
+import { Discover } from './vod/Discover'
 import { matchStore } from './vod/MatchDialog'
 import { MovieDetail } from './vod/MovieDetail'
 import { SeriesDetail } from './vod/SeriesDetail'
@@ -42,12 +47,31 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     [progress, kind],
     [] as ContinueItem[]
   )
+  // Discover: the rows (null while they are on their way; none where TMDB is off or the profile does without)
+  const tmdb = useApp((s) => s.tmdb)
+  const wanted = useSettings((s) => s.showPicks) !== false
+  const offered = tmdb && wanted
+  const rowsVersion = useDataVersion(
+    kind === 'movie' ? 'movies' : 'series', 'sources', 'favorites', 'matches', 'picks'
+  )
+  const [rows] = useAsync(
+    () => (offered ? backend.discover(kind).catch(() => []) : Promise.resolve([])),
+    [offered, kind, rowsVersion],
+    null
+  )
+  const storeKey = `broadcastr.${kind}Group`
+  const [groupKey, setGroupKey] = useState<string | null>(() => localStorage.getItem(storeKey))
   const groups = useMemo(() => {
     if (!unfinished.length) return categories
     return [{ key: CONTINUE, name: 'Continue watching', count: unfinished.length, icon: 'play' }, ...categories]
   }, [categories, unfinished.length])
-  const storeKey = `broadcastr.${kind}Group`
-  const [groupKey, setGroupKey] = useState<string | null>(() => localStorage.getItem(storeKey))
+  // Which of the two ways: as a media centre while there are rows for it (or they are on their way)
+  // (browsed unless somebody chose the categories with the switch)
+  const [mode, setMode] = useSticky<Mode>(`${kind}.way`, 'browse', true)
+  const canBrowse = rows === null ? offered : rows.length > 0
+  const browsing = canBrowse && mode === 'browse'
+  // (the whole of one of its rows, open as a list)
+  const shelf = useNav((s) => s.shelf) ?? null
   const [sort, setSort] = useSticky<'provider' | 'name' | 'added'>(`${kind}.sort`, 'provider', true)
   // How the titles are laid out: kept on this device (a phone and a TV want different ones), per page
   const [layout, setLayout] = useSticky<Layout>(`${kind}.layout`, 'medium', true)
@@ -56,17 +80,37 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const [groupsOpen, setGroupsOpen] = useState(false)
   const known = (key: string) => groups.find((g) => g.key === key)?.key
   // Somewhere to start: where you last were, else what's new
-  const activeKey = (groupKey && known(groupKey))
-    ?? known('recent')
-    ?? categories[0]?.key
-    ?? groups[0]?.key
-    ?? null
+  const activeKey = browsing ? shelf?.key ?? null
+    : (groupKey && known(groupKey))
+      ?? known('recent')
+      ?? categories[0]?.key
+      ?? groups[0]?.key
+      ?? null
   const continuing = activeKey === CONTINUE
+  const discovering = browsing && !shelf
+  // Browse has a search of its own: what is typed takes the place of the rows, with what it finds of this kind
+  const [find, setFind] = useSticky(`${kind}.find`, '')
+  const asked = useDeferredValue(find).trim()
+  const finding = discovering && asked.length >= 2
+  const [found, looking] = useAsync(
+    () => (finding ? search(asked).catch(() => null) : Promise.resolve(null)),
+    [finding, asked, version],
+    null
+  )
+  const hits = (kind === 'movie' ? found?.movies : found?.series) ?? []
+  const choose = (k: string) => {
+    setGroupKey(k)
+    localStorage.setItem(storeKey, k)
+    setGroupsOpen(false)
+    setFilter('')
+  }
   // Your own titles' matches (title and poster) refresh the list too, in place
   const libArt = useDataVersion('matches')
   const [items, loading] = useAsync(
     // (plots are only sent for the layout that shows them)
-    () => activeKey && !continuing ? vodFor(kind, activeKey, sort, layout === 'list') : Promise.resolve([]),
+    () => activeKey && !continuing && !discovering
+      ? vodFor(kind, activeKey, sort, layout === 'list')
+      : Promise.resolve([]),
     [activeKey, sort, version, libArt, kind, layout === 'list'],
     []
   )
@@ -81,44 +125,62 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     const name = (it: ContinueItem) => (it.kind === 'movie' ? it.movie : it.series).name.toLowerCase()
     return q ? unfinished.filter((it) => name(it).includes(q)) : unfinished
   }, [unfinished, deferredFilter])
-  const groupName = groups.find((g) => g.key === activeKey)?.name ?? ''
+  const page = kind === 'movie' ? 'Movies' : 'Series'
+  const groupName = browsing ? shelf?.name ?? page : groups.find((g) => g.key === activeKey)?.name ?? ''
+  const ways = canBrowse && <ModeSwitch value={browsing ? 'browse' : 'groups'} onChange={setMode} />
 
   return (
-    <div className="vod-view">
-      <GroupPanel
-        title="Categories"
-        groups={groups}
-        selected={activeKey}
-        open={groupsOpen}
-        onClose={() => setGroupsOpen(false)}
-        loading={categoriesComing && !categories.length}
-        onSelect={(k) => {
-          setGroupKey(k)
-          localStorage.setItem(storeKey, k)
-          setGroupsOpen(false)
-          setFilter('')
-        }}
-      />
+    <div className={'vod-view' + (browsing ? ' browse' : '')}>
+      {!browsing && (
+        <GroupPanel
+          title="Categories"
+          groups={groups}
+          selected={activeKey}
+          open={groupsOpen}
+          onClose={() => setGroupsOpen(false)}
+          loading={categoriesComing && !categories.length}
+          onSelect={choose}
+        />
+      )}
       <section className="vod-main" data-nav-section="main">
         <DockHero />
         <div className="toolbar" data-nav-group="toolbar">
-          <button title="Choose a category" className="btn ghost groups-toggle" onClick={() => setGroupsOpen(true)}>
-            <Icon name="menu" size={18} />
-            <span>{groupName || 'Categories'}</span>
-          </button>
+          {!browsing && (
+            <button title="Choose a category" className="btn ghost groups-toggle" onClick={() => setGroupsOpen(true)}>
+              <Icon name="menu" size={18} />
+              <span>{groupName || 'Categories'}</span>
+            </button>
+          )}
+          {browsing && shelf && (
+            <button className="btn ghost shelf-back" onClick={() => goBack()} title={`Back to ${page}`}>
+              <Icon name="arrowLeft" size={18} />
+              <span>{page}</span>
+            </button>
+          )}
           <h2 className="toolbar-title">
-            {groupName} <span className="muted">{(continuing ? resume : shown).length.toLocaleString()}</span>
+            {groupName}
+            {!discovering && <span className="muted"> {(continuing ? resume : shown).length.toLocaleString()}</span>}
           </h2>
           <span className="grow" />
-          <SearchField
+          {!discovering && <SearchField
             size="small"
             value={filter}
             onChange={setFilter}
             placeholder="Filter"
             label="Filter this category"
-          />
-          {!continuing && <LayoutSwitch value={layout} onChange={setLayout} />}
-          {!continuing && (
+          />}
+          {!continuing && !discovering && <LayoutSwitch value={layout} onChange={setLayout} />}
+          {discovering && (
+            <SearchField
+              size="small"
+              value={find}
+              onChange={setFind}
+              placeholder={`Search ${page.toLowerCase()}`}
+              label={`Search ${page.toLowerCase()}`}
+            />
+          )}
+          {discovering && ways}
+          {!continuing && !discovering && (
             // (on a phone the list hides behind an icon, as the guide's clock does: the category's name has the room)
             <label className="sort-pick">
               <Icon name="swap" size={18} />
@@ -134,8 +196,33 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
               </select>
             </label>
           )}
+          {!discovering && ways}
         </div>
-        {continuing
+        {finding
+          ? (
+            <>
+              {found?.meant && !looking && (
+                <p className="muted pad meant">Nothing is called “{asked}”. Showing <b>{found.meant}</b>.</p>
+              )}
+              <TitleGrid
+                layout={layout}
+                items={hits}
+                listKey={`find|${asked}`}
+                category={page}
+                kind={kind}
+                loading={looking && !hits.length}
+                empty={looking ? '' : `No ${page.toLowerCase()} called “${asked}”.`}
+              />
+            </>
+          )
+          : discovering
+          ? (
+            <Discover
+              kind={kind} rows={rows} resume={unfinished}
+              onAll={(r) => openShelf({ key: r.key, name: r.name })}
+            />
+          )
+          : continuing
           ? <ContinueGrid items={resume} group={'continue-' + kind} empty="Nothing here matches that filter." />
           : (
             <TitleGrid
@@ -151,6 +238,26 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
             />
           )}
       </section>
+    </div>
+  )
+}
+
+type Mode = 'browse' | 'groups'
+
+/** As a media centre, or by category with the list of them */
+function ModeSwitch ({ value, onChange }: { value: Mode, onChange: (v: Mode) => void }) {
+  const way = (id: Mode, icon: string, label: string, tip: string) => (
+    <button
+      role="radio" aria-checked={value === id} aria-label={label} title={tip}
+      className={value === id ? 'on' : ''} onClick={() => onChange(id)}
+    >
+      <Icon name={icon} size={17} />
+    </button>
+  )
+  return (
+    <div className="seg small mode-seg" role="radiogroup" aria-label="How this page is laid out">
+      {way('browse', 'rows', 'Browse', 'Browse: rows of what is popular, new and of each genre')}
+      {way('groups', 'list', 'Categories', 'Categories: the list of categories beside their titles')}
     </div>
   )
 }

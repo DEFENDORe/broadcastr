@@ -14,7 +14,7 @@ import { streamLimits, loginUrl } from '@broadcastr/core/lib/logins'
 import { setUserAgent } from './net/fetch'
 import type { Notifier } from './data/notify'
 
-export const VERSION = '0.1.1'
+export const VERSION = '0.2.0'
 
 /** The log starts a new file beyond this (bytes); one old one is kept */
 const LONGEST_LOG = 5 * 1024 * 1024

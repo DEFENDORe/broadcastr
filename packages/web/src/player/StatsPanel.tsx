@@ -7,6 +7,7 @@ import type { Game } from '@broadcastr/core/sports/espn'
 import { epg, findAt } from '../guide/epg'
 import { PadKey } from '../ui/ButtonHints'
 import { useEpgVersion, useNow } from '../lib/hooks'
+import { stillOn } from '../sports/stillOn'
 import { gameById, useHidden, useSports, watchSports } from '../sports/store'
 import { GameDetails, GameStatsDialog, type StatsKeys } from '../views/sports/GameStats'
 import { playingGuide } from './channelGuide'
@@ -30,10 +31,17 @@ export function usePlayingGame (): Game | undefined {
   const programme = loose ? item.programme : epgKey ? findAt(epg.get(epgKey), rewound || now) : undefined
   const id = useSports((s) => {
     if (item?.kind === 'catchup' && item.game) return item.game
-    if (!epgKey || !programme) return undefined
+    if (!epgKey) return undefined
+    // A channel: the game that ran over its programme is still the game, until the scoreboards say it has ended
+    const over = () => loose ? undefined : stillOn(
+      epg.get(epgKey), rewound || now,
+      (start) => s.progGame.get(`${epgKey}|${start}`),
+      (game) => gameById(game)?.state === 'in'
+    )
+    if (!programme) return over()
     const at = `${epgKey}|${programme.start}`
     const exact = s.progGame.get(at) ?? s.replayed.get(at)
-    if (exact || !loose) return exact
+    if (exact || !loose) return exact ?? over()
     for (const known of [s.progGame, s.replayed]) {
       for (const [key, game] of known) {
         if (!key.startsWith(epgKey + '|')) continue

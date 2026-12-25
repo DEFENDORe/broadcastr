@@ -11,13 +11,13 @@ import { firstPress } from '../player/mediaKeys'
 import { pipSupported, togglePip } from '../player/pip'
 import { toLastChannel } from '../player/lastChannel'
 import { typeDigit } from '../player/Typed'
-import { onShellMessage } from '../shell/shell'
+import { onShellMessage, screenDoc } from '../shell/shell'
 import { navStore, navigate } from './nav'
 
 /** The app's window over the whole screen, or back (the player has its own button for that) */
 function wholeScreen () {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
-  else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => undefined)
+  if (screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
+  else screenDoc.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => undefined)
 }
 
 /** Held this long (ms), the video's button closes it */

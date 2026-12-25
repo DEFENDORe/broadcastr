@@ -14,6 +14,7 @@ import { player } from './controller'
 import { note } from './note'
 import { itemTitle, playerStore } from './state'
 import { FADE, WARN, inWords, loudness, timeLeft, type SleepTimer } from './sleepClock'
+import { screenDoc } from '../shell/shell'
 
 const MORE = 15
 /** A channel's guide is given this long to arrive before doing without it (ms) */
@@ -169,7 +170,7 @@ export function wakeUp () {
 function wake (e: Event) {
   wakeUp()
   swallow(e)
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+  if (screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
   unlockOrientation()
 }
 

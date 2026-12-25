@@ -3,21 +3,21 @@
 // whole screen already (F in the TV layout, or a browser that was put there) stays that way, or backing out of a
 // video with a controller dropped the whole app back into a window.
 
+import { onScreenChange, screenDoc } from '../shell/shell'
+
 let forPicture = false
 
 /** The picture is to fill the screen: the browser's full screen too, unless the window has it already */
 export function fillScreen (then?: () => void) {
-  if (document.fullscreenElement) return
-  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+  if (screenDoc.fullscreenElement) return
+  screenDoc.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
     .then(() => { forPicture = true; then?.() }, () => undefined)
 }
 
 /** The picture is small again: out of the browser's full screen if that was for the picture (`whatever`: anyway) */
 export function leaveScreen (whatever = false) {
-  if ((forPicture || whatever) && document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+  if ((forPicture || whatever) && screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
   forPicture = false
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) forPicture = false })
-}
+if (typeof document !== 'undefined') onScreenChange(() => { if (!screenDoc.fullscreenElement) forPicture = false })

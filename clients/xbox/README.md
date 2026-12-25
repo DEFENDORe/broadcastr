@@ -35,7 +35,7 @@ The package is signed with a certificate made for that one build. A console in D
 
 These are the parts most likely to need work, most likely first:
 
-- **The controller.** A console can deliver a button press to the page in three ways (the browser's controller interface, Windows' own "gamepad" keys, or ordinary arrow keys), and which one a WebView uses is not documented. The web client accepts all three and ignores a press that arrives twice. Settings → Keyboard & controller → "Check a controller" shows each press and how it arrived. If one press moves two steps, or none, that line says why.
+- **The controller.** A console can deliver a button press to the page in three ways (the browser's controller interface, Windows' own "gamepad" keys, or ordinary arrow keys), and which one a WebView uses is not documented. The web client accepts all three and ignores a press that arrives twice.
 - **How big things are.** On a console the app opens the server's `/tv.html`, which runs the web client in a 720-high window and enlarges that to cover the screen, whatever its resolution. Settings → General → "Size on this screen" changes it. (The first two builds did this with the WebView's developer-tools interface, which shrinks the WebView itself: don't go back to that.) This needs a server from the same version or later; an older one shows everything at computer size.
 - **Back.** B should close a dialog, leave full screen or step out one pane, and in the side menu close the video. It should never leave the app from inside the web client.
 - **Vibration.** A light tap when something is chosen and a bump at the end of a list (Settings → Controller). The app drives the motors (`buzz:` messages); the page decides how long and how hard.

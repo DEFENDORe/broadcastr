@@ -164,6 +164,18 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     for (const id of ids) app.db.run('DELETE FROM progress WHERE user_id = ? AND item_id = ?', me(ctx).id, id)
     return ctx.json({ ok: true })
   })
+  // Home's own rows for this profile, from what it watched (data/forYou.ts): slim, as a list has its titles
+  r.get('/api/home/for-you', async (ctx) => {
+    const rows = await s.forYou.rows(viewer(ctx))
+    return ctx.json(rows.map((row) => ({
+      ...row,
+      items: row.items.map((x) => {
+        const slim = { ...x, versions: x.versions?.map((v) => ({ id: v.id })) } as Record<string, unknown>
+        delete slim.plot
+        return slim
+      }),
+    })))
+  })
   r.get('/api/continue', (ctx) =>
     ctx.json(s.userdata.continueItems(
       me(ctx).id,

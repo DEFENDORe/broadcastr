@@ -37,7 +37,6 @@
 // as a list to pick from, see picker.ts), left/right move a slider.
 
 import { toast } from '../app/state'
-import { createStore } from '../lib/store'
 import { inFront, justReturned, listening, onShellMessage, shell } from '../shell/shell'
 import { useEffect, useRef } from 'react'
 import { usingController } from './mode'
@@ -76,34 +75,7 @@ const HOST_KEYS: Record<number, string> = {
 /** Ordinary keys a console may send for the D-pad, A and B */
 const PLAIN_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'])
 
-const LABELS: Record<string, string> = {
-  Enter: 'A',
-  Escape: 'B',
-  i: 'X',
-  Home: 'View',
-  LastChannel: 'Right stick',
-  ArrowUp: 'Up',
-  ArrowDown: 'Down',
-  ArrowLeft: 'Left',
-  ArrowRight: 'Right',
-  '+': 'Right stick up',
-  '-': 'Right stick down',
-  MediaRewind: 'Right stick left',
-  MediaFastForward: 'Right stick right',
-}
-
-/** The last button press and the way it arrived, shown in Settings → Keyboard & controller */
-export const lastInput = createStore({ text: '' })
-
 type Route = 'pad' | 'host' | 'remote'
-const ROUTES: Record<Route, string> = {
-  pad: 'read from the controller',
-  host: 'sent by this device',
-  remote: 'from the remote',
-}
-function note (button: string, route: Route) {
-  lastInput.set({ text: `${LABELS[button] ?? button} (${ROUTES[route]})` })
-}
 
 /** A press that arrives by both routes within this long is one press */
 const DOUBLE_MS = 150
@@ -271,7 +243,6 @@ export function installGamepad () {
     e.stopImmediatePropagation()
     if (direct || !first(button, 'host')) return
     usingController()
-    note(button, 'host')
     hostHeld.set(e.keyCode, press(button, e.repeat))
   }, true)
   window.addEventListener('keyup', (e) => {
@@ -290,7 +261,6 @@ export function installGamepad () {
     // (on Android it is the remote's Back; a controller's B that the page didn't read comes as it too)
     const remote = shell?.platform === 'android'
     usingController(remote)
-    note(remote ? 'Back' : 'Escape', remote ? 'remote' : 'host')
     release(press('Escape'))
     heard()
   })
@@ -306,7 +276,6 @@ export function installGamepad () {
     press: (button, repeat = false) => {
       usingController(true)
       askForFocus()
-      note(button === 'Enter' ? 'OK' : button === 'i' ? 'Hold OK' : button, 'remote')
       const key = press(button, repeat)
       heard()
       return key
@@ -317,7 +286,6 @@ export function installGamepad () {
   onDistantKey((message) => {
     if (message !== 'back' || notOurs()) return
     usingController(true)
-    note('Back', 'remote')
     release(press('Escape'))
     heard()
   })
@@ -329,7 +297,6 @@ export function installGamepad () {
     const fresh = first(button, 'pad')
     direct = true
     if (!fresh) return keyFor(button)
-    note(button, 'pad')
     return press(button, repeat)
   }
   let readStick = stickReader()

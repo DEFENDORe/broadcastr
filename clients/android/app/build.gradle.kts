@@ -13,7 +13,7 @@ android {
     minSdk = 24
     targetSdk = 36
     // Raised with the rest of broadcastr (a server test checks that the versions agree)
-    versionName = "0.1.1"
+    versionName = "0.2.0"
     // A device only installs a higher number over a lower one. A release's comes from its version (0.1.0 is
     // 100, 1.2.3 is 10203); the GitHub workflow numbers its test builds itself.
     versionCode = System.getenv("VERSION_CODE")?.toInt()

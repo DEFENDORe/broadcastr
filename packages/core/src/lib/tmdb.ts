@@ -235,6 +235,14 @@ export function parseDetails (id: string, kind: 'movie' | 'series', r: any, img:
 }
 
 
+/** TMDB's numbers for a title's genres: a search has them as numbers, its details with their names */
+function genreIds (hit: any): number[] | undefined {
+  const ids: unknown[] = Array.isArray(hit.genre_ids) ? hit.genre_ids
+    : Array.isArray(hit.genres) ? hit.genres.map((g: any) => g?.id) : []
+  const numbers = ids.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 12)
+  return numbers.length ? numbers : undefined
+}
+
 /** First search hit / details → the artwork fields we keep */
 export function artFromTmdb (hit: any, img: ImgFn): Partial<Art> {
   const date: string | undefined = hit.release_date || hit.first_air_date
@@ -247,6 +255,7 @@ export function artFromTmdb (hit: any, img: ImgFn): Partial<Art> {
     rating: hit.vote_average ? Math.round(hit.vote_average * 10) / 10 : undefined,
     year: date?.slice(0, 4),
     genre: Array.isArray(hit.genres) ? hit.genres.map((g: any) => g.name).join(', ') || undefined : undefined,
+    genres: genreIds(hit),
     runtime: hit.runtime || hit.episode_run_time?.[0] || undefined,
   }
 }

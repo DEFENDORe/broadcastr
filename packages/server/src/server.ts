@@ -27,6 +27,7 @@ import { Kinds } from './data/kinds'
 import { ProgrammesOnTv } from './data/onTv'
 import { MyGroups } from './data/myGroups'
 import { Picks } from './data/picks'
+import { ForYou } from './data/forYou'
 import { NewEpisodes } from './data/newEpisodes'
 import { Queries } from './data/queries'
 import { UserData } from './data/userdata'
@@ -220,7 +221,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const userdata = new UserData(app, queries)
   const meta = new Meta(app, queries)
   const picks = new Picks(app, meta)
-  queries.picked = (kind) => picks.here(kind, new Set(catalog.enabledIds()))
+  queries.picked = (kind, list) => picks.here(kind, new Set(catalog.enabledIds()), list)
+  queries.pickLists = (kind) => picks.names(kind)
   const myGroups = new MyGroups(app)
   const kinds = new Kinds(app, meta)
   const onTv = new ProgrammesOnTv(meta)
@@ -255,6 +257,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   vod.mediaServers = servers
   library.extraVirtual = () => servers.virtualSources()
   const newEpisodes = new NewEpisodes(app, queries, userdata)
+  const forYou = new ForYou(app, meta, queries, () => catalog.enabledIds())
   queries.newEpisodes = (userId) => newEpisodes.newFor(userId)
   catalog.afterContent.add(() => newEpisodes.soon())
   servers.afterSync = () => newEpisodes.soon()
@@ -308,7 +311,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const router = routes(app, {
     catalog, queries, userdata, meta, onTv, sports, tuners, vod, recorder, scheduler, library, servers,
     images, outputs, parental, joins, looks, lineup, shifts, myGroups, hls, system, devices, playLog, remotes,
-    backups, notifier, updates, newEpisodes,
+    backups, notifier, updates, newEpisodes, forYou,
   })
 
   const webDir = resolve(opts.webDir || defaultWebDir())

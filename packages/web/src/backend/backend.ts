@@ -1,6 +1,7 @@
 // Everything the UI asks of the broadcastr server, one method per question. The rest of the client uses
 // the one object made from it (index.ts) and doesn't deal with addresses or requests.
 
+import type { DiscoverRow } from '@broadcastr/core/lib/discover'
 import type { GameStats } from '@broadcastr/core/sports/stats'
 import type { TeamPick } from '@broadcastr/core/sports/teams'
 import { unpackOptions } from '@broadcastr/core/sports/sent'
@@ -156,6 +157,10 @@ export class Backend {
   vod (kind: 'movie' | 'series', groupKey: string, sort: 'provider' | 'name' | 'added', plots = false) {
     return getKept<(Movie | Series)[]>(`/api/vod?${q({ kind, group: groupKey, sort, plots: plots ? 1 : undefined })}`)
   }
+  /** Discover: rows of what is watched, new and well thought of, and by genre, of the titles there are */
+  discover (kind: 'movie' | 'series') {
+    return get<DiscoverRow<Movie | Series>[]>(`/api/vod/discover?${q({ kind })}`)
+  }
   async movie (id: string) { try { return await get<Movie>(`/api/movies/${ID(id)}`) } catch { return undefined } }
   async series (id: string) { try { return await get<Series>(`/api/series/${ID(id)}`) } catch { return undefined } }
   /** Its page is open: the server looks into the file now, if it can, so Play starts sooner */
@@ -171,7 +176,10 @@ export class Backend {
     return get<T[]>(`/api/versions?${q({ kind, id: item.id })}`)
   }
   search (s: string) {
-    return get<{ channels: Channel[], movies: Movie[], series: Series[] }>(`/api/search?${q({ q: s })}`)
+    // (`meant`: nothing was called that, and this, with a word put right, is what was searched for)
+    return get<{
+      channels: Channel[], movies: Movie[], series: Series[], meant?: string
+    }>(`/api/search?${q({ q: s })}`)
   }
   searchProgrammes (s: string) { return get<ProgrammeHit[]>(`/api/search/programmes?${q({ q: s })}`) }
   programmes (keys: string[], from: number, to: number) {
@@ -333,6 +341,12 @@ export class Backend {
     bump(['progress'])
   }
   /** "Continue watching": unfinished movies, and for series the episode in progress or the next one */
+  /** Home's own rows for this profile, from what it watched */
+  forYou () {
+    return get<{
+      key: string, name: string, kind: 'movie' | 'series', items: (Movie | Series)[]
+    }[]>('/api/home/for-you')
+  }
   continueItems (kinds: ('movie' | 'episode')[] = ['movie', 'episode'], limit = 24) {
     return get<ContinueItem[]>(`/api/continue?${q({ kinds: kinds.join(','), limit })}`)
   }

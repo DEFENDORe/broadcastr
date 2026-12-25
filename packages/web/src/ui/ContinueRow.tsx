@@ -9,6 +9,7 @@ import { useAsync, useDataVersion } from '../lib/hooks'
 import { player } from '../player/controller'
 import { Poster } from './Logo'
 import { Icon } from './Icon'
+import { openTitle } from '../app/nav'
 import { isCouch } from '../input/couch'
 import { openChoices } from '../input/picker'
 import { fmtDuration } from '@broadcastr/core/lib/util'
@@ -51,21 +52,35 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
   const play = () => it.kind === 'movie'
     ? player.open({ kind: 'movie', movie: it.movie }, { mode: 'dock' })
     : player.open({ kind: 'episode', episode: it.episode, series: it.series }, { mode: 'dock' })
-  // Keyboard: up from the title is its Remove button. TV layout: X (or Menu) offers it instead, so
-  // that going up is always going up.
+  /** Its own page: the versions, the cast, the other episodes */
+  const page = () => it.kind === 'movie' ? openTitle('movie', it.movie.id) : openTitle('series', it.series.id)
+  // The card itself plays on from where it was. Its page and taking it off the list are two small buttons over
+  // the poster. Keyboard: up from the title is the first of them, left and right go between them, down is the
+  // title again. TV layout: X (or Menu) offers both instead, so that going up is always going up.
   const onKey = (e: React.KeyboardEvent<HTMLElement>) => {
     if (isCouch()) {
       if (e.key !== 'i' && e.key !== 'ContextMenu') return
       openChoices(name, [
         { label: 'Play', run: play },
+        { label: it.kind === 'movie' ? 'Open the movie’s page' : 'Open the show’s page', run: page },
         { label: 'Remove from Continue watching', run: () => void backend.hideContinue(it) },
       ])
       e.preventDefault()
       e.stopPropagation()
     } else if (e.key === 'ArrowUp') {
-      const x = e.currentTarget.parentElement?.querySelector<HTMLElement>('.continue-x')
+      const x = e.currentTarget.parentElement?.querySelector<HTMLElement>('.continue-info')
       if (x) { x.focus(); e.preventDefault() }
     }
+  }
+  /** On one of the two small buttons: an arrow sideways is the other one, down (or the far side) the card again */
+  const over = (other: string) => (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    const box = e.currentTarget.parentElement
+    const inward = e.key === (other === '.continue-x' ? 'ArrowRight' : 'ArrowLeft')
+    const to = box?.querySelector<HTMLElement>(inward ? other : '.continue-play')
+    if (!to) return
+    to.focus()
+    if (inward || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation() }
   }
   const p = it.progress
   const name = displayTitle(it.kind === 'movie' ? it.movie.name : it.series.name)
@@ -97,13 +112,14 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
         <span className="continue-name">{name}</span>
         <small className="muted">{sub}</small>
       </button>
+      <button className="ib continue-info" tabIndex={-1} onClick={page} onKeyDown={over('.continue-x')}
+        aria-label={`Open the page of ${name}`}
+        title={it.kind === 'movie' ? 'Open the movie’s page: its versions and cast' : 'Open the show’s page: all its episodes'}
+      >
+        <Icon name="info" size={14} />
+      </button>
       <button className="ib continue-x" tabIndex={-1} onClick={() => backend.hideContinue(it)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-            const p = e.currentTarget.parentElement?.querySelector<HTMLElement>('.continue-play')
-            if (p) { p.focus(); if (e.key === 'ArrowDown') e.preventDefault() }
-          }
-        }}
+        onKeyDown={over('.continue-info')}
         aria-label={`Remove ${name} from Continue watching`}
         title="Take this off Continue watching (where you got to is kept)"><Icon name="close" size={14} /></button>
     </div>

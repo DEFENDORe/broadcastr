@@ -1,7 +1,7 @@
 // Full screen: in and out of it, and noticing when the browser left it by itself.
 
 import { useState, useEffect } from 'react'
-import { shell, tvScreen } from '../shell/shell'
+import { onScreenChange, screenDoc, shell, tvScreen } from '../shell/shell'
 import { unlockOrientation, lockLandscape } from '../ui/PhoneOrientation'
 import { isCouch } from '../input/couch'
 import { leaveFull, player, smallMode } from './controller'
@@ -14,9 +14,8 @@ import { playerStore } from './state'
  * the button that is for the screen itself, which leaves it whoever entered it.
  */
 export function toggleFull (variant: string, whole = false) {
-  // On a TV the app already has the whole screen (and the browser's own full-screen mode would
-  // undo tv.html's enlarging)
-  if (shell?.tv || tvScreen) {
+  // A TV app already has the whole screen
+  if (shell && (shell.tv || tvScreen)) {
     if (variant === 'full') leaveFull(); else player.setMode('full')
     return
   }
@@ -32,7 +31,7 @@ export function toggleFull (variant: string, whole = false) {
 /** What plays here, full screen: for a button anywhere that says so. The stream goes on as it is. */
 export function showFull () {
   // (with a controller the window is as big as it is meant to be)
-  if (isCouch() || document.fullscreenElement) player.setMode('full')
+  if (isCouch() || screenDoc.fullscreenElement) player.setMode('full')
   else toggleFull('dock')
 }
 export const toggleBrowserFullscreen = () => {
@@ -42,19 +41,15 @@ export const toggleBrowserFullscreen = () => {
 
 // Leaving full screen with Esc (or the OS) brings the player back to normal size too
 if (typeof document !== 'undefined') {
-  document.addEventListener('fullscreenchange', () => {
+  onScreenChange(() => {
     // (in the TV layout that is the window's business: the player stays as it is, and Back closes it)
-    if (!document.fullscreenElement && playerStore.get().mode === 'full' && !isCouch()) player.setMode(smallMode())
+    if (!screenDoc.fullscreenElement && playerStore.get().mode === 'full' && !isCouch()) player.setMode(smallMode())
   })
 }
 
 export function useFullscreen () {
-  const [fs, setFs] = useState(!!document.fullscreenElement)
-  useEffect(() => {
-    const on = () => setFs(!!document.fullscreenElement)
-    document.addEventListener('fullscreenchange', on)
-    return () => document.removeEventListener('fullscreenchange', on)
-  }, [])
+  const [fs, setFs] = useState(!!screenDoc.fullscreenElement)
+  useEffect(() => onScreenChange(() => setFs(!!screenDoc.fullscreenElement)), [])
   return fs
 }
 

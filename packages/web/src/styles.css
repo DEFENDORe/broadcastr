@@ -3600,3 +3600,114 @@ html.couch .ab-cast.along small { font-size: 14px; }
   .ab-cast.along li { width: 84px; }
   .ab-cast.along img, .ab-cast.along i { width: 60px; height: 60px; }
 }
+
+/* Discover (Movies, Series): a picture of one title, and under it rows to wander along (views/vod/Discover.tsx) */
+.discover { --dp: 22px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
+.disc-hero { position: relative; display: flex; align-items: flex-end; height: clamp(230px, 40vh, 420px); padding: 0 var(--dp) 22px; overflow: hidden; }
+.disc-back { position: absolute; inset: 0; background-size: cover; background-position: center 22%; animation: disc-in .45s ease both; }
+.disc-back::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 82%, transparent) 34%, transparent 72%), linear-gradient(0deg, var(--bg) 0%, transparent 46%); }
+@keyframes disc-in { from { opacity: 0; } to { opacity: 1; } }
+.disc-about { position: relative; max-width: min(560px, 62%); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.disc-about h2 { margin: 0; font-size: clamp(24px, 3.2vw, 40px); line-height: 1.08; letter-spacing: -.01em; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.disc-about .ontv-facts { margin: 0; font-size: 13.5px; }
+.disc-about p { margin: 0; font-size: 14.5px; line-height: 1.5; color: color-mix(in srgb, var(--text) 82%, transparent); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.disc-about .btn { margin-top: 4px; padding: 9px 20px; font-size: 14.5px; }
+.disc-hero-skel { position: absolute; inset: 0; border-radius: 0; }
+.disc-rows { padding: 6px 0 28px; }
+.disc-row.shelf { padding: 0; margin: 0 0 22px; }
+.disc-row h3 { margin: 0 var(--dp) 8px; }
+.disc-row h3 button { display: inline-flex; align-items: center; gap: 6px; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.disc-row h3 button svg { opacity: 0; transform: translateX(-4px); transition: opacity .15s, transform .15s; }
+.disc-row h3 button:hover { color: var(--text); }
+.disc-row h3 button:hover svg { opacity: 1; transform: none; }
+.disc-row .skel-heading, .disc-row .skel-row { margin-left: var(--dp); }
+.disc-strip { position: relative; }
+.disc-strip .shelf-row { padding: 4px var(--dp) 10px; scrollbar-width: none; scroll-padding: 0 var(--dp); }
+.disc-strip .shelf-row::-webkit-scrollbar { display: none; }
+.disc-strip .shelf-item { width: 150px; }
+.disc-all .poster { display: grid; place-items: center; aspect-ratio: 2 / 3; border-radius: 8px; background: var(--panel2); color: var(--muted); }
+.disc-all:hover .poster { color: var(--text); }
+.disc-page { position: absolute; top: 4px; bottom: 52px; width: 44px; display: grid; place-items: center; color: #fff; opacity: 0; transition: opacity .15s; }
+.disc-page.prev { left: 0; background: linear-gradient(90deg, rgba(0, 0, 0, .6), transparent); }
+.disc-page.next { right: 0; background: linear-gradient(270deg, rgba(0, 0, 0, .6), transparent); }
+.disc-strip:hover .disc-page { opacity: 1; }
+@media (hover: none) { .disc-page { display: none; } }
+html.couch .disc-page, html.gamepad .disc-page { display: none; }
+html.couch .disc-hero { height: clamp(210px, 36vh, 340px); }
+html.couch .disc-about h2 { font-size: 38px; }
+html.couch .disc-about p { font-size: 17px; }
+html.couch .disc-about .ontv-facts { font-size: 15.5px; }
+html.couch .disc-strip .shelf-item { width: 164px; }
+html.couch .disc-row h3 { font-size: 14px; }
+html.light .disc-back { animation: none; }
+@media (max-width: 900px) {
+  .discover { --dp: 14px; }
+  .disc-hero { height: clamp(190px, 30vh, 300px); padding-bottom: 14px; }
+  .disc-about { max-width: 100%; gap: 6px; }
+  .disc-about p { -webkit-line-clamp: 2; font-size: 13.5px; }
+  .disc-back::after { background: linear-gradient(0deg, var(--bg) 6%, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent); }
+  .disc-strip .shelf-item { width: 112px; }
+  .disc-row.shelf { margin-bottom: 16px; }
+}
+html.couch .discover { --dp: 34px; }
+
+/* Movies and Series browsed as a media centre: no list of categories, the page to itself */
+.vod-view.browse { grid-template-columns: minmax(0, 1fr); }
+html:not(.couch) .vod-view.browse { grid-template-columns: minmax(0, 1fr); }
+.mode-seg { flex: none; }
+.shelf-back { flex: none; gap: 6px; padding-left: 8px; }
+.disc-genres { display: flex; gap: 8px; padding: 2px var(--dp) 14px; overflow-x: auto; scrollbar-width: none; }
+.disc-genres::-webkit-scrollbar { display: none; }
+.disc-genres .chip { flex: none; padding: 7px 15px; font-size: 13px; color: var(--text); white-space: nowrap; }
+html.couch .disc-genres .chip { padding: 11px 20px; font-size: 16.5px; }
+.disc-rows > .shelf.continue { padding: 0; margin: 0 0 22px; }
+.disc-rows > .shelf.continue h3 { margin: 0 var(--dp) 8px; }
+.disc-rows > .shelf.continue .shelf-row { padding: 4px var(--dp) 10px; scrollbar-width: none; }
+.disc-credit { padding: 0 var(--dp) 26px; display: grid; gap: 4px; opacity: .8; }
+.disc-credit p { margin: 0; }
+
+/* A search that was put right: said above what it found */
+.meant { margin: 0; padding-bottom: 4px; }
+.meant b { color: var(--text); font-weight: 600; }
+.vod-view.browse .toolbar .sfield { flex: 0 1 300px; }
+
+/* Home: a greeting, the thing to go on with at the top, and rows with a mouse's arrows at their ends */
+.home { --dp: var(--pad); }
+.home-hello { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 2px 0 14px; }
+.home-hello h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.home-hello span { font-size: 14px; }
+.home .disc-hero { margin: 0 calc(-1 * var(--pad)) 20px; height: clamp(220px, 36vh, 380px); border-radius: 0; }
+.home-kicker { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.home-what { font-size: 14.5px; color: color-mix(in srgb, var(--text) 82%, transparent); }
+.home-bar { width: min(340px, 100%); height: 4px; border-radius: 3px; background: color-mix(in srgb, var(--text) 18%, transparent); overflow: hidden; }
+.home-bar > div { height: 100%; background: var(--accent); }
+.home-hero-acts { display: flex; gap: 10px; margin-top: 6px; }
+.home-hero-acts .btn { margin: 0; padding: 9px 20px; font-size: 14.5px; }
+.home .shelf.disc-row { margin: 0 0 26px; }
+.home .disc-row h3 { margin: 0 0 10px; }
+.home .disc-strip { margin: 0 calc(-1 * var(--pad)); }
+.home .disc-strip .shelf-row { margin: 0; padding: 4px var(--pad) 10px; }
+.home .disc-strip .shelf-item { width: 140px; }
+.home .disc-strip:has(.home-card) .disc-page { bottom: 14px; }
+html.couch .home-hello h1 { font-size: 30px; }
+html.couch .home-hello span { font-size: 17px; }
+html.couch .home-what { font-size: 17px; }
+html.couch .home-hero-acts .btn { padding: 12px 26px; font-size: 17px; }
+html.couch .home .disc-strip .shelf-item { width: 152px; }
+@media (max-width: 900px) {
+  .home-hello h1 { font-size: 20px; }
+  .home .disc-hero { height: clamp(190px, 30vh, 280px); margin-bottom: 14px; }
+  .home .shelf.disc-row { margin-bottom: 20px; }
+  .home .disc-strip .shelf-item { width: 104px; }
+}
+
+/* What was left unfinished: the card plays on; its page is the small button at the other corner from Remove */
+.continue-info { position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; background: rgba(0,0,0,.6); color: #fff; opacity: 0; }
+.continue-item:hover .continue-info, .continue-info:focus-visible { opacity: 1; }
+@media (hover: none) { .continue-info { opacity: .85; } }
+@media (max-width: 640px) { .continue-info { width: 24px; height: 24px; } }
+html.keys .continue-item:focus-within .continue-info, html.gamepad .continue-item:focus-within .continue-info { opacity: 1; }
+html.couch .continue-info, html.couch .continue-x { display: none; }
+
+/* A title at the top that has no wide picture (TMDB off, or it knows none): what is said of it, without the room */
+.disc-hero.plain, .home .disc-hero.plain, html.couch .disc-hero.plain { height: auto; padding-top: 10px; padding-bottom: 18px; }

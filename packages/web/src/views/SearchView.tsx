@@ -165,6 +165,9 @@ export function SearchView () {
         extra={loading ? <div className="spinner inline" /> : undefined}
       />
       {empty && <p className="muted pad">No matches for “{dq}”.</p>}
+      {res.meant && !loading && (
+        <p className="muted pad meant">Nothing is called “{dq.trim()}”. Showing <b>{res.meant}</b>.</p>
+      )}
       {!q.trim() && recent.length > 0 && (
         <section className="searched">
           <h3>Recent searches</h3>

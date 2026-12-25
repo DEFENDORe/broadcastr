@@ -14,6 +14,12 @@
   <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="assets/app.css?v=%BUILD_ID%" />
   <script>
+    // A browser where a size for the app was chosen (Settings > General): tv.html draws it that size, with this
+    // page in a frame. Before anything starts here (src/shell/webSize.ts has the rest).
+    try {
+      if (window.parent === window && !window.broadcastrHost &&
+        /^"(smallest|small|large|largest)"$/.test(localStorage.getItem('bcr.web.size') || '')) location.replace('tv.html')
+    } catch (e) { /* no storage: as the browser draws it */ }
     // A browser from before 2023 gets the same styles written the old way (oldStyles.mjs)
     if (!window.CSS || !CSS.supports('color', 'color-mix(in srgb, red, blue)') || !CSS.supports('container-type', 'size')) {
       document.querySelector('link[rel="stylesheet"]').href = 'assets/old.css?v=%BUILD_ID%'

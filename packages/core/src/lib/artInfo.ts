@@ -11,6 +11,8 @@ export interface Art {
   rating?: number
   year?: string
   genre?: string
+  /** TMDB's numbers for its genres: what the genre groups go by (core/src/lib/discover.ts) */
+  genres?: number[]
   cast?: string
   director?: string
   runtime?: number // minutes

@@ -2,7 +2,6 @@
 
 import { shell } from '../../shell/shell'
 import { useStore } from '../../lib/store'
-import { lastInput } from '../../input/gamepad'
 import { feedbackStore, chooseFeedback, feedback, type Loudness, type Strength } from '../../input/feedback'
 import { Group, Row } from './parts'
 
@@ -59,22 +58,6 @@ const CONTROLS: { title: string, rows: [string, string, string][] }[] = [
     ['Record (live TV)', 'R', ''],
   ] },
 ]
-/**
- * A way to see that a controller's buttons arrive, and how (useful on a console, where there is nothing else to
- * look at)
- */
-function ControllerCheck () {
-  const seen = useStore(lastInput, (s) => s.text)
-  return (
-    <section className="card-section set-group">
-      <h3>Check a controller</h3>
-      <p className="muted small">
-        Press any button on a controller or remote. Last button received: <b>{seen || 'none yet'}</b>
-      </p>
-    </section>
-  )
-}
-
 /** What a controller answers with: clicks and vibration (input/feedback.ts) */
 function ControllerFeel () {
   const { sound, touch } = useStore(feedbackStore, (s) => s)
@@ -119,7 +102,6 @@ export function ControlsHelp () {
   const tv = !!shell?.tv
   return <>
     <ControllerFeel />
-    <ControllerCheck />
     {CONTROLS.map((g) => (
       <section key={g.title} className="card-section set-group">
         <h3>{g.title}</h3>

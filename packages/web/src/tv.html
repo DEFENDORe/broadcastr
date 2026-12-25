@@ -9,6 +9,11 @@
   about TVs. Text and pictures are drawn at the screen's full resolution, not stretched.
 
   The setting is in Settings > General ("Size on this screen"); it is kept on this device.
+
+  A browser on a computer has the same for its TV layout ("Size of the TV layout"): there the client is drawn
+  larger or smaller than the browser would by itself, by so much, whatever the window's height, while that
+  layout is on (the client says so: broadcastrTv.couch), and as the browser draws it otherwise. The client sends
+  the browser here when a size is chosen (src/shell/webSize.ts), and back to itself when it no longer is.
 -->
 <html lang="en">
 <head>
@@ -23,11 +28,18 @@
   </style>
 </head>
 <body>
-  <iframe id="client" title="%APP_NAME%" allow="autoplay; fullscreen; gamepad; picture-in-picture; encrypted-media"></iframe>
+  <iframe id="client" title="%APP_NAME%" allow="autoplay; fullscreen; gamepad; picture-in-picture; encrypted-media; clipboard-write"></iframe>
   <script>
     // How high the client's window is for each size: the lower it is, the larger everything looks
     const HEIGHTS = { smallest: 1080, small: 900, auto: 720, large: 640, largest: 580 }
+    // In a browser: how much larger than the browser would draw it by itself
+    const TIMES = { smallest: 0.75, small: 0.875, large: 1.15, largest: 1.35 }
     const frame = document.getElementById('client')
+    function times () {
+      if (window.broadcastrHost) return 0
+      try { return TIMES[JSON.parse(localStorage.getItem('bcr.web.size'))] || 0 } catch { return 0 }
+    }
+    const web = times() > 0
 
     function chosen () {
       try { return HEIGHTS[JSON.parse(localStorage.getItem('bcr.tv.size'))] || HEIGHTS.auto } catch { return HEIGHTS.auto }
@@ -37,7 +49,7 @@
       if (!width || !height) return
       // A screen narrower than 16:9 is fitted by its width, so the client never drops to its phone layout
       const target = chosen()
-      const scale = Math.min(height / target, width / (target * 16 / 9))
+      const scale = web ? (window.broadcastrTv.couch && times()) || 1 : Math.min(height / target, width / (target * 16 / 9))
       frame.style.width = Math.ceil(width / scale) + 'px'
       frame.style.height = Math.ceil(height / scale) + 'px'
       frame.style.transform = 'scale(' + scale + ')'
@@ -46,7 +58,7 @@
     function handOver () { try { frame.contentWindow.focus() } catch { /* not loaded yet */ } }
 
     // What the client's settings use (src/shell/shell.ts)
-    window.broadcastrTv = { fit, screen: () => ({ width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio) }) }
+    window.broadcastrTv = { web, fit, screen: () => ({ width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio) }) }
     window.addEventListener('resize', fit)
     window.addEventListener('focus', handOver)
     frame.addEventListener('load', handOver)

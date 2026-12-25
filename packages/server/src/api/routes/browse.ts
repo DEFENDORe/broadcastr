@@ -57,6 +57,12 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     const make = async () => forList(await s.queries.vodFor(who, kind, group, sort), plots)
     return key ? kept.send(ctx, `${key}|${plots}|${s.parental.marksKey}`, make) : ctx.json(await make())
   })
+  // Discover: rows of what is watched, new and well thought of, and by genre, of the titles there are here
+  r.get('/api/vod/discover', async (ctx) => {
+    const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
+    const rows = await s.queries.discover(viewer(ctx), kind)
+    return ctx.json(rows.map((row) => ({ ...row, items: forList(row.items, false) })))
+  })
   r.get('/api/movies/:id', (ctx) => {
     const m = s.queries.movie(ctx.params.id)
     if (!m) throw new HttpError(404, 'Not found')

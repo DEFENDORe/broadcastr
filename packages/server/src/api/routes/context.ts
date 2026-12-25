@@ -33,6 +33,7 @@ import type { Remotes } from '../../data/remotes'
 import type { Backups } from '../../backup/backups'
 import type { Updates } from '../../data/updates'
 import type { Notifier } from '../../data/notify'
+import type { ForYou } from '../../data/forYou'
 import type { NewEpisodes } from '../../data/newEpisodes'
 import type { Images } from '../../http/images'
 import { isLoopback } from '../../net/fetch'
@@ -74,6 +75,7 @@ export interface Services {
   backups: Backups
   notifier: Notifier
   newEpisodes: NewEpisodes
+  forYou: ForYou
   updates: Updates
 }
 
