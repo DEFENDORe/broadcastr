@@ -75,3 +75,53 @@ test('stepping through groups stops at both ends', () => {
   assert.equal(stepTo(groups, -1, 1), 'a', 'none chosen: the first')
   assert.equal(stepTo([], -1, 1), undefined)
 })
+
+// ---- The pages as they are laid out on a TV (1280 by 720)
+
+/** A show's page: two episodes, each with its tick at the end of the line */
+const episodes = {
+  one: box(126, 409, 1058, 67), tickOne: box(1188, 420, 44, 44),
+  two: box(126, 482, 1058, 67), tickTwo: box(1188, 493, 44, 44),
+  three: box(126, 555, 1058, 67), tickThree: box(1188, 566, 44, 44),
+}
+const without = (boxes, name) => Object.fromEntries(Object.entries(boxes).filter(([n]) => n !== name))
+
+test('down a list of episodes goes to the next episode, not to the tick at the end of its line', () => {
+  const wide = { wide: true }
+  assert.equal(nearest('down', episodes.one, without(episodes, 'one'), wide), 'two')
+  assert.equal(nearest('down', episodes.two, without(episodes, 'two'), wide), 'three')
+  assert.equal(nearest('up', episodes.three, without(episodes, 'three'), wide), 'two')
+  // On the ticks themselves it stays among them, and the episode is to the left
+  assert.equal(nearest('down', episodes.tickOne, without(episodes, 'tickOne')), 'tickTwo')
+  assert.equal(nearest('left', episodes.tickTwo, without(episodes, 'tickTwo'), { beside: true }), 'two')
+  assert.equal(nearest('right', episodes.two, without(episodes, 'two'), { beside: true }), 'tickTwo')
+})
+
+test('from something wide, down goes to what is under its start', () => {
+  const search = box(179, 25, 1042, 50)
+  const found = { first: box(126, 116, 130, 216), second: box(270, 116, 130, 216), last: box(1000, 116, 130, 216) }
+  assert.equal(nearest('down', search, found, { wide: true }), 'first')
+  // Seasons above, episodes below: up from the first episode is the first season
+  const above = { season: box(126, 360, 93, 38), another: box(228, 360, 100, 38), mark: box(946, 356, 286, 47) }
+  assert.equal(nearest('up', episodes.one, above, { wide: true }), 'season')
+})
+
+test('at the end of a row right goes nowhere: not to a row far down the page', () => {
+  const beside = { beside: true }
+  // A film's buttons, and "More like this" under its cast
+  const last = box(979, 309, 141, 47)
+  const below = { poster: box(1125, 700, 120, 221), more: box(1255, 700, 120, 221) }
+  assert.equal(nearest('right', last, below, beside), null)
+  assert.equal(nearest('right', last, below), 'poster', 'another part of the page may lie anywhere')
+  // The list of Settings has columns of different lengths: the next one is reached from below its end too
+  const devices = box(878, 493, 353, 67)
+  const columns = { general: box(127, 112, 353, 67), notifications: box(127, 382, 353, 67), posters: box(502, 180, 353, 67) }
+  assert.equal(nearest('left', devices, columns, beside), 'notifications')
+})
+
+test('the player\'s buttons: left from the last one is the other end of the row, not the seek bar above', () => {
+  const options = box(1180, 638, 52, 52)
+  const bar = { seek: box(102, 610, 1071, 22), about: box(168, 638, 52, 52), play: box(48, 638, 52, 52) }
+  assert.equal(nearest('left', options, bar, { beside: true }), 'about')
+  assert.equal(nearest('up', bar.play, { seek: bar.seek }), 'seek')
+})

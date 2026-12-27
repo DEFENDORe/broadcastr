@@ -5,6 +5,7 @@
 // What is new stays new for a person until they have opened the show's page or begun the episode.
 
 import type { Episode, Series } from '@broadcastr/core/types'
+import { episodeLabel, numbersIn } from '@broadcastr/core/lib/episodeNumbers'
 import { HOUR } from '@broadcastr/core/lib/util'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { App } from '../app'
@@ -18,12 +19,13 @@ interface Followed {
   id: string
   /** Every episode it has had, as "season x episode": providers give them new ids now and then */
   known: string[]
-  news: { season: number, episode: number, found: number }[]
+  news: (NewEpisode & { found: number })[]
   /** When the provider says it last changed, as it was when its episodes were last asked for */
   modified?: number
   looked: number
 }
-type NewEpisode = { season: number, episode: number }
+/** `last`: of several in one file, the last one's number */
+type NewEpisode = { season: number, episode: number, last?: number }
 
 /** Shows are looked at this long after something changed, as changes come in bursts (overridable for tests) */
 const SOON = Number(process.env.BROADCASTR_EPISODES_SECONDS || 10) * 1000
@@ -36,7 +38,9 @@ const KEPT = 60
 const PER_SECOND = 2
 
 const keyOf = (e: NewEpisode) => `${e.season}x${e.episode}`
-const label = (e: NewEpisode) => `S${e.season}E${e.episode}`
+/** All that is in its file, as they are known by */
+const keysOf = (e: NewEpisode) => numbersIn(e).map((episode) => keyOf({ season: e.season, episode }))
+const plainly = ({ season, episode, last }: NewEpisode): NewEpisode => ({ season, episode, ...(last ? { last } : {}) })
 const inOrder = (a: NewEpisode, b: NewEpisode) => a.season - b.season || a.episode - b.episode
 
 export class NewEpisodes {
@@ -120,8 +124,10 @@ export class NewEpisodes {
     const was = this.get(id)
     const known = new Set(was?.known)
     const fresh = new Map<string, Episode>()
-    for (const e of episodes) if (!known.has(keyOf(e))) fresh.set(keyOf(e), e)
-    if (was && !fresh.size) return
+    // (what is in a file with an episode it had is no news: that it holds two may only be known since today)
+    for (const e of episodes) if (!keysOf(e).some((k) => known.has(k))) fresh.set(keyOf(e), e)
+    const all = [...new Set([...known, ...episodes.flatMap(keysOf)])]
+    if (was && all.length === known.size) return
     const found = Date.now()
     // (the first time there is nothing to compare with: these are simply the ones it has)
     // (specials were counted among the first season once: that they are told apart now is no news either)
@@ -130,8 +136,8 @@ export class NewEpisodes {
       : []
     this.save({
       id,
-      known: [...known, ...fresh.keys()],
-      news: [...was?.news ?? [], ...news.map(({ season, episode }) => ({ season, episode, found }))].slice(-KEPT),
+      known: all,
+      news: [...was?.news ?? [], ...news.map((e) => ({ ...plainly(e), found }))].slice(-KEPT),
       modified: was?.modified,
       looked: was?.looked ?? 0,
     })
@@ -157,8 +163,8 @@ export class NewEpisodes {
     const last = news[news.length - 1]
     const title = /^(episode|ep\.?)\s*\d+$/i.test(last.title) ? '' : ` · ${last.title}`
     const text = news.length === 1
-      ? `New episode: ${label(last)}${title}`
-      : `${news.length} new episodes, up to ${label(last)}`
+      ? `New episode: ${episodeLabel(last)}${title}`
+      : `${news.length} new episodes, up to ${episodeLabel(last)}`
     this.app.phone?.tell({ kind: 'episode', title: displayTitle(series.name), text }, userId)
   }
 
@@ -175,7 +181,7 @@ export class NewEpisodes {
         'SELECT e.season, e.episode FROM episodes e JOIN progress p ON p.item_id = e.id AND p.user_id = ? WHERE e.series_key = ?',
         userId, r.id).map(keyOf))
       const left = news.filter((e) => !begun.has(keyOf(e))).sort(inOrder)
-      if (left.length) out.set(r.id, left.map(({ season, episode }) => ({ season, episode })))
+      if (left.length) out.set(r.id, left.map(plainly))
     }
     return out
   }

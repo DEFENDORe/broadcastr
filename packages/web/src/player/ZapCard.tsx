@@ -12,7 +12,8 @@ const FADE = 250
 
 export function ZapCard () {
   const channel = usePlayer((s) => s.item?.kind === 'live' ? s.item.channel : null)
-  const waiting = usePlayer((s) => s.item?.kind === 'live' && s.status === 'loading')
+  // (the first picture is here a moment before it moves: it is shown at once, and moves by the time this has faded)
+  const waiting = usePlayer((s) => s.item?.kind === 'live' && s.status === 'loading' && !s.pictured)
   const [shown, setShown] = useState(waiting)
   const back = useRef<HTMLDivElement>(null)
   useEffect(() => {

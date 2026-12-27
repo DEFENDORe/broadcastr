@@ -3,7 +3,7 @@
 
 import { useRef, useState } from 'react'
 import { FREE_GUIDES, type FreeGuide } from '@broadcastr/core/lib/freeGuides'
-import { uid } from '@broadcastr/core/lib/util'
+import { errMsg, uid } from '@broadcastr/core/lib/util'
 import type { EpgSource } from '@broadcastr/core/types'
 import { toast, useApp } from '../../app/state'
 import { saveEpgSource } from '../../app/actions'
@@ -22,10 +22,15 @@ function FreeGuides ({ guides }: { guides: EpgSource[] }) {
   const home = userCountry()
   const [country, setCountry] = useState(countries.includes(home) ? home : 'US')
   const names = new Intl.DisplayNames(['en'], { type: 'region' })
+  // (it is among the guides only once their list has come again: pressed twice before that, it was added twice)
+  const [adding, setAdding] = useState<string[]>([])
   const add = async (g: FreeGuide) => {
+    setAdding((a) => [...a, g.url])
     // Ahead of the provider's guide: these reach days further. Channels they don't have still use the next one.
     const order = g.backup ? guides.length : Math.min(0, ...guides.map((x) => x.order)) - 1
-    await saveEpgSource({ id: uid(), name: g.name, enabled: true, order, url: g.url }, { refresh: true })
+    try {
+      await saveEpgSource({ id: uid(), name: g.name, enabled: true, order, url: g.url }, { refresh: true })
+    } catch (e) { toast(errMsg(e), 'error'); return } finally { setAdding((a) => a.filter((u) => u !== g.url)) }
     toast(`${g.name}: loading. Your channels pick it up by themselves.`)
   }
   return (
@@ -54,8 +59,8 @@ function FreeGuides ({ guides }: { guides: EpgSource[] }) {
               {/* (not `disabled`: that would take the highlight away from under a controller) */}
               <button
                 className="btn ghost" data-nav
-                aria-disabled={on}
-                onClick={() => { if (!on) void add(g) }}
+                aria-disabled={on || adding.includes(g.url)}
+                onClick={() => { if (!on && !adding.includes(g.url)) void add(g) }}
                 title={on ? 'Already among your guides' : 'Add this guide'}
               >
                 <Icon name={on ? 'check' : 'plus'} size={16} />{on ? 'Added' : 'Add'}
@@ -72,22 +77,36 @@ export function AddGuideDialog () {
   const guides = useApp((s) => s.epgSources)
   const [url, setUrl] = useState('')
   const files = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
   const addUrl = async () => {
     const u = url.trim()
-    if (!/^https?:\/\//i.test(u)) { toast('Enter a guide URL starting with http:// or https://', 'error'); return }
-    const last = decodeURIComponent(new URL(u).pathname.split('/').pop() ?? '')
-    await saveEpgSource(
-      { id: uid(), name: hostName(u) + (last ? ' · ' + last : ''), enabled: true, order: guides.length, url: u },
-      { refresh: true }
-    )
-    closeDialog()
+    if (busy) return
+    let last: string
+    try {
+      if (!/^https?:\/\//i.test(u)) throw new Error('another kind of address')
+      last = new URL(u).pathname.split('/').pop() ?? ''
+    } catch { toast('Enter a guide URL starting with http:// or https://', 'error'); return }
+    // (a name with a % in it that stands for nothing is left as it is)
+    try { last = decodeURIComponent(last) } catch { /* as it was typed */ }
+    setBusy(true)
+    try {
+      await saveEpgSource(
+        { id: uid(), name: hostName(u) + (last ? ' · ' + last : ''), enabled: true, order: guides.length, url: u },
+        { refresh: true }
+      )
+      closeDialog()
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
-  const addFiles = async (list: FileList) => {
+  const addFiles = async (list: File[]) => {
+    if (busy) return
     let order = guides.length
-    for (const f of Array.from(list)) {
-      await saveEpgSource({ id: uid(), name: f.name, enabled: true, order: order++, fileName: f.name }, { file: f })
-    }
-    closeDialog()
+    setBusy(true)
+    try {
+      for (const f of list) {
+        await saveEpgSource({ id: uid(), name: f.name, enabled: true, order: order++, fileName: f.name }, { file: f })
+      }
+      closeDialog()
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
@@ -110,7 +129,7 @@ export function AddGuideDialog () {
               inputMode="url"
               onKeyDown={(e) => { if (e.key === 'Enter') void addUrl() }} aria-label="Guide URL"
             />
-            <button className="btn" onClick={() => void addUrl()} disabled={!url.trim()}>
+            <button className="btn" onClick={() => void addUrl()} disabled={!url.trim() || busy}>
               <Icon name="plus" size={16} />Add
             </button>
           </div>
@@ -125,7 +144,12 @@ export function AddGuideDialog () {
           )}
           <input
             ref={files} type="file" hidden multiple accept={GUIDE_FILES}
-            onChange={(e) => { if (e.target.files?.length) void addFiles(e.target.files); e.target.value = '' }}
+            onChange={(e) => {
+              // (a list of its own: the box's goes with what is taken out of it)
+              const list = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (list.length) void addFiles(list)
+            }}
           />
         </section>
         <div className="row end">

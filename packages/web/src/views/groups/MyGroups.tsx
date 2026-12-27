@@ -97,7 +97,7 @@ function EditGroup ({ id, onBack }: { id: string, onBack: () => void }) {
     return () => clearTimeout(t)
   }, [typed])
   const kind = g?.kind ?? 'live'
-  const [found, looking] = useAsync(() => find(kind, q, limit).catch(() => NONE), [kind, q, limit, version], NONE)
+  const [found, looking, failed] = useAsync(() => find(kind, q, limit), [kind, q, limit, version], NONE)
   // (gone while it was open: removed on another device)
   useEffect(() => { if (g === null) onBack() }, [g]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!g) return null
@@ -108,7 +108,7 @@ function EditGroup ({ id, onBack }: { id: string, onBack: () => void }) {
     else setName(undefined)
   }
   const remove = async () => {
-    if (!await ask(`Remove the group “${g.name}”? What is in it stays where it was.`, 'Remove the group')) return
+    if (!await ask(`Remove the group “${g.name}”? What is in it stays where it was.`, 'Remove the group', 'danger')) return
     void change(backend.removeGroup(id, g.kind).then(onBack))
   }
   return (
@@ -171,7 +171,8 @@ function EditGroup ({ id, onBack }: { id: string, onBack: () => void }) {
             <Icon name="plus" size={16} />
           </button>
         ))}
-        {!more.length && q.length >= 2 && !looking && (
+        {failed && <p className="error-text small">That couldn't be looked for. {failed.why}</p>}
+        {!more.length && q.length >= 2 && !looking && !failed && (
           <p className="muted small">
             {found.rows.length ? 'Those are in the group already.' : `Nothing is called “${q}”.`}
           </p>

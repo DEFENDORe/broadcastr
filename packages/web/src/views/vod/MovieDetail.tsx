@@ -51,7 +51,8 @@ export function MovieDetail ({ id }: { id: string }) {
   const playMovie = async () => {
     // Carry the position over from another version
     if (best && best.itemId !== movie.id && resume) {
-      await backend.saveProgress({ ...best, itemId: movie.id, title: movie.name }, false)
+      // (it plays all the same when that can't be kept)
+      await backend.saveProgress({ ...best, itemId: movie.id, title: movie.name }, false).catch(() => undefined)
     }
     player.play({ kind: 'movie', movie }, { mode: 'dock' })
   }
@@ -87,7 +88,7 @@ export function MovieDetail ({ id }: { id: string }) {
           <button
             className="btn ghost"
             onClick={async () => {
-              await backend.deleteProgress(versions.map((v) => v.id).concat(id))
+              await backend.deleteProgress(versions.map((v) => v.id).concat(id)).catch(() => undefined)
               player.play({ kind: 'movie', movie }, { mode: 'dock', at: 0 })
             }}
             title="Forget where you stopped and play from the beginning"

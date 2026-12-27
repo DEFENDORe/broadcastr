@@ -19,7 +19,7 @@ export function archiveLoader (mpegts: typeof MpegtsLib, video: HTMLVideoElement
     private ctrl = new AbortController()
     constructor () {
       super('broadcastr-archive-loader')
-      this._needStash = true
+      this._needStash = false
     }
     static isSupported () { return true }
 

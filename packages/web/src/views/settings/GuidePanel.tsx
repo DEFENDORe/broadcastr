@@ -111,7 +111,9 @@ function GuideRow ({ g, i, count, dragged, grab, move, onLoadFile }: {
           {!g.ownerSourceId && (
             <button
               className="btn ghost small"
-              onClick={async () => { if (await ask(`Remove guide "${g.name}"?`, 'Remove it')) deleteEpgSource(g.id) }}
+              onClick={async () => {
+                if (await ask(`Remove guide "${g.name}"?`, 'Remove it', 'danger')) deleteEpgSource(g.id)
+              }}
               title="Remove this guide and its programmes"
             >
               <Icon name="trash" size={15} />Remove

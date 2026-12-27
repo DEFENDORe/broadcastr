@@ -9,14 +9,17 @@ import {
   titleQueries, cleanTitle, parseDetails, parsePerson, parseSeason, artFromTmdb, tmdbImg, normTitle,
   type Details, type Person, type EpisodeInfo, type Rec, type ImgFn,
 } from '@broadcastr/core/lib/tmdb'
+import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { App } from '../app'
-import type { Queries } from './queries'
+import type { Queries, Viewer } from './queries'
 import { xtreamFor } from '../import/xtream'
 import { upstream } from '../net/fetch'
 import { Pace } from '../net/pace'
 import { tmdbKey, tmdbOn } from './tmdbKey'
 
 const DAY = 86400_000
+/** TMDB has nothing at that number */
+class NotThere extends Error {}
 const TMDB_PER_SECOND = 20
 /**
  * What came from TMDB may be kept for six months (its terms of use, 1.C). It goes after four, as what a title gets
@@ -119,7 +122,8 @@ export class Meta {
     if (!res.ok) {
       res.body?.cancel().catch(() => undefined)
       if (res.status >= 500 && ++this.failures >= 5) { this.failures = 0; this.pace.pause(60_000) }
-      throw new Error(`TMDB HTTP ${res.status}`)
+      const said = `TMDB HTTP ${res.status}`
+      throw res.status === 404 ? new NotThere(said) : new Error(said)
     }
     this.failures = 0
     this.pace.ok()
@@ -176,16 +180,25 @@ export class Meta {
     kind: 'movie' | 'series',
     name: string,
     year: string | undefined,
-    knownId?: number
+    knownId?: number,
+    /** It was chosen by hand: that one or none */
+    chosen = false
   ): Promise<Partial<Art> | null> {
     const type = kind === 'movie' ? 'movie' : 'tv'
     let hit: any = null
-    if (knownId) { try { hit = await this.tmdb<any>(`/${type}/${knownId}`) } catch { hit = null } }
+    if (knownId) {
+      try { hit = await this.tmdb<any>(`/${type}/${knownId}`) } catch (e) {
+        // (out of reach just now, it is asked again another time: its name may find another film)
+        if (!(e instanceof NotThere)) throw e
+        if (chosen) return null
+      }
+    }
     if (!hit) {
       const { queries, year: y } = titleQueries(name)
       const yr = year || y
       // The same show often appears several times (groups, providers, qualities): one search for all of them
-      const searchKey = `search:${type}:${normTitle(queries[0] ?? name)}:${yr ?? ''}`
+      // ("search" were those of before a year in a title was told from the year it was made)
+      const searchKey = `search2:${type}:${normTitle(queries[0] ?? name)}:${yr ?? ''}`
       const known = this.cacheGet<{ at: number, hit: any }>(searchKey)
       if (known && Date.now() - known.at < (known.hit ? 60 : 14) * DAY) {
         return known.hit ? artFromTmdb(known.hit, this.img) : null
@@ -193,7 +206,7 @@ export class Meta {
       // Two devices looking at the same list, or two copies of a title on one screen, ask at the
       // same moment: they share one search instead of each making their own
       hit = await this.once('lookup:' + searchKey, async () => {
-        const hit = await this.searchTitle(kind, name, queries, yr)
+        const hit = await this.searchTitle(kind, name, queries, yr, y)
         // Only what's needed to rebuild the artwork, not the whole search response
         this.cachePut(searchKey, {
           at: Date.now(),
@@ -220,28 +233,44 @@ export class Meta {
 
   /**
    * Searches TMDB for a title: each cleaned-up spelling, with the year first and then without. Prefers an exact
-   * title match.
+   * title match. A film of another year isn't it, whatever it is called; but the year may be part of the title
+   * ("Wonder Woman 1984"). `inName`: the year the name ends with.
    */
   private async searchTitle (
     kind: 'movie' | 'series',
     name: string,
     queries: string[],
-    year: string | undefined
+    year: string | undefined,
+    inName: string | undefined
   ): Promise<any> {
     const type = kind === 'movie' ? 'movie' : 'tv'
-    const want = normTitle(queries[0] ?? name)
+    const ask = async (params: Record<string, string>) =>
+      (await this.tmdb<{ results?: any[] }>(`/search/${type}`, { include_adult: 'false', ...params })).results ?? []
+    const called = (r: any, ...titles: string[]) => [r.title ?? r.name, r.original_title ?? r.original_name]
+      .some((t) => t && titles.some((x) => normTitle(x) === normTitle(t)))
+    const from = (r: any) => Number(String(r.release_date ?? r.first_air_date ?? '').slice(0, 4))
+    // (a show may have the year of one of its later seasons)
+    const fits = (r: any) => !year || !from(r)
+      || (kind === 'movie' ? Math.abs(from(r) - Number(year)) <= 1 : from(r) <= Number(year) + 1)
+    let whole = year && queries[0] ? `${queries[0]} ${inName ?? year}` : ''
+    const byWhole = async () => {
+      const query = whole
+      whole = ''
+      return query ? (await ask({ query })).find((r) => called(r, query)) : undefined
+    }
     for (const query of queries) {
       for (const withYear of year ? [true, false] : [false]) {
-        const params: Record<string, string> = { query, include_adult: 'false' }
-        if (withYear) params[kind === 'movie' ? 'year' : 'first_air_date_year'] = year!
-        const res = await this.tmdb<{ results?: any[] }>(`/search/${type}`, params)
-        const results = res.results ?? []
+        const results = await ask({
+          query, ...(withYear ? { [kind === 'movie' ? 'year' : 'first_air_date_year']: year! } : {}),
+        })
         if (!results.length) continue
-        return results.find((r) =>
-          normTitle(r.title ?? r.name ?? '') === want || normTitle(r.original_title ?? r.original_name ?? '') === want)
-          ?? results[0]
+        const near = withYear ? results : results.filter(fits)
+        const hit = near.find((r) => called(r, queries[0], query)) ?? await byWhole() ?? near[0]
+        if (hit) return hit
       }
     }
+    const hit = await byWhole()
+    if (hit) return hit
     this.noteMiss(kind, name, queries)
     return null
   }
@@ -273,10 +302,14 @@ export class Meta {
     }
     if (!this.on) return cur
     try {
-      const found = await this.slot(() => this.tmdbLookup(kind, item.name, item.year, cur.tmdbId), urgent)
+      const found = await this.slot(() => this.tmdbLookup(
+        kind, item.name, item.year, cur.tmdbId, cur.manual !== undefined
+      ), urgent)
       if (found) this.stats.found++; else this.stats.missed++
+      // (the number it had was nothing: the one it was found under takes its place)
+      const base = found?.tmdbId && found.tmdbId !== cur.tmdbId ? { ...cur, tmdbId: undefined } : cur
       return found
-        ? { ...merge(cur, found), tmdb: Date.now(), tmdbMiss: false }
+        ? { ...merge(base, found), tmdb: Date.now(), tmdbMiss: false }
         : { ...cur, tmdb: Date.now(), tmdbMiss: true }
     } catch (e) {
       this.stats.errors++
@@ -567,8 +600,8 @@ export class Meta {
 
   /**
    * Lets go of what TMDB said too long ago; it is asked for again when somebody looks. Which film a title is stays,
-   * as that may have been chosen by hand, and so does its age rating: without it, a kids profile would see the title.
-   * How many there were.
+   * as that may have been chosen by hand (and a title of its own is still one), and so does its age rating: without
+   * it, a kids profile would see the title. How many there were.
    */
   forgetOld (now = Date.now()): number {
     const before = now - KEEP
@@ -578,13 +611,42 @@ export class Meta {
     )
     this.db.tx(() => {
       for (const r of old) {
-        const { id, tmdbId, manual, cert } = JSON.parse(r.data) as Art
-        this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', id, JSON.stringify({ id, tmdbId, manual, cert }))
+        const { id, tmdbId, manual, alone, cert } = JSON.parse(r.data) as Art
+        const stays = JSON.stringify({ id, tmdbId, manual, alone, cert })
+        this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', id, stays)
       }
       this.db.run('DELETE FROM tmdb WHERE fetched < ?', before)
     })
     if (old.length) this.app.changed(['art', 'matches'])
+    if (this.app.settings && this.on) this.doubtYears()
     return old.length
+  }
+
+  /**
+   * Once: a film that was given a film of another year is looked up anew. The year a name ends with was always taken
+   * for the year it was made, and "Wonder Woman 1984" had the picture of the one from 2017, for good.
+   */
+  private doubtYears () {
+    if (this.db.kvGet<boolean>('yearsDoubted')) return
+    const wrong: { id: string, cert?: string }[] = []
+    for (const r of this.db.stmt(
+      `SELECT m.id AS id, m.name AS name, m.year AS year, json_extract(a.data, '$.year') AS got,
+        json_extract(a.data, '$.title') AS title, json_extract(a.data, '$.cert') AS cert
+      FROM movies m JOIN art a ON a.id = m.id
+      WHERE json_extract(a.data, '$.tmdbId') IS NOT NULL AND json_extract(a.data, '$.manual') IS NULL`
+    ).iterate() as Iterable<{
+      id: string, name: string, year: string | null, got: string | null, title: string | null, cert: string | null
+    }>) {
+      const ends = /\s((?:19|20)\d{2})\s*$/.exec(displayTitle(r.name).replace(/[()]/g, ' '))?.[1]
+      const year = ends ?? r.year
+      if (!year || !r.got || (r.title ?? '').includes(year) || Math.abs(Number(r.got) - Number(year)) <= 1) continue
+      wrong.push({ id: r.id, ...(r.cert ? { cert: r.cert } : {}) })
+    }
+    this.db.tx(() => {
+      for (const a of wrong) this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', a.id, JSON.stringify(a))
+      this.db.kvSet('yearsDoubted', true)
+    })
+    if (wrong.length) this.app.changed(['art', 'matches'])
   }
 
   clearCache () {
@@ -639,14 +701,21 @@ export class Meta {
     return this.lib.map
   }
 
-  inLibrary (recs: Rec[], enabled: Set<string>): Record<number, string> {
+  /** `viewer`: who asks. What a kids profile isn't shown in a list isn't offered to it here either. */
+  inLibrary (recs: Rec[], enabled: Set<string>, viewer: Viewer): Record<number, string> {
     const map = this.titles(enabled)
     const out: Record<number, string> = {}
+    const theirs = (e: { id: string, kind: 'movie' | 'series' }) => {
+      if (!viewer.kids) return true
+      const x = e.kind === 'movie' ? this.queries.movie(e.id) : this.queries.series(e.id)
+      return !!x && this.queries.kidsOk(viewer, x)
+    }
     for (const r of recs) {
-      const byId = map.get(`tmdb:${r.tmdbId}`)?.find((e) => e.kind === r.kind)
+      const byId = map.get(`tmdb:${r.tmdbId}`)?.find((e) => e.kind === r.kind && theirs(e))
       if (byId) { out[r.tmdbId] = byId.id; continue }
       const list = map.get(r.kind + ':' + normTitle(r.title))
-      const hit = list?.find((e) => !r.year || !e.year || Math.abs(Number(e.year) - Number(r.year)) <= 1)
+      const hit = list?.find((e) =>
+        (!r.year || !e.year || Math.abs(Number(e.year) - Number(r.year)) <= 1) && theirs(e))
       if (hit) out[r.tmdbId] = hit.id
     }
     return out

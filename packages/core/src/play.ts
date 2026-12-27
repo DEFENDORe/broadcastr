@@ -56,8 +56,10 @@ export interface SubtitleInfo {
   /** … which is drawn into the picture instead: the film is converted for it (asked for with `burn`) */
   burn?: boolean
   /**
-   * A provider's film: its subtitles come a stretch at a time, from what was read of the film while it plays
-   * (`?kept=1&t=` seconds into the film; the times are the film's own). The player asks again as it goes on.
+   * Its subtitles come a stretch at a time (`?kept=1&t=` seconds into the film; the times are the film's own), and
+   * the player asks again as it goes on. A provider's film: from what was read of it while it plays. A Matroska
+   * file on the server: as all of it would have to be read for all of them. There the answer says how far it goes
+   * (`x-subs-to`, seconds).
    */
   kept?: boolean
   /** A live channel's closed captions, which the player asks for as the channel plays (player/liveCaptions.ts) */

@@ -57,3 +57,7 @@ export const SETTINGS_ITEM: NavItem = {
 /** On a TV, picking a page also takes you into it: to its groups first, where it has them, to pick what to look at */
 export const opensOnGroups = (view: View) =>
   ['live', 'movies', 'series'].includes(view) && appStore.get().sources.length > 0
+
+/** What a page is called */
+export const pageName = (view: View) =>
+  [...NAV.flatMap((n) => [n, ...(n.children ?? [])]), SETTINGS_ITEM].find((n) => n.view === view)?.label ?? ''

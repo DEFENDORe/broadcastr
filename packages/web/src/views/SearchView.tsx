@@ -12,6 +12,7 @@ import { openProgramme } from './programme/store'
 import { fmtTime } from '@broadcastr/core/lib/util'
 import { GameBadge } from './programme/ProgrammeActions'
 import { useAsync } from '../lib/hooks'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { Logo, Poster } from '../ui/Logo'
 import { SearchField } from '../ui/SearchField'
@@ -112,16 +113,20 @@ export function SearchView () {
   useEffect(() => { sessionStorage.setItem('broadcastr.q', q) }, [q])
   // (the server answers nothing for a letter or two, so don't ask)
   const term = dq.trim()
-  const [res, loading] = useAsync(
-    () => (term.length >= 2 ? search(term) : Promise.resolve(NO_RESULTS)),
+  const [found, loading, failed] = useAsync(
+    async () => ({ term, res: term.length >= 2 ? await search(term) : NO_RESULTS }),
     [term],
-    NO_RESULTS
+    { term: '', res: NO_RESULTS }
   )
-  const [onTv, tvLoading] = useAsync(
+  const [hits, tvLoading, tvFailed] = useAsync(
     () => (term.length >= 3 ? searchProgrammes(term) : Promise.resolve([] as ProgrammeHit[])),
     [term],
     [] as ProgrammeHit[]
   )
+  // (what a failed search left are the answers to another one)
+  const res = failed ? NO_RESULTS : found.res
+  const onTv = tvFailed ? [] : hits
+  const again = () => { failed?.again(); tvFailed?.again() }
   // What somebody came back from is found again: the highlight goes there, with the page around it
   useEffect(() => {
     const to = back.current
@@ -135,9 +140,12 @@ export function SearchView () {
     hit.focus({ preventScroll: true })
     hit.scrollIntoView({ block: 'center' })
   }, [loading, tvLoading]) // eslint-disable-line react-hooks/exhaustive-deps
-  const empty = dq.trim().length >= 2
+  const empty = term.length >= 2
     && !loading
     && !tvLoading
+    && !failed
+    && !tvFailed
+    && found.term === term
     && !res.channels.length
     && !res.movies.length
     && !res.series.length
@@ -165,6 +173,12 @@ export function SearchView () {
         extra={loading ? <div className="spinner inline" /> : undefined}
       />
       {empty && <p className="muted pad">No matches for “{dq}”.</p>}
+      {(failed || tvFailed) && (
+        <Failed
+          failed={{ why: (failed ?? tvFailed)!.why, again }}
+          says={failed ? 'The search didn’t work.' : 'What is on TV couldn’t be searched.'}
+        />
+      )}
       {res.meant && !loading && (
         <p className="muted pad meant">Nothing is called “{dq.trim()}”. Showing <b>{res.meant}</b>.</p>
       )}
@@ -188,7 +202,7 @@ export function SearchView () {
               data-nav
               onClick={() => { forgetSearches(profile); setRecent([]); input.current?.focus() }}
             >
-              Clear history
+              Clear recent searches
             </button>
           </div>
         </section>

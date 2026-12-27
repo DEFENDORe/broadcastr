@@ -4,7 +4,7 @@
 
 import { useNowData, refreshNow, type NowSession } from '../../data/now'
 import { get, post } from '../../backend/http'
-import { useIsAdmin, toast, bump } from '../../app/state'
+import { useApp, useIsAdmin, toast, bump } from '../../app/state'
 import { useNow } from '../../lib/hooks'
 import { Icon } from '../../ui/Icon'
 import { fmtBytes, fmtDuration, errMsg } from '@broadcastr/core/lib/util'
@@ -70,6 +70,7 @@ const DELIVERY: Record<string, { label: string, cls: string }> = {
 export function NowPanel ({ vitals }: { vitals?: React.ReactNode }) {
   const d = useNowData((x) => x)
   const admin = useIsAdmin()
+  const kids = useApp((s) => !!s.user?.kids)
   const now = useNow(5000)
   const tuners = d.tuners ?? []
   const sessions = d.sessions ?? []
@@ -217,7 +218,7 @@ export function NowPanel ({ vitals }: { vitals?: React.ReactNode }) {
       )}
 
       <div className="now-cols">
-      {d.sources.some((s) => s.limit || s.inUse) && (
+      {!kids && d.sources.some((s) => s.limit || s.inUse) && (
         <div className="now-sub card-section">
           <h3>Provider connections</h3>
           {d.sources.filter((s) => s.limit || s.inUse).map((s) => (

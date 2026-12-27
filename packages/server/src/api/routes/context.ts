@@ -1,10 +1,11 @@
 // What every group of routes is handed: the router, the app, the services, and the small helpers
 // they share (who is asking, are they allowed, is this the server's own computer).
 
-import type { Channel, Recording } from '@broadcastr/core/types'
+import type { Channel, EpgSource, Movie, Recording, Series, Source } from '@broadcastr/core/types'
+import type { ServerSettings } from '../../config'
 import type { SystemStats } from '../../net/system'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
-import type { Parental } from '../../data/parental'
+import { fitFor, type Parental } from '../../data/parental'
 import type { Joins } from '../../data/joins'
 import type { Looks } from '../../data/looks'
 import type { Lineup } from '../../data/lineup'
@@ -36,15 +37,21 @@ import type { Notifier } from '../../data/notify'
 import type { ForYou } from '../../data/forYou'
 import type { NewEpisodes } from '../../data/newEpisodes'
 import type { Images } from '../../http/images'
-import { isLoopback } from '../../net/fetch'
+import type { Remote } from '../../remote/remote'
+import { isLoopback, onlyPublic } from '../../net/fetch'
 
-/** Headers a reverse proxy adds to what it passes on */
-const PROXY_HEADERS = [
-  'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip',
-  'cf-connecting-ip', 'forwarded', 'via',
-]
 /** The Host header of a request made to this computer as itself */
 const OWN_NAME = /^(([\w-]+\.)*localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i
+
+/**
+ * Settings that reach into the server's computer or its network: which programs it runs and where it writes,
+ * whose word it takes for who is asking, and what it lets in from outside. Changed from the home network only.
+ */
+const HOME_ONLY: (keyof ServerSettings)[] = [
+  'ffmpegPath', 'recordingsDir', 'backupCopyDir', 'vaapiDevice', 'allowLan', 'allowRemote', 'trustedProxies',
+  'adminOutside', 'remote', 'remoteDomain', 'remotePort', 'remoteOpenPort', 'acmeApi',
+  'outOutside', 'notifyServer', 'tmdbApi', 'sportsApi',
+]
 
 export interface Services {
   catalog: Catalog
@@ -77,6 +84,8 @@ export interface Services {
   newEpisodes: NewEpisodes
   forYou: ForYou
   updates: Updates
+  /** Remote access, once the server listens (remote/remote.ts) */
+  remote: { now?: Remote }
 }
 
 /** The channel a recording was made from, as it was then (one from before that was kept: as much as is known) */
@@ -102,23 +111,67 @@ export function makeApi (app: App, s: Services) {
   /** Who an unlock (the parental PIN) belongs to: this sign-in */
   const unlockKey = (ctx: Ctx) => ctx.token ?? `user:${ctx.user?.id ?? ctx.ip}`
   /**
-   * Whose wrong PINs are counted together: a profile's, from one address. (Counted for each sign-in, signing in
-   * again was five more tries, and a PIN of four digits a matter of patience.)
+   * Whose wrong PINs are counted together: a profile's. (Counted for each sign-in or each address, another one of
+   * those was five more tries, and a PIN of four digits a matter of patience.)
    */
-  const pinTries = (ctx: Ctx) => `pin:${ctx.user?.id ?? ''}:${ctx.ip}`
-  const secure = (ctx: Ctx) =>
-    ctx.req.headers['x-forwarded-proto'] === 'https' || (ctx.req.socket as { encrypted?: boolean }).encrypted === true
-  const setSession = (ctx: Ctx, token: string) => ctx.res.setHeader('set-cookie', sessionCookie(token, secure(ctx)))
+  const pinTries = (ctx: Ctx) => `pin:${ctx.user?.id ?? ''}`
+  const secure = (ctx: Ctx) => ctx.secure
+  const setSession = (ctx: Ctx, token: string) => ctx.res.setHeader('set-cookie', sessionCookie(token, ctx.secure))
   const client = (ctx: Ctx) => String(ctx.req.headers['x-client'] || ctx.req.headers['user-agent'] || '').slice(0, 200)
   /**
-   * Is this request from the server's own computer? (The desktop app's window, or a browser on the
-   * same machine.) Anything that came through a reverse proxy counts as another device: it carries
-   * a header proxies add, or asks for the server by its public name rather than as this computer.
+   * Is this request from the server's own computer, a browser on the same machine? Anything
+   * that came through a reverse proxy counts as another device: it carries a header proxies add, or asks for the
+   * server by its public name rather than as this computer.
    * (The name check also stops a web page elsewhere from reaching in through a DNS trick.)
    */
-  const viaProxy = (ctx: Ctx) => PROXY_HEADERS.some((h) => ctx.req.headers[h])
   const local = (ctx: Ctx) =>
-    ctx.owner || (isLoopback(ctx.ip) && !viaProxy(ctx) && OWN_NAME.test(ctx.req.headers.host ?? ''))
+    isLoopback(ctx.ip) && !ctx.proxied && !ctx.outside && OWN_NAME.test(ctx.req.headers.host ?? '')
+  /**
+   * What reaches into the server's computer (its folders, its backups, which programs it runs) is done from the
+   * home network: a stolen admin password is then not the computer too. An admin who runs a server elsewhere
+   * says so (`adminOutside`), from inside.
+   */
+  const fromHome = (ctx: Ctx, what: string) => {
+    if (!ctx.outside || app.settings.adminOutside) return
+    throw new HttpError(
+      403,
+      `${what} can only be done from your home network. (An admin can allow it from anywhere in Settings → Remote access, at home.)`,
+      'home_only'
+    )
+  }
+
+  /** To ask before server settings are changed, whichever way they come (the settings page, a backup file) */
+  const maySet = (ctx: Ctx, b: Partial<ServerSettings> | undefined) => {
+    if (HOME_ONLY.some((k) => b?.[k] !== undefined && b[k] !== app.settings[k])) {
+      fromHome(ctx, "Changing what reaches into the server's computer or its network")
+    }
+  }
+  /** The same for where a playlist or a guide is read from: anything but a web address is a file on the server */
+  const mayRead = (ctx: Ctx, address: string | undefined, was: string | undefined) => {
+    if (address && address !== was && !/^https?:\/\//i.test(address)) {
+      fromHome(ctx, "Reading a file on the server's disk")
+    }
+  }
+
+  const fromAway = (ctx: Ctx) => ctx.outside && !app.settings.adminOutside
+  /** Whatever this asks for is asked of the internet only, for an admin outside: never of the home's other devices */
+  const asking = <T>(ctx: Ctx, fn: () => Promise<T>) => (fromAway(ctx) ? onlyPublic.run(true, fn) : fn())
+  /**
+   * The same for a source or a guide that is saved: it is read later on, and again every day. An address chosen
+   * outside goes on being one for the internet only until somebody saves it at home.
+   */
+  type Read = Pick<Source & EpgSource, 'server' | 'url' | 'epgUrl' | 'publicOnly'>
+  const readsPublic = (ctx: Ctx, b: Read, had: Read | undefined) => {
+    if (!fromAway(ctx)) return undefined
+    const same = b.server === had?.server && b.url === had?.url && b.epgUrl === had?.epgUrl
+    return had && same ? had.publicOnly : true
+  }
+
+  /** What was asked for by its id, unless there is none or it isn't for this kids profile: it is told the same */
+  const found = <T extends Channel | Movie | Series>(ctx: Ctx, x: T | undefined, isChannel = false): T => {
+    if (x && (isChannel ? fitFor(me(ctx), x) : s.queries.kidsOk(viewer(ctx), x))) return x
+    throw new HttpError(404, isChannel ? 'No such channel' : 'Not found')
+  }
 
   /** Locked channels and categories need the PIN; kids profiles can't play what's hidden from them */
   const checkParental = (ctx: Ctx, kind: string, id: string) => {
@@ -159,7 +212,8 @@ export function makeApi (app: App, s: Services) {
     }
   }
   return {
-    r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, pinTries, secure, setSession, client, local, checkParental,
+    r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, pinTries, secure, setSession, client, local, fromHome,
+    maySet, mayRead, asking, readsPublic, found, checkParental,
   }
 }
 

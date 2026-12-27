@@ -68,7 +68,10 @@ export function LogViewer () {
           <div className="log-tools">
             <div className="seg small">
               {(['all', 'warn', 'error'] as const).map((l) => (
-                <button key={l} className={level === l ? 'on' : ''} onClick={() => setLevel(l)}>
+                <button
+                  key={l} aria-pressed={level === l} className={level === l ? 'on' : ''}
+                  onClick={() => setLevel(l)}
+                >
                   {l === 'all' ? 'Everything'
                     : l === 'warn' ? `Problems${counts.warn + counts.error ? ` (${counts.warn + counts.error})` : ''}`
                     : `Errors${counts.error ? ` (${counts.error})` : ''}`}

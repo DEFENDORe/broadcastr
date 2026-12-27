@@ -4,13 +4,11 @@
 // for a new version, and quits. Started with the computer, it only sits in the tray so recordings happen.
 
 import {
-  app, Menu, Tray, clipboard, dialog, nativeImage, net, powerSaveBlocker, shell, utilityProcess,
+  app, Menu, Tray, clipboard, dialog, nativeImage, powerSaveBlocker, shell, utilityProcess,
   type UtilityProcess,
 } from 'electron'
-import { randomBytes } from 'node:crypto'
 import {
-  existsSync, mkdirSync, readFileSync, writeFileSync, createWriteStream, statSync, renameSync,
-  type WriteStream,
+  existsSync, mkdirSync, createWriteStream, statSync, renameSync, type WriteStream,
 } from 'node:fs'
 import { join } from 'node:path'
 import os from 'node:os'
@@ -20,7 +18,6 @@ import { openAtLogin, setOpenAtLogin } from './autostart'
 import { APP_NAME, DEFAULT_PORT, lanUrls } from './common'
 import { update } from './updates'
 
-const OWNER_COOKIE = 'bcr_owner'
 const GITHUB = 'https://github.com/DEFENDORe/broadcastr'
 const isMac = process.platform === 'darwin'
 
@@ -35,22 +32,6 @@ app.setAboutPanelOptions({
   copyright: 'Live TV, movies and shows from your provider and your own media.',
 })
 if (process.platform === 'win32') app.setAppUserModelId('app.broadcastr.desktop')
-
-// ---------------------------------------------------------------- settings
-
-interface DesktopConfig {
-  /** A secret of this computer's own: the app asks the server things with it (where the recordings are) */
-  ownerToken: string
-}
-
-const configFile = () => join(app.getPath('userData'), 'desktop.json')
-function loadConfig (): DesktopConfig {
-  let c: Partial<DesktopConfig> = {}
-  try { c = JSON.parse(readFileSync(configFile(), 'utf8')) } catch {}
-  return { ownerToken: c.ownerToken || randomBytes(32).toString('base64url') }
-}
-let config: DesktopConfig
-const saveConfig = () => { try { writeFileSync(configFile(), JSON.stringify(config, null, 2)) } catch {} }
 
 // ---------------------------------------------------------------- paths
 
@@ -85,19 +66,47 @@ function shellPath (): string | undefined {
 
 // ---------------------------------------------------------------- built-in server
 
-interface Activity { tuners: number, viewers: number, recordings: number, allowRemote: boolean }
+interface Activity {
+  tuners: number
+  viewers: number
+  recordings: number
+  allowRemote: boolean
+  /** Where recordings go, if an admin chose another folder than the usual one */
+  recordingsDir?: string
+}
 let server: { proc: UtilityProcess, url: string, port: number } | null = null
 let starting: Promise<string> | null = null
 let activity: Activity = { tuners: 0, viewers: 0, recordings: 0, allowRemote: false }
 let awakeId: number | null = null
+/** When somebody was last seen watching something */
+let watchedAt = 0
+/** A pause, or a player that has enough in hand, asks for nothing for a while: that is still watching */
+const STILL_WATCHING_MS = 10 * 60_000
 let log: WriteStream | null = null
+/** How much is in the log's file; beyond this it is put aside for a new one, also while the app runs for months */
+let logged = 0
+const LONGEST_LOG = 5e6
 
 function openLog () {
-  if (log) return log
   mkdirSync(app.getPath('logs'), { recursive: true })
-  try { if (statSync(logFile()).size > 5e6) renameSync(logFile(), logFile() + '.1') } catch {}
-  log = createWriteStream(logFile(), { flags: 'a' })
-  return log
+  try {
+    logged = statSync(logFile()).size
+    if (logged > LONGEST_LOG) { logged = 0; renameSync(logFile(), logFile() + '.1') }
+  } catch {}
+  const file = createWriteStream(logFile(), { flags: 'a' })
+  // (a full disk: unheard, it was an error box on the screen and the end of the log. The next line tries anew)
+  file.on('error', () => { if (log === file) log = null })
+  return file
+}
+
+/** Never stands in the server's way, whatever the disk says */
+function writeLog (text: string | Buffer) {
+  try {
+    if (log && logged > LONGEST_LOG) { log.end(); log = null }
+    log ??= openLog()
+    logged += text.length
+    log.write(text)
+  } catch {}
 }
 
 function startServer (): Promise<string> {
@@ -110,9 +119,8 @@ function startServer (): Promise<string> {
       stdio: 'pipe',
       env: { ...process.env, PATH: path },
     })
-    const out = openLog()
-    proc.stdout?.pipe(out, { end: false })
-    proc.stderr?.pipe(out, { end: false })
+    proc.stdout?.on('data', writeLog)
+    proc.stderr?.on('data', writeLog)
     proc.on('message', (m: {
       type: string
       url?: string
@@ -134,6 +142,7 @@ function startServer (): Promise<string> {
           viewers: m.viewers ?? 0,
           recordings: m.recordings ?? 0,
           allowRemote: !!m.allowRemote,
+          recordingsDir: m.recordingsDir,
         }
         onActivity()
       }
@@ -146,10 +155,11 @@ function startServer (): Promise<string> {
         reject(new Error(`The server stopped while starting (code ${code}). See ${logFile()}`))
       }
       activity = { tuners: 0, viewers: 0, recordings: 0, allowRemote: false }
+      watchedAt = 0
       onActivity()
       if (wasRunning && !quitting) {
         // Crashed: bring it back (a page that is open finds it again by itself)
-        out.write(`${new Date().toISOString()} [error] server exited (code ${code}), restarting\n`)
+        writeLog(`${new Date().toISOString()} [error] server exited (code ${code}), restarting\n`)
         setTimeout(() => { void startServer().catch(showStartError) }, 1500)
       }
     })
@@ -157,7 +167,7 @@ function startServer (): Promise<string> {
       type: 'start',
       serverDir: serverDir(),
       ports: [DEFAULT_PORT, DEFAULT_PORT + 1, DEFAULT_PORT + 2, DEFAULT_PORT + 3],
-      opts: { dataDir: dataDir(), ownerToken: config.ownerToken, ownerName: ownerName(), ...bundledFfmpeg() },
+      opts: { dataDir: dataDir(), ownerName: ownerName(), ...bundledFfmpeg() },
     })
   })
   return starting
@@ -179,10 +189,15 @@ function ownerName () {
   return n.charAt(0).toUpperCase() + n.slice(1)
 }
 
-/** Keeps the computer from sleeping during a recording, and keeps the tray menu current. */
+/**
+ * Keeps the computer from sleeping during a recording and while somebody watches (on a TV, say: nobody touches this
+ * computer meanwhile, and it went to sleep in the middle of a film), and keeps the tray menu current.
+ */
 function onActivity () {
-  if (activity.recordings > 0 && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension')
-  if (activity.recordings === 0 && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null }
+  if (activity.viewers > 0) watchedAt = Date.now()
+  const needed = activity.recordings > 0 || Date.now() - watchedAt < STILL_WATCHING_MS
+  if (needed && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension')
+  if (!needed && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null }
   updateTray()
 }
 
@@ -234,23 +249,27 @@ const lookForUpdate = () => void update({
     quitting = true
     await stopServer()
   },
+  stayed: () => {
+    quitting = false
+    void startServer().then(updateTray, showStartError)
+  },
 })
 
 function openFolder (which: 'logs' | 'data' | 'recordings') {
   if (which === 'logs') { void shell.openPath(existsSync(logFile()) ? logFile() : app.getPath('logs')); return }
   if (which === 'data') { void shell.openPath(dataDir()); return }
-  // The recordings folder can be changed in the server settings; ask the server where it is
-  void (async () => {
-    let dir = join(dataDir(), 'recordings')
-    try {
-      const r = await net.fetch(`${server?.url}/api/admin/settings`, {
-        headers: { cookie: `${OWNER_COOKIE}=${config.ownerToken}` },
-      })
-      if (r.ok) { const s = await r.json() as { recordingsDir?: string }; if (s.recordingsDir) dir = s.recordingsDir }
-    } catch {}
-    mkdirSync(dir, { recursive: true })
-    void shell.openPath(dir)
-  })()
+  const chosen = activity.recordingsDir
+  if (chosen && !existsSync(chosen)) {
+    // (not made here: on a drive that is unplugged that would be a folder in its place on this one)
+    void dialog.showMessageBox({
+      message: "The recordings folder can't be found.",
+      detail: `${chosen}\n\nIf it is on another drive, check that the drive is connected.`,
+    })
+    return
+  }
+  const dir = chosen || join(dataDir(), 'recordings')
+  if (!chosen) mkdirSync(dir, { recursive: true })
+  void shell.openPath(dir)
 }
 
 function updateTray () {
@@ -308,8 +327,6 @@ if (!app.requestSingleInstanceLock()) {
   // Started again while it runs (its icon on the desktop, the Start menu): that is asking for the web client
   app.on('second-instance', open)
   app.whenReady().then(async () => {
-    config = loadConfig()
-    saveConfig()
     // A menu bar app on a Mac: no Dock icon, and no window to have a menu of its own
     if (isMac) app.dock?.hide()
     Menu.setApplicationMenu(null)

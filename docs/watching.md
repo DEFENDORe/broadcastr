@@ -45,10 +45,11 @@ Recordings are listed under **Recordings** and play on every device, and the fil
 
 - **Quick to start.** While a title's page is open, the server takes a look at the file, so it plays sooner when you press Play. It only does this when your provider has a stream to spare.
 - **Resume** where you left off, on any device; **Continue watching** shows what you're in the middle of.
-- **Recommended** has what is popular and new this week, of the titles you have, as a group in Movies and in Series and as two rows on Home. It needs TMDB turned on (**Settings → Posters & details**), which is asked once a day for its lists; nothing about you or what you watch is sent. **Settings → General** has a switch for the group and one for the rows on Home.
+- **Two ways to look around.** A switch at the top of the page goes between them, and each device remembers its own. **Browse** has rows of what you left unfinished, what is popular and new, what is watched most on each streaming service, your own folders, and each genre: always of the titles you have. **Categories** is the list of your provider's categories and your own beside their titles.
+- **Recommended.** Browse, and two rows on Home with what is popular and new this week, need TMDB turned on (**Settings → Posters & details**). It is asked once a day for its lists; nothing about you or what you watch is sent. **Settings → General** has a switch for each: **Browse Movies and Series** and **Recommended on Home**.
 - **New episodes.** When a series in your favourites gets a new episode, it appears under **New episodes** at the top of **Series** until you open it. broadcastr looks each time it refreshes your provider or your library. It can also tell your phone (**Settings → Notifications**).
 - **Audio tracks and subtitles** can be chosen in the player.
-- **Preview pictures** show where you'll land when you skip through your own media, recordings and the rewind buffer of a live channel. They aren't available for your provider's movies and series, because that would need a second stream.
+- **Preview pictures** show where you'll land when you skip through your own media, recordings and the rewind buffer of a live channel. Your provider's movies and series have them for the parts that were already played, as anything else would need a second stream.
 - **Language.** **Settings → Playback** has all of it in one group: your preferred language (a movie or show that comes in several is listed in it first, and subtitles are in it unless you choose another for them), the language a movie or an episode starts in when it has several sound tracks, and whether subtitles come on by themselves: never, always, or only when the sound isn't in your language. broadcastr goes by what the file says of its tracks; you can still change either in the player.
 - **Skip intro.** A button appears during intros, recaps and credits, or they can be skipped automatically (**Settings → Playback**). broadcastr doesn't analyse your files: it asks your Plex (with Plex Pass), Jellyfin (10.10 or later) or Emby server, and reads named chapters in a file.
 - **Posters and details** come from TMDB (**Settings → Posters & details**).
@@ -113,7 +114,7 @@ The TV apps are always in the TV layout. On Android TV the remote that comes wit
 | Back or forward 10 seconds | ← → | Left, right |
 | Back or forward 30 seconds | J, L | LT, RT |
 | Channel up or down | ↑ ↓ | Up, down, or LB, RB |
-| The list of channels over the picture | C | A, then down |
+| The list of channels over the picture | C | Right while live (or A, then down) |
 | The last channel | Backspace, or 0 | Press the right stick |
 | A channel by its number | 0–9 | |
 | Playback options | O | Menu |

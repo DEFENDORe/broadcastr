@@ -12,6 +12,9 @@ import { screenDoc } from '../shell/shell'
  *  and the frames show a small "PiP" tile in its place. `n` bumps to make a frame re-adopt it. */
 export const pipStore = createStore({ on: false, n: 0 })
 
+/** With nothing playing for this long (ms), the floating window goes */
+const CLOSED_FOR = 1500
+
 export const usePip = () => useStore(pipStore, (s) => s.on)
 type PipVideo = HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }
 type PipDoc = Document & {
@@ -35,11 +38,17 @@ export function wirePip () {
   })
   v.addEventListener('leavepictureinpicture', () => pipStore.set({ on: false, n: pipStore.get().n + 1 }))
   // Full screen, however it was asked for, is for watching it here: the picture comes back from its window
-  let { mode } = playerStore.get()
+  let { mode, item } = playerStore.get()
+  let closing: ReturnType<typeof setTimeout> | undefined
   playerStore.subscribe(() => {
     const was = mode
     mode = playerStore.get().mode
     if (mode === 'full' && was !== 'full') endPip()
+    // The video was closed: an empty window isn't left floating. Not at once, as the next thing may be on its way.
+    const had = item
+    item = playerStore.get().item
+    if (item) { clearTimeout(closing); closing = undefined }
+    else if (had) closing = setTimeout(() => { if (!playerStore.get().item) endPip() }, CLOSED_FOR)
   })
 }
 

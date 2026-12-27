@@ -92,6 +92,7 @@ export function LoginsEditor ({ form, up }: { form: Source, up: (patch: Partial<
               value={l.username}
               onChange={(e) => set(i, { username: e.target.value })}
               placeholder="Username"
+              autoCapitalize="none"
               aria-label={`Username of login ${i + 2}`}
               autoComplete="off"
             />

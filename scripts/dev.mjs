@@ -3,10 +3,12 @@
 //   npm run dev -- --fake  → also starts the fake IPTV provider on :9900 (user demo / pass demo)
 
 import { spawn } from 'node:child_process'
-import { watch } from 'node:fs'
+import { mkdirSync, watch } from 'node:fs'
 
 const args = process.argv.slice(2)
 const procs = []
+// (also when this ends by a fault: the builders went on by themselves)
+process.on('exit', () => { for (const p of procs) p.kill() })
 const run = (cmd, a, opts = {}) => {
   const p = spawn(cmd, a, { stdio: 'inherit', ...opts })
   procs.push(p)
@@ -27,12 +29,14 @@ const start = () => {
   ])
 }
 setTimeout(start, 1500)
+// (nothing has been built yet in a fresh copy)
+mkdirSync('packages/server/dist', { recursive: true })
 watch('packages/server/dist', (_e, f) => {
   if (!f?.endsWith('.mjs')) return
   clearTimeout(timer)
   timer = setTimeout(() => { console.log('\n[dev] server changed, restarting…'); start() }, 300)
 })
 
-const stop = () => { for (const p of procs) p.kill(); process.exit(0) }
+const stop = () => process.exit(0)
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)

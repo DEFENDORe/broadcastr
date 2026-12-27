@@ -6,19 +6,26 @@ import { minutesOff } from '../../data/guideShift'
 import { publicSource } from '../../data/catalog'
 import { xtreamFor, checkLogins } from '../../import/xtream'
 import { upstream } from '../../net/fetch'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
-export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
+export function sourceRoutes ({ r, app, s, isAdmin, mayRead, asking, readsPublic }: Api) {
   r.get('/api/sources', (ctx) => ctx.json(s.catalog.all().map((x) => publicSource(x, isAdmin(ctx)))))
   r.post('/api/sources', async (ctx) => {
     const b = await ctx.body<Source & { refresh?: boolean }>()
     const { refresh, ...src } = b
+    const had = app.source(src.id)
+    mayRead(ctx, src.url, had?.url)
+    mayRead(ctx, src.epgUrl, had?.epgUrl)
+    src.publicOnly = readsPublic(ctx, src, had)
     const saved = s.catalog.saveSource(src)
     if (refresh) void s.catalog.importSource(saved.id).catch((e) => app.log('warn', String(e)))
     // Extra logins nobody has asked the provider about yet: find out now how many streams each
     // allows (and whether it is accepted) rather than at the next refresh
     else if (saved.type === 'xtream' && saved.logins?.some((l) => !l.account && !l.problem)) {
-      void checkLogins(saved).then((logins) => s.catalog.patchSource(saved.id, { logins })).catch(() => undefined)
+      void asking(ctx, () => checkLogins(saved))
+        .then((logins) => s.catalog.patchSource(saved.id, { logins }))
+        .catch(() => undefined)
     }
     return ctx.json(saved)
   }, 'admin')
@@ -50,20 +57,20 @@ export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
   r.post('/api/sources/test', async (ctx) => {
     const b = await ctx.body<Source>()
     if (b.type === 'xtream') {
-      const a = await xtreamFor(b).auth()
+      const a = await asking(ctx, () => xtreamFor(b).auth())
       const ui = a.user_info
       const main = `Signed in. Account ${ui?.status ?? 'active'}` +
         (ui?.exp_date ? ', expires ' + new Date(Number(ui.exp_date) * 1000).toLocaleDateString() : '') +
         (ui?.max_connections ? `, ${ui.max_connections} stream(s) at once` : '') + '.'
       // The extra logins are tried too, so a mistyped one shows up now and not as a channel that won't play
-      const extra = Array.isArray(b.logins) && b.logins.length ? await checkLogins(b) : []
+      const extra = Array.isArray(b.logins) && b.logins.length ? await asking(ctx, () => checkLogins(b)) : []
       const refused = extra.filter((l) => l.problem).map((l) => l.username)
       const more = !extra.length ? ''
         : refused.length ? ` Not accepted: ${refused.join(', ')}.`
           : ` The ${extra.length === 1 ? 'extra login works' : `${extra.length} extra logins work`} too.`
       return ctx.json({ ok: !refused.length, message: main + more })
     }
-    const res = await upstream(b.url!, { timeout: 15_000 })
+    const res = await asking(ctx, () => upstream(b.url!, { timeout: 15_000 }))
     res.body?.cancel().catch(() => undefined)
     if (!res.ok) throw new HttpError(400, `The playlist address answered HTTP ${res.status}.`)
     return ctx.json({ ok: true, message: 'The playlist address works.' })
@@ -80,19 +87,23 @@ export function sourceRoutes ({ r, app, s, isAdmin }: Api) {
         'Only a provider with a username and password (Xtream Codes) can be asked what it offers.'
       )
     }
-    const found = await s.catalog.look(b, gone.signal).catch((e) => {
+    const found = await s.catalog.look({ ...b, publicOnly: readsPublic(ctx, b, undefined) }, gone.signal).catch((e) => {
       if (gone.signal.aborted) return null
       throw e
     })
     if (found) ctx.json(found)
   }, 'admin')
 
-  r.get('/api/epg', (ctx) => ctx.json(s.catalog.epgs().map((e) => (isAdmin(ctx) ? e : { ...e, url: undefined }))))
+  r.get('/api/epg', (ctx) => ctx.json(s.catalog.epgs().map((e) =>
+    (isAdmin(ctx) ? e : { ...e, url: undefined, status: undefined }))))
   r.post('/api/epg', async (ctx) => {
     const b = await ctx.body<EpgSource & { refresh?: boolean }>()
+    shaped(b, { id: 'text?', name: 'text?', url: 'text?', order: 'number?' })
     const { refresh, ...e } = b
     const was = e.id ? s.catalog.epg(e.id) : undefined
+    mayRead(ctx, e.url, was?.url)
     if ('shift' in e) e.shift = minutesOff(e.shift) || undefined
+    e.publicOnly = readsPublic(ctx, e, was)
     const saved = s.catalog.saveEpg(e)
     // (a guide whose times were moved is read again: they are put right as it is read)
     const moved = !!was && (was.shift ?? 0) !== (saved.shift ?? 0)

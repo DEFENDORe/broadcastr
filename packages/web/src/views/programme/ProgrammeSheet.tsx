@@ -3,24 +3,24 @@
 // are all it takes. (With a mouse it is the pop-up and the card: ProgrammeCard.tsx.)
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Channel, SeriesRule } from '@broadcastr/core/types'
+import type { Channel } from '@broadcastr/core/types'
 import type { Block } from '../../guide/blocks'
-import { get, del } from '../../backend/http'
-import { useAsync, useDataVersion } from '../../lib/hooks'
-import { bump, toast, useApp, useIsAdmin } from '../../app/state'
+import { toast, useApp, useIsAdmin } from '../../app/state'
 import { closeDialog, openDialog, openTitle } from '../../app/nav'
 import { versionIds } from '../../player/channelGuide'
 import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
 import { PlayingTag } from '../../ui/PlayingMark'
-import { ask } from '../../ui/ask'
 import { errMsg, fmtTime } from '@broadcastr/core/lib/util'
 import { GameBadge } from './ProgrammeActions'
 import { detailsName, ProgrammeDetails, useGameOf } from './Details'
 import {
   OnTvCast, OnTvCastWaiting, OnTvFacts, OnTvFactsWaiting, OnTvPoster, OnTvPosterWaiting, useOnTvKnown,
 } from './OnTv'
-import { moveFavourite, ruleFor, toggleLock, useProgramme, whenIs } from './useProgramme'
+import { moveFavourite, useLock, useProgramme, useSeriesRule, whenIs } from './useProgramme'
+import { player } from '../../player/controller'
+import { usePlayer } from '../../player/state'
+import { ask } from '../../ui/ask'
 import { PadKey } from '../../ui/ButtonHints'
 import { CloseX } from '../../ui/CloseX'
 
@@ -61,29 +61,25 @@ const Lines = ({ title, children }: { title: string, children: ReactNode }) => (
   <section className="sheet-lines"><h3>{title}</h3>{children}</section>
 )
 
-export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
+export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
   ch: Channel
   block: Block | null
   lineup: Channel[]
   favIds: string[] | null
+  /** It is about what plays full screen behind it: this opens the stream's own details there */
+  over?: () => void
 }) {
+  const [locked, toggleLock] = useLock(ch)
+  const recording = usePlayer((s) => (over ? s.recording : null))
   const a = useProgramme({ ch, block, lineup, onDone: closeDialog })
   const { p, live, past, archive, state, here, behind } = a
   const admin = useIsAdmin()
   const pinSet = useApp((s) => !!s.server?.parentalPin)
-  const version = useDataVersion('rules')
-  const [rules] = useAsync(() => get<SeriesRule[]>('/api/rules'), [version], [] as SeriesRule[])
-  const rule = p && ruleFor(rules, ch, p.title)
+  const { rule, stop: stopSeries } = useSeriesRule(ch, p?.title)
   const lines = useRef<HTMLDivElement>(null)
   // In at once on the first thing to do, so the highlight travels here with the panel
   useEffect(() => { lines.current?.querySelector('button')?.focus({ preventScroll: true }) }, [])
 
-  const series = async () => {
-    if (!rule) return a.recordSeries()
-    if (!await ask(`Stop recording "${p!.title}"? Recordings already made are kept.`, 'Stop recording it')) return
-    await del(`/api/rules/${rule.id}`)
-    bump(['rules', 'schedules'])
-  }
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
   const known = useOnTvKnown(p, true)
@@ -94,6 +90,31 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
   const more = p ? detailsName(game, about) : null
   const [details, setDetails] = useState(false)
   const shift = (by: -1 | 1) => moveFavourite(favIds!, ch.id, by)
+
+  // Over the picture it comes first: what is on is being watched already, and keeping it is what is left to want
+  const stopRecording = async () => {
+    if (await ask('Stop recording? What was recorded so far is kept.', 'Stop recording', 'danger')) player.stopRecording()
+  }
+  const recordIt = !p ? null
+    : past ? archive && (
+      <Line
+        icon="record"
+        name="Record"
+        on={state.record}
+        hint={state.record ? 'It is saved when nobody needs the stream' : "Saved from your provider's archive"}
+        run={a.record}
+      />
+    )
+    : live && (recording
+      ? (
+        <Line icon="stop" name="Stop recording" hint={`It would go on until ${fmtTime(recording.until)}`}
+          run={stopRecording} />
+      )
+      : (
+        <Line icon="record" name={a.recordingHere ? 'Recording now' : 'Record'} on={a.recordingHere}
+          hint={a.recordingHere ? 'Stop it under Recordings' : `Until ${fmtTime(block!.stop)}, on the server`}
+          run={a.recordingHere ? a.showRecording : a.recordNow} />
+      ))
 
   return (
     <div className="dialog-backdrop sheet-back" onClick={(e) => { if (e.target === e.currentTarget) closeDialog() }}>
@@ -125,7 +146,8 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
         <div className="sheet-body" ref={lines} data-nav-lines>
           <Lines title="This programme">
             {/* (what is being watched right now: to its picture, not from the start again) */}
-            {here && (
+            {over && recordIt}
+            {here && !over && (
               <Line
                 main
                 icon="fullscreen"
@@ -167,20 +189,7 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
                 run={a.fromStart}
               />
             )}
-            {past && archive && p && (
-              <Line
-                icon="record"
-                name="Record"
-                on={state.record}
-                hint={state.record ? 'It is saved when nobody needs the stream' : "Saved from your provider's archive"}
-                run={a.record}
-              />
-            )}
-            {live && p && (
-              <Line icon="record" name={a.recordingHere ? 'Recording now' : 'Record'} on={a.recordingHere}
-                hint={a.recordingHere ? 'Stop it under Recordings' : `Until ${fmtTime(block!.stop)}, on the server`}
-                run={a.recordingHere ? () => undefined : a.recordNow} />
-            )}
+            {!over && recordIt}
             {!live && !past && p && (
               <>
                 <Line
@@ -205,10 +214,16 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
                 name="Record series"
                 on={!!rule}
                 hint={rule ? 'Every new episode is recorded' : 'Every new episode on this channel'}
-                run={series}
+                run={rule ? stopSeries : a.recordSeries}
               />
             )}
             {!live && p && <Line main={past && !archive} icon="live" name="Watch this channel now" run={a.watch} />}
+            {over && (
+              <Line
+                icon="signal" name="Stream details" hint="The picture and sound, and how they get here"
+                run={() => { closeDialog(); over() }}
+              />
+            )}
           </Lines>
           <Lines title={ch.name}>
             <Line
@@ -240,13 +255,13 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds }: {
             )}
             {admin && (
               <Line
-                icon={ch.locked ? 'lock' : 'unlock'}
+                icon={locked ? 'lock' : 'unlock'}
                 name="Lock"
-                on={!!ch.locked}
-                hint={ch.locked ? 'It asks for the parental PIN'
+                on={locked}
+                hint={locked ? 'It asks for the parental PIN'
                   : pinSet ? 'Ask for the parental PIN to watch'
                   : 'Needs a parental PIN: see Settings'}
-                run={() => toggleLock({ kind: 'channel', id: ch.id, name: ch.name, locked: !!ch.locked })}
+                run={toggleLock}
               />
             )}
             {admin && (

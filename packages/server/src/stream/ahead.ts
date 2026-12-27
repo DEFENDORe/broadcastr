@@ -24,6 +24,8 @@ interface Look {
   pages: number
   /** Players that wait for the answer: with any, it no longer gives way */
   players: number
+  /** The device of the last of them, which gets the connection the look was over */
+  device?: string
   /** Found out, or not to be */
   over?: boolean
 }
@@ -34,7 +36,12 @@ export class LookAhead {
   /** Set by the server: does a recording need this source's stream shortly? */
   recordsSoon: (sourceId: string) => boolean = () => false
 
-  constructor (private app: App, private keep: (id: string, m: MediaProbe) => void) {}
+  constructor (
+    private app: App,
+    private keep: (id: string, m: MediaProbe) => void,
+    /** Hands the stream on to the player that waited for this (filmLanes.ts), or gives it back */
+    private handOn: (slot: Slot, device?: string) => void = (slot) => slot.release(),
+  ) {}
 
   /** What is in a file, if there is a stream to spare for finding out. `page`: ends when its page is closed. */
   async look (it: VodItem, page: AbortSignal): Promise<MediaProbe | undefined> {
@@ -47,10 +54,11 @@ export class LookAhead {
   }
 
   /** Play was pressed. What is being found out about this one already, if it is. `gone`: the player went elsewhere. */
-  join (id: string, gone?: AbortSignal): Promise<MediaProbe | undefined> | undefined {
+  join (id: string, gone?: AbortSignal, device?: string): Promise<MediaProbe | undefined> | undefined {
     const l = this.looks.get(id)
     if (!l) return undefined
     l.players++
+    l.device = device
     gone?.addEventListener('abort', () => { l.players--; this.wanted(l) }, { once: true })
     return l.answer
   }
@@ -98,7 +106,8 @@ export class LookAhead {
       })
       .finally(() => {
         l.over = true
-        l.slot?.release()
+        if (l.slot && l.players > 0 && !this.failed.has(it.id)) this.handOn(l.slot, l.device)
+        else l.slot?.release()
         l.slot = undefined
         if (this.looks.get(it.id) === l) this.looks.delete(it.id)
       })

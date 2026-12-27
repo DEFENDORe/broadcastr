@@ -18,6 +18,8 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { App } from '../app'
 import { HttpError, pipeFile, type Ctx } from '../http/router'
+import { diskSays } from '../disk'
+import { passed } from '../net/passed'
 import { superseded } from './players'
 import { kill, lastError, brokeOff, refused, ff, type FfProc } from './ffmpeg'
 
@@ -59,6 +61,8 @@ const IDLE_LIVE_MS = 15_000
 /** A film that is still being read, from a provider maybe; and one that is here as a whole, for a longer pause */
 const IDLE_MS = 5 * 60_000
 const IDLE_WHOLE_MS = 30 * 60_000
+/** Looked at every ten seconds. If that long ago, the computer was asleep, or stood still */
+const ASLEEP = 30_000
 /** A film that nobody has asked anything of for this long gives way to whoever needs its connection */
 const QUIET_FILM_MS = 40_000
 
@@ -79,14 +83,17 @@ export class HlsSessions {
   private byKey = new Map<string, HlsSession>()
   private coming = new Map<string, Coming>()
   private root: string
+  private sweeping: ReturnType<typeof setInterval>
+  private watching: ReturnType<typeof setInterval>
 
   constructor (private app: App) {
     this.root = join(app.paths.tmp, 'hls')
     try { rmSync(this.root, { recursive: true, force: true }) } catch { /* left from last time */ }
     mkdirSync(this.root, { recursive: true })
-    const t = setInterval(() => this.sweep(), 10_000)
-    t.unref?.()
-    setInterval(() => { void this.watchDisk() }, 1000).unref?.()
+    this.sweeping = setInterval(() => this.sweep(), 10_000)
+    this.sweeping.unref?.()
+    this.watching = setInterval(() => { void this.watchDisk() }, 1000)
+    this.watching.unref?.()
   }
 
   private async watchDisk () {
@@ -96,7 +103,7 @@ export class HlsSessions {
     if (!disk || disk.bavail * disk.bsize > ROOM) return
     // (what was played before this is still being cleared away)
     for (const s of writing) {
-      if (Date.now() - s.started < 10_000) continue
+      if (passed() - s.started < 10_000) continue
       s.error = "The server's disk is full."
       this.app.log('warn', `${s.error} A film for an iPhone was stopped for that, and goes on from there.`)
       kill(s.proc)
@@ -177,19 +184,21 @@ export class HlsSessions {
     }
   ): HlsSession {
     const have = this.byKey.get(key)
-    if (have && !have.done) { have.lastSeen = Date.now(); return have }
+    if (have && !have.done) { have.lastSeen = passed(); return have }
     this.endOthers(key)
     const id = randomBytes(9).toString('base64url')
     const dir = join(this.root, id)
-    mkdirSync(dir, { recursive: true })
+    try { mkdirSync(dir, { recursive: true }) } catch (e) {
+      throw new HttpError(507, `${diskSays(e) ?? "The server couldn't make a folder for this."} It can't be played now.`)
+    }
     const s: HlsSession = {
       id,
       key,
       dir,
       userId,
       live,
-      started: Date.now(),
-      lastSeen: Date.now(),
+      started: passed(),
+      lastSeen: passed(),
       proc: null,
       done: false,
       asking: 0,
@@ -267,8 +276,25 @@ export class HlsSessions {
     setTimeout(() => { void rm(s.dir, { recursive: true, force: true }).catch(() => undefined) }, 5000).unref?.()
   }
 
+  /** The server stops: nothing is left of any of it. (An ffmpeg that was told to stop, or not even that, went on
+   *  converting a film to its end, for nobody: it writes to files, so it never notices that the server has gone.) */
+  close () {
+    clearInterval(this.sweeping)
+    clearInterval(this.watching)
+    for (const c of this.coming.values()) c.ctrl.abort()
+    for (const s of [...this.byId.values()]) {
+      try { s.proc?.kill('SIGKILL') } catch { /* it has ended */ }
+      this.end(s)
+    }
+    try { rmSync(this.root, { recursive: true, force: true }) } catch { /* the next start removes it */ }
+  }
+
+  private swept = passed()
   private sweep () {
-    const now = Date.now()
+    const now = passed()
+    // (nobody could ask for anything while the computer slept: they are given their time again from here)
+    if (now - this.swept > ASLEEP) for (const s of this.byId.values()) s.lastSeen = now
+    this.swept = now
     const patience = (s: HlsSession) =>
       s.live ? IDLE_LIVE_MS : s.error ? QUIET_FILM_MS : isWhole(s) ? IDLE_WHOLE_MS : IDLE_MS
     for (const s of [...this.byId.values()]) if (now - s.lastSeen > patience(s)) this.end(s)
@@ -281,9 +307,9 @@ export class HlsSessions {
    * without VIDEO-RANGE it stopped at the first segment; handed this one, it plays HDR at once.
    */
   async servePlaylist (ctx: Ctx, s: HlsSession, token: string) {
-    s.lastSeen = Date.now()
+    s.lastSeen = passed()
     const file = join(s.dir, 'index.m3u8')
-    let deadline = Date.now() + 30_000
+    let deadline = passed() + 30_000
     // Wait for a couple of segments so playback doesn't stall straight away
     s.asking++
     for (;;) {
@@ -295,15 +321,15 @@ export class HlsSessions {
       }
       if (s.replaced) throw superseded()
       // (it is being waited for, however long that takes)
-      s.lastSeen = Date.now()
-      if (s.waiting) deadline = Date.now() + 30_000
+      s.lastSeen = passed()
+      if (s.waiting) deadline = passed() + 30_000
       if (existsSync(file)) {
         const text = readFileSync(file, 'utf8')
         const segs = (text.match(/^#EXTINF/gm) ?? []).length
         // Live wants three (about 6 seconds in hand, so a slow moment on the network doesn't show);
         // a channel that has only just been tuned gets going with two rather than keep you waiting
         const seconds = [...text.matchAll(/^#EXTINF:([\d.]+)/gm)].reduce((n, m) => n + Number(m[1]), 0)
-        const want = s.live && Date.now() - s.started < 2500 && seconds < 6 ? 3 : 2
+        const want = s.live && passed() - s.started < 2500 && seconds < 6 ? 3 : 2
         if (segs >= want || /#EXT-X-ENDLIST/.test(text) || (s.done && segs)) break
       }
       if (s.error || s.done) {
@@ -311,7 +337,7 @@ export class HlsSessions {
         this.end(s)
         throw new HttpError(502, s.why?.() ?? s.error ?? 'This stream has ended.')
       }
-      if (Date.now() > deadline) throw new HttpError(504, "The stream didn't start in time.")
+      if (passed() > deadline) throw new HttpError(504, "The stream didn't start in time.")
       await new Promise((r) => setTimeout(r, 100))
     }
     if (!s.told) s.began?.()
@@ -362,7 +388,7 @@ export class HlsSessions {
     const s = this.byId.get(id)
     if (!s || s.userId !== userId) throw new HttpError(404, 'This stream has ended.')
     if (!/^[\w.-]+\.(ts|m4s|mp4)$/.test(name)) throw new HttpError(404, 'No such segment')
-    s.lastSeen = Date.now()
+    s.lastSeen = passed()
     const file = join(s.dir, name)
     if (!existsSync(file)) throw new HttpError(404, 'Segment gone')
     const size = statSync(file).size
@@ -392,7 +418,7 @@ export class HlsSessions {
    */
   endQuiet (ms = 6000, except?: string) {
     let n = 0
-    const now = Date.now()
+    const now = passed()
     for (const s of [...this.byId.values()]) {
       if (except && s.key.startsWith(`live:${except}:`)) continue
       // (a phone asks about once a segment, and some channels' are ten seconds long)
@@ -406,7 +432,7 @@ export class HlsSessions {
   /** A running session for this key */
   find (key: string) {
     const s = this.byKey.get(key)
-    if (s && !s.done) { s.lastSeen = Date.now(); return s }
+    if (s && !s.done) { s.lastSeen = passed(); return s }
     return undefined
   }
 }

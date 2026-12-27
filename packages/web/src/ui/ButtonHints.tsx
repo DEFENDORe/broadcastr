@@ -5,9 +5,12 @@
 
 import { useEffect, useState } from 'react'
 import { useNav } from '../app/nav'
+import { useStore } from '../lib/store'
+import { litStore } from '../views/programme/store'
 import { isTv, usePlayer } from '../player/state'
 import { shell } from '../shell/shell'
 import { useKeyboard, useRemote } from '../input/mode'
+import { useSteps } from '../input/gamepad'
 
 type Hint = [button: string, does: string]
 
@@ -87,6 +90,8 @@ export function ButtonHints ({ firstRun }: { /** The first-run guide is in place
   const onNowPlaying = useFocusOn('rail-np') && pane === 'rail'
   const onEpisode = useFocusOn('episode')
   const tv = usePlayer((s) => isTv(s.item))
+  const steps = useSteps()
+  const litNow = useStore(litStore, (s) => s.now)
   const hints: Hint[] = []
   /** The video's button: a controller's View. A keyboard has a key for each thing it does, and none to hold. */
   const video = (does: string, key: string, short: string): Hint => keyboard ? [key, short] : ['View', does]
@@ -100,10 +105,13 @@ export function ButtonHints ({ firstRun }: { /** The first-run guide is in place
   else if (firstRun) hints.push(['A', 'Select'])
   else if (pane === 'groups') hints.push(['A', 'Open'], ['LB', ''], ['RB', 'Next'], ['LT', ''], ['RT', 'Page up, down'])
   else {
-    if (view === 'live') hints.push(['A', 'Watch'], ['X', 'Options'])
+    // (a programme that isn't on now: OK opens what can be done with it, as X does)
+    if (view === 'live') hints.push(...(litNow ? [['A', 'Watch'], ['X', 'Options']] : [['A', 'Options']]) as Hint[])
     else hints.push(['A', view === 'settings' && !section ? 'Open' : 'Select'])
     if (onEpisode) hints.push(['X', 'Watched or not'])
-    if (STEPS[view] && !detail && (view !== 'settings' || section)) hints.push(['LB', ''], ['RB', STEPS[view]!])
+    if (steps && STEPS[view] && !detail && (view !== 'settings' || section)) {
+      hints.push(['LB', ''], ['RB', STEPS[view]!])
+    }
     if (view === 'live') hints.push(video(docked || mini ? 'Now · hold to close video' : 'Now', 'Home', 'Now'))
   }
   if (mini && view !== 'live') hints.push(video('Full screen · hold to close', 'F', 'Full screen'))

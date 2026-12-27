@@ -2,24 +2,31 @@
 // of every channel. What such an app then asks for is in api/outputs.ts.
 
 import { attr, oneLine } from '../format'
+import type { Ctx } from '../../http/router'
 import type { Api } from './context'
 
 export function appRoutes ({ r, app, s, me, viewer, secure }: Api) {
-  r.get('/api/out/info', (ctx) => ctx.json(s.outputs.info(ctx, me(ctx))))
+  // The address for away from home, once remote access works (Settings → Remote access)
+  const away = () => {
+    const a = s.remote.now?.state
+    return a && a.mode !== 'off' && !a.doing ? a.url : undefined
+  }
+  const info = async (ctx: Ctx) => {
+    const about = s.outputs.info(ctx, me(ctx))
+    // (how many channels the tuner has is for whoever can change it)
+    const channels = me(ctx).role === 'admin' ? await s.outputs.hdhr.size() : undefined
+    return ctx.json({ ...about, hdhr: { ...about.hdhr, channels }, away: away() })
+  }
+  r.get('/api/out/info', info)
   r.post('/api/out/password', (ctx) => {
     s.outputs.appPassword(me(ctx).id, true)
-    return ctx.json(s.outputs.info(ctx, me(ctx)))
-  })
-  /** (an admin can turn each of these off) */
-  const on = (what: 'playlist' | 'guide') => { const off = s.outputs.off(what); if (off) throw off }
-  r.get('/api/out/playlist.m3u', (ctx) => { on('playlist'); return s.outputs.lists.m3u(ctx, me(ctx)) })
-  r.get('/api/out/guide.xml', async (ctx) => {
-    on('guide')
-    return s.outputs.lists.xmltv(ctx, await s.queries.channelsFor(viewer(ctx), 'all'), (c) => c.id)
+    return info(ctx)
   })
 
   r.get('/api/playlist.m3u', async (ctx) => {
-    on('playlist')
+    // (an admin can turn it off)
+    const off = s.outputs.off('playlist', ctx)
+    if (off) throw off
     const st = app.auth.streamToken(me(ctx).id)
     const base = `${secure(ctx) ? 'https' : 'http'}://${ctx.req.headers.host}`
     const list = await s.queries.channelsFor(viewer(ctx), 'all')

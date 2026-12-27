@@ -65,14 +65,26 @@ export function SportsView () {
 
   return (
     <div className="dock-view sports-view">
-    <div className="page sports">
-      <div className="sports-head">
+    {/* (games that are on none of your channels have nothing to press: down moves the page along them) */}
+    <div className="page sports" data-nav-read>
+      <div className="sports-head" data-nav-group="toolbar">
         <h1>Sports</h1>
         <div className="seg">
-          <button className={day === 'yesterday' ? 'on' : ''} onClick={() => setDay('yesterday')}>Yesterday</button>
-          <button className={day === 'today' ? 'on' : ''} onClick={() => setDay('today')}>Today</button>
+          <button
+            aria-pressed={day === 'yesterday'} className={day === 'yesterday' ? 'on' : ''}
+            onClick={() => setDay('yesterday')}
+          >
+            Yesterday
+          </button>
+          <button
+            aria-pressed={day === 'today'} className={day === 'today' ? 'on' : ''}
+            onClick={() => setDay('today')}
+          >
+            Today
+          </button>
           <button
             title="Games still to come"
+            aria-pressed={day === 'tomorrow'}
             className={day === 'tomorrow' ? 'on' : ''}
             onClick={() => setDay('tomorrow')}
           >
@@ -92,9 +104,17 @@ export function SportsView () {
         </button>
       </div>
       <div className="chips league-chips">
-        <button className={'fchip' + (league === 'all' ? ' on' : '')} onClick={() => setLeague('all')}>All</button>
+        <button
+          aria-pressed={league === 'all'} className={'fchip' + (league === 'all' ? ' on' : '')}
+          onClick={() => setLeague('all')}
+        >
+          All
+        </button>
         {LEAGUES.filter((l) => leagues.includes(l.id)).map((l) => (
-          <button key={l.id} className={'fchip' + (league === l.id ? ' on' : '')} onClick={() => setLeague(l.id)}>
+          <button
+            key={l.id} aria-pressed={league === l.id} className={'fchip' + (league === l.id ? ' on' : '')}
+            onClick={() => setLeague(l.id)}
+          >
             {l.short}
           </button>
         ))}
@@ -111,12 +131,14 @@ export function SportsView () {
         <div className="empty-card">
           <p>
             {loading ? 'Loading games…'
+              : !leagues.length ? 'You don’t follow any leagues yet. Pick them under Leagues & teams.'
               : day === 'today' ? 'No games today for the leagues you follow.'
               : day === 'yesterday' ? 'No games yesterday for the leagues you follow.'
               : 'Nothing scheduled yet for the leagues you follow.'}
           </p>
         </div>
       )}
+      <div data-nav-default>
       {live.length > 0 && (
         <Section
           title="Live now"
@@ -146,6 +168,7 @@ export function SportsView () {
           byLeague={league === 'all'}
         />
       ))}
+      </div>
       {updated > 0 && (
         <p className="muted small">
           Scores from ESPN ·

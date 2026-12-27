@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { rankOptions, type RankedOption } from '@broadcastr/core/sports/rank'
 import type { WatchOption } from '@broadcastr/core/sports/match'
 import { useSettings } from '../../app/state'
+import { isTopScope } from '../../input/spatial'
 import { userCountry } from '../../lib/region'
 import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
@@ -46,11 +47,12 @@ export function StreamMenu ({ title, note, opts, live, when, marks, mark, tone, 
   onPick: (o: WatchOption) => void, onClose: () => void
 }) {
   const first = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => { first.current?.focus({ preventScroll: true }) }, [])
   // Esc, B or a remote's Back closes it, and nothing behind it
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTopScope(box.current)) {
         e.stopPropagation()
         e.preventDefault()
         onClose()
@@ -62,8 +64,10 @@ export function StreamMenu ({ title, note, opts, live, when, marks, mark, tone, 
   return createPortal(
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div
+        ref={box}
         className={'dialog stream-menu' + (tone ? ' ' + tone : '')}
         role="dialog"
+        aria-modal="true"
         aria-label={`Where to watch ${title}`}
         data-nav-scope
       >

@@ -9,7 +9,8 @@ import { errMsg } from '@broadcastr/core/lib/util'
 import { canOpenLinks } from '../../shell/shell'
 import { Icon } from '../../ui/Icon'
 import { useServerSettings } from './ServerPanel'
-import { Group, Row, Toggle } from './parts'
+import { ask } from '../../ui/ask'
+import { Group, Row, TextInput, Toggle } from './parts'
 
 const KINDS: Record<NotifyKind, { label: string, hint: string }> = {
   reminder: {
@@ -19,7 +20,10 @@ const KINDS: Record<NotifyKind, { label: string, hint: string }> = {
   failed: { label: 'A recording went wrong', hint: 'It failed, stopped early, or found no free stream.' },
   recorded: { label: 'A recording is ready', hint: 'Arrives without a sound.' },
   episode: { label: 'A series has a new episode', hint: 'The ones in your Favourites. Arrives without a sound.' },
-  server: { label: 'The server needs you', hint: 'The disk is nearly full, or the nightly backup failed.' },
+  server: {
+    label: 'The server needs you',
+    hint: 'The disk is nearly full, the nightly backup failed, or the address for away from home changed.',
+  },
   update: { label: 'There is a new version', hint: 'Arrives without a sound.' },
 }
 
@@ -29,32 +33,24 @@ const ANDROID = 'https://play.google.com/store/apps/details?id=io.heckel.ntfy'
 /** An admin can send them through a server of their own */
 function OwnServer ({ changed }: { changed: () => void }) {
   const { s, save } = useServerSettings()
-  const [v, setV] = useState('')
-  useEffect(() => setV(s?.notifyServer ?? ''), [s?.notifyServer])
   if (!s) return null
-  const done = async () => {
-    const url = v.trim()
-    if (url === s.notifyServer) return
-    if (url && !/^https?:\/\/[^/\s]+/i.test(url)) {
+  const done = async (v: string) => {
+    // (without its beginning it is still plain what is meant)
+    const url = v && !/^[a-z]+:\/\//i.test(v) ? 'https://' + v : v
+    if (url && !/^https?:\/\/[^/\s]+(\/\S*)?$/i.test(url)) {
       toast('That should be an address like https://ntfy.example.com', 'error')
-      return
+      return false
     }
-    await save({ notifyServer: url })
+    if (!await save({ notifyServer: url })) return false
     changed()
+    return true
   }
   return (
     <Row
       label="ntfy server"
       hint="For everyone on this broadcastr server. Leave blank for the free public one. If you run ntfy yourself, put its address here."
     >
-      <input
-        value={v}
-        placeholder="https://ntfy.sh"
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => void done()}
-        spellCheck={false}
-        aria-label="ntfy server"
-      />
+      <TextInput value={s.notifyServer} placeholder="https://ntfy.sh" inputMode="url" onSave={done} />
     </Row>
   )
 }
@@ -81,8 +77,13 @@ export function NotifyPanel () {
     setBusy(false)
     load()
   }
+  const renew = async () => {
+    const question = 'Make a new topic? Your phone hears nothing more until you enter the new one in the ntfy app.'
+    if (await ask(question, 'Make a new one', 'danger')) await save({ renew: true })
+  }
   const copy = async () => {
-    toast(await copyText(s.topic!) ? 'Copied' : "Couldn't copy it. Select it and copy it by hand.")
+    if (await copyText(s.topic!)) toast('Topic copied.')
+    else toast('Could not copy. Select it and copy it by hand.', 'error')
   }
   const host = s.server.replace(/^https?:\/\//, '')
   const app = (url: string, name: string) =>
@@ -136,7 +137,7 @@ export function NotifyPanel () {
               </button>
               <button
                 className="btn ghost"
-                onClick={() => void save({ renew: true })}
+                onClick={() => void renew()}
                 title="Use this if someone else has seen the topic. The old one stops working."
               >
                 New topic

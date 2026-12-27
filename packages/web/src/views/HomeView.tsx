@@ -8,11 +8,11 @@ import { isFavouriteGame } from '@broadcastr/core/sports/teams'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PICKS, type ContinueItem } from '@broadcastr/core/prefs'
 import type { Channel, Movie, Schedule, Series } from '@broadcastr/core/types'
-import { dayLabel } from '@broadcastr/core/lib/util'
+import { dayLabel, errMsg } from '@broadcastr/core/lib/util'
 import { rowIdFor } from '@broadcastr/core/lib/variants'
 import { navigate } from '../app/nav'
 import { useChannelPlaying } from '../app/playing'
-import { useApp, useSettings, type View } from '../app/state'
+import { bump, useApp, useSettings, type View } from '../app/state'
 import { backend } from '../backend'
 import { channelsFor, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useEpgVersion, useNow } from '../lib/hooks'
@@ -21,6 +21,7 @@ import { listIs } from '../player/listGroup'
 import { usePlayer } from '../player/state'
 import { streamsOf } from '../player/streams'
 import { ContinueShelf } from '../ui/ContinueRow'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { HomeSkeleton } from '../ui/Skeleton'
 import { BookedCard, ChannelCard, FreshCard, GameTile, TitleCard } from './home/cards'
@@ -33,16 +34,31 @@ const MOST_BOOKED = 12
 /** How long the rows below today's games wait for the games to be known (ms) */
 const GAMES_WAIT = 4000
 
+/** The rows that could not be had, and why: with nothing at all to show, that is said and not that there is nothing */
+const missed = new Map<string, string>()
+
 /** Its answer, or nothing when it can't be had: one row missing is no reason to hold back the others */
-const orNone = <T,>(ask: Promise<T[]>) => ask.catch(() => [] as T[])
+const orNone = <T,>(row: string, ask: Promise<T[]>) => ask.then(
+  (list) => { missed.delete(row); return list },
+  (e) => { missed.set(row, errMsg(e)); return [] as T[] }
+)
+
+/** The movies and the shows of one of the server's own groups, asked for together */
+async function both (row: string, group: string) {
+  const [movies, shows] = await Promise.all([
+    orNone(row + ' movies', vodFor('movie', group) as Promise<Movie[]>),
+    orNone(row + ' shows', vodFor('series', group) as Promise<Series[]>),
+  ])
+  return { movies, shows }
+}
 
 interface Yours { favorites: boolean, list: Channel[] }
 /** Your favorites; without any, the channels you watched last */
 async function yourChannels (): Promise<Yours> {
-  const favorites = await orNone(channelsFor('fav'))
+  const favorites = await orNone('fav', channelsFor('fav'))
   const yours = favorites.length
     ? { favorites: true, list: favorites }
-    : { favorites: false, list: await orNone(channelsFor('recent')) }
+    : { favorites: false, list: await orNone('recent', channelsFor('recent')) }
   // (what plays from this row remembers the group it is: "Now playing" comes back to it)
   listIs(yours.list, yours.favorites ? 'fav' : 'recent')
   return yours
@@ -50,7 +66,7 @@ async function yourChannels (): Promise<Yours> {
 
 /** Reminders and recordings still to come, the next one first */
 async function comingUp () {
-  const all = await orNone(backend.schedules())
+  const all = await orNone('booked', backend.schedules())
   return all
     // (one from the archive has been shown already: it is saved when there is a moment for it)
     .filter((s) => !s.archive && (s.status === 'pending' || s.status === 'active'))
@@ -60,12 +76,14 @@ async function comingUp () {
 
 export function HomeView () {
   const watched = useDataVersion('progress', 'movies', 'series')
-  const [unfinished] = useAsync<ContinueItem[] | null>(() => orNone(backend.continueItems()), [watched], null)
+  const [unfinished] = useAsync<ContinueItem[] | null>(
+    () => orNone('continue', backend.continueItems()), [watched], null
+  )
   const lists = useDataVersion('channels', 'sources', 'favorites', 'epg', 'pins', 'chanPrefs', 'plays')
   const [yours] = useAsync<Yours | null>(yourChannels, [lists], null)
   const shows = useDataVersion('series', 'sources', 'favorites', 'matches')
   const [fresh] = useAsync<Series[] | null>(
-    () => orNone(vodFor('series', 'new') as Promise<Series[]>),
+    () => orNone('fresh', vodFor('series', 'new') as Promise<Series[]>),
     [shows],
     null
   )
@@ -76,25 +94,19 @@ export function HomeView () {
   const titles = useDataVersion('movies', 'series', 'sources', 'matches', 'picks')
   const [picks] = useAsync<{ movies: Movie[], shows: Series[] } | null>(
     async () => (wanted
-      ? {
-        movies: await orNone(vodFor('movie', PICKS) as Promise<Movie[]>),
-        shows: await orNone(vodFor('series', PICKS) as Promise<Series[]>),
-      }
+      ? both('picked', PICKS)
       : { movies: [], shows: [] }),
     [wanted, titles],
     null
   )
   // The profile's own: the channels it usually has on at about this time, and more like what it watched
-  const [usual] = useAsync<Channel[] | null>(() => orNone(channelsFor('usual')), [lists], null)
+  const [usual] = useAsync<Channel[] | null>(() => orNone('usual', channelsFor('usual')), [lists], null)
   const [forYou] = useAsync<Awaited<ReturnType<typeof backend.forYou>> | null>(
-    () => orNone(backend.forYou()), [titles, watched], null
+    () => orNone('for you', backend.forYou()), [titles, watched], null
   )
   // … and what was added last, of either kind
   const [added] = useAsync<{ movies: Movie[], shows: Series[] } | null>(
-    async () => ({
-      movies: await orNone(vodFor('movie', 'recent') as Promise<Movie[]>),
-      shows: await orNone(vodFor('series', 'recent') as Promise<Series[]>),
-    }),
+    () => both('new', 'recent'),
     [titles],
     null
   )
@@ -114,7 +126,12 @@ export function HomeView () {
   }
   const any = unfinished.length || yours.list.length || fresh.length || booked.length || games.length
     || picks.movies.length || picks.shows.length || added.movies.length || added.shows.length
-  if (!any) return <Nothing />
+  if (!any) {
+    const [why] = missed.values()
+    return why
+      ? <div className="page home" data-nav-default><Failed failed={{ why, again: askAgain }} what="Home" /></div>
+      : <Nothing />
+  }
   // What is usually on, unless that is the same few channels the next row has anyway
   const mine = new Set(yours.list.map((c) => c.id))
   const habit = usual.length >= 2 && usual.some((c) => !mine.has(c.id)) ? usual : []
@@ -128,7 +145,7 @@ export function HomeView () {
     <div className="page home" data-nav-default data-nav-lines>
       <Hello />
       {first ? <ResumeHero it={first} />
-        : top && after && <Featured kind={top === picks.movies[0] ? 'movie' : 'series'} title={top} />}
+        : top && <Featured kind={top === picks.movies[0] ? 'movie' : 'series'} title={top} stop />}
       <ContinueShelf items={rest} />
       {habit.length > 0 && (
         <Shelf title="Usually on about now" name="usual" count={habit.length} to="live">
@@ -183,12 +200,16 @@ export function HomeView () {
   )
 }
 
+/** Every row is asked for anew */
+const askAgain = () => bump(['progress', 'channels', 'series', 'movies', 'schedules'])
+
 /** Whose Home it is, and what day */
 function Hello () {
   const name = useApp((s) => s.user?.name)
   const now = useNow(60_000)
   const hour = new Date(now).getHours()
-  const part = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  // ("Good night" is what is said on leaving)
+  const part = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening'
   const day = new Date(now).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
   return (
     <header className="home-hello">
@@ -266,7 +287,7 @@ function Nothing () {
       <div className="empty-card">
         <Icon name="home" size={36} />
         <p>
-          This page fills itself: what you are in the middle of, the channels you mark as favorites and what is
+          This page fills itself: what you are in the middle of, the channels you mark as favourites and what is
           on them, new episodes of your shows, and what you set to record.
         </p>
         <div className="row center">

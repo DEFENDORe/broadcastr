@@ -6,6 +6,7 @@ import type { ServerSettings } from '../config'
 import { ff } from './ffmpeg'
 import { chipCanRead, chipToEncoder, offChip, readOnChip, resizeOnChip, type Video } from './chip'
 import { HW_ENCODER, hwPossible } from './hardware'
+import { isDolby5 } from './vodInfo'
 
 export const PROFILES: Record<string, { height: number, vbit: string, maxrate: string, abit: string }> = {
   '1080p': { height: 1080, vbit: '6M', maxrate: '8M', abit: '192k' },
@@ -125,7 +126,13 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
    */
   burn?: number
 } = {}): VideoArgs {
-  const tm = toneMapFilter(opts.hdr)
+  // Dolby Vision with no ordinary picture underneath: only this filter knows how its colours are written. (It has to
+  // be told what they come out as, like the others: such a film mostly says nothing of it.)
+  const five = isDolby5(opts.video) && ff().filters.has('tonemapx')
+  const tm = five
+    ? 'setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc,'
+      + 'tonemapx=tonemap=mobius:desat=0:t=bt709:m=bt709:p=bt709:r=tv:format=yuv420p'
+    : toneMapFilter(opts.hdr)
   // Making a picture SDR works on each pixel with floating point: affordable at 1080p, too slow at
   // 4K to keep up, so an HDR film converted at "original" size comes out at 1080p at most
   const prof = profile ? PROFILES[profile] : tm ? PROFILES['1080p'] : undefined
@@ -164,7 +171,7 @@ export function videoEncodeArgs (s: ServerSettings, profile: string | undefined,
     ]
     // VAAPI only takes pictures that are on the chip already
     const onChip = hw === 'vaapi' ? ['format=nv12', 'hwupload'] : []
-    if (skip < 1 && burn === undefined && chipCanRead(s, opts.video)) {
+    if (skip < 1 && burn === undefined && !five && chipCanRead(s, opts.video)) {
       // Making it SDR stays with the processor, so that it looks the same on every computer
       const vf = tm
         ? filters(resizeOnChip(hw, prof?.height, 'p010le'), offChip('p010le'), tm, ...onChip)

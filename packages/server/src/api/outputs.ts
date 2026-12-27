@@ -2,18 +2,19 @@
 //
 //   Xtream Codes API   xtream.ts   for IPTV apps
 //   HDHomeRun          hdhr.ts     for Plex, Jellyfin and Emby live TV/DVR
-//   M3U + XMLTV        lists.ts    /api/out/playlist.m3u?st=…, /api/out/guide.xml?st=…
+//   M3U + XMLTV        lists.ts    /get.php and /xmltv.php, as an Xtream provider has them
 //
 // This file has what they share: who is asking, the numbers items go by, and what may be offered.
 //
 // Every stream goes through broadcastr, so channels are shared (one provider connection per
 // channel, however many apps watch), Dolby/DTS sound is converted, and the apps never see the
 // provider's address or login. Each profile has its own app password; the HDHomeRun tuner (which
-// can't sign in) is off until an admin turns it on and picks whose channel list it shows.
+// can't sign in) is off until an admin turns it on, and has the server's whole lineup.
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
+import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { Movie, Series, User } from '@broadcastr/core/types'
 import type { App } from '../app'
@@ -30,6 +31,7 @@ import type { Tuners } from '../stream/tuners'
 import type { Vod } from '../stream/vod'
 import { clientName } from '../stream/vodInfo'
 import { HdHomeRun } from './hdhr'
+import { breathe } from './longAnswer'
 import { Lists } from './lists'
 import { XtreamApi } from './xtream'
 
@@ -53,27 +55,43 @@ export class Outputs {
   private xtream: XtreamApi
 
   constructor (private app: App, private s: OutputServices) {
-    this.lists = new Lists(s, this)
+    this.lists = new Lists(app, s, this)
     this.hdhr = new HdHomeRun(app, s, this)
     this.xtream = new XtreamApi(app, s, this)
-    for (const r of this.app.db.all<{ n: number, item_id: string }>('SELECT n, item_id FROM out_ids')) {
-      this.nums.set(r.item_id, r.n)
-      this.ids.set(r.n, r.item_id)
-    }
+    this.readNumbers()
+    app.onNumbersMoved = () => this.readNumbers()
+  }
+
+  /** The numbers there are: read at the start, and again when titles took theirs along to another id (carry.ts) */
+  private readNumbers () {
+    this.nums.clear()
+    this.ids.clear()
+    for (const r of this.app.db.all<{ n: number, item_id: string }>('SELECT n, item_id FROM out_ids')) this.keep(r)
+  }
+  private keep ({ n, item_id: id }: { n: number, item_id: string }) { this.nums.set(id, n); this.ids.set(n, id) }
+
+  /** Its number in the database, which gives it one if it has none */
+  private numbered (id: string) {
+    this.app.db.run('INSERT INTO out_ids (item_id) VALUES (?) ON CONFLICT (item_id) DO NOTHING', id)
+    return this.app.db.get<{ n: number, item_id: string }>('SELECT n, item_id FROM out_ids WHERE item_id = ?', id)!
   }
 
   num (id: string): number {
     const known = this.nums.get(id)
     if (known !== undefined) return known
-    this.app.db.run('INSERT OR IGNORE INTO out_ids (item_id) VALUES (?)', id)
-    const n = this.app.db.get<{ n: number }>('SELECT n FROM out_ids WHERE item_id = ?', id)!.n
-    this.nums.set(id, n); this.ids.set(n, id)
-    return n
+    const row = this.numbered(id)
+    this.keep(row)
+    return row.n
   }
-  /** Numbers for a whole list at once (one transaction) */
-  numberAll (ids: string[]) {
+  /** Numbers for a whole list, some thousand in a transaction: the first time there may be a hundred thousand */
+  async numberAll (ids: string[]) {
     const missing = ids.filter((id) => !this.nums.has(id))
-    if (missing.length) this.app.db.tx(() => { for (const id of missing) this.num(id) })
+    for (let i = 0; i < missing.length; i += 5000) {
+      if (i) await breathe()
+      // (known here once they are written: none is, if one of them can't be)
+      const rows = this.app.db.tx(() => missing.slice(i, i + 5000).map((id) => this.numbered(id)))
+      for (const r of rows) this.keep(r)
+    }
   }
   idOf (n: number) { return this.ids.get(n) }
 
@@ -95,10 +113,13 @@ export class Outputs {
   userFor (username: string | null, password: string | null): User | null {
     if (!username || !password) return null
     const want = username.toLowerCase()
+    const said = Buffer.from(password)
     for (const u of this.app.auth.users()) {
       if (this.appUsername(u) !== want && u.id !== username) continue
       const pw = this.app.db.kvGet<string>(appPasswordKey(u.id))
-      if (pw && pw.length === password.length && timingSafeEqual(Buffer.from(pw), Buffer.from(password))) return u
+      // (compared as bytes: a letter with an accent is more than one, and only what is as long can be compared)
+      const right = Buffer.from(pw ?? '')
+      if (right.length && right.length === said.length && timingSafeEqual(right, said)) return u
     }
     return null
   }
@@ -107,8 +128,16 @@ export class Outputs {
    * Why one of the ways other apps use this server isn't to be had: an admin turned it off. Undefined: it is on.
    * (What plays from a playlist comes by the same addresses as for an app that signed in: `streams`.)
    */
-  off (what: 'xtream' | 'playlist' | 'guide' | 'streams'): HttpError | undefined {
+  off (what: 'xtream' | 'playlist' | 'guide' | 'streams', ctx?: Ctx): HttpError | undefined {
     const st = this.app.settings
+    // From outside the home only if an admin said so: these links carry a login, and are saved in other apps
+    if (ctx?.outside && !ctx.token && !st.outOutside) {
+      return new HttpError(
+        403,
+        'Other apps can only use this server at home. An admin can allow it from anywhere in Settings → Remote access.',
+        'off'
+      )
+    }
     const on = what === 'xtream' ? st.outXtream : what === 'playlist' ? st.outPlaylist : what === 'guide' ? st.outGuide
       : st.outXtream || st.outPlaylist
     if (on) return undefined
@@ -117,8 +146,11 @@ export class Outputs {
     return new HttpError(403, `${name} is turned off on this server. An admin can turn it on in Settings → Devices & apps.`, 'off')
   }
 
+  /** The port the server itself listens on (server.ts says which) */
+  mainPort = 0
+
   base (ctx: Ctx) {
-    const proto = ctx.req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'
+    const proto = ctx.secure ? 'https' : 'http'
     return `${proto}://${ctx.req.headers.host ?? 'localhost:' + (ctx.req.socket.localPort ?? 7700)}`
   }
 
@@ -126,6 +158,11 @@ export class Outputs {
 
   /** Handles the paths other apps expect at the server's root. Returns false for anything else. */
   handle (req: IncomingMessage, res: ServerResponse, url: URL): boolean {
+    // A channel's address without its first word ("/<user>/<password>/7.ts"): providers have it too, and some apps
+    // make it. From here on it is the long one, which the log knows to leave the login out of.
+    if (/^\/(?!(live|movie|series|timeshift|api)\/)[^/]+\/[^/]+\/\d+(\.ts)?$/.test(url.pathname)) {
+      url.pathname = '/live' + url.pathname
+    }
     const p = url.pathname
     const isXtream = p === '/player_api.php'
       || p === '/get.php'
@@ -182,32 +219,40 @@ export class Outputs {
       itemId: id,
       groupId: e?.seriesKey ?? id,
       title: sr ? displayTitle(sr.name) : fallback,
-      sub: e ? `S${e.season}E${e.episode} · ${e.title}` : undefined,
+      sub: e ? `${episodeLabel(e)} · ${e.title}` : undefined,
       image: sr?.poster,
     }
   }
 
   // ---------------------------------------------------------------- live streams for apps
 
-  /** A channel as one continuous MPEG-TS stream (shares the channel's tuner with everyone else) */
-  async liveStream (ctx: Ctx, channelId: string, user: User, client: string) {
+  /**
+   * A channel as one continuous MPEG-TS stream (shares the channel's tuner with everyone else). `hdhr`: for the
+   * HDHomeRun tuner, which is nobody's: `user` only answers for it, and it goes in no history.
+   */
+  async liveStream (ctx: Ctx, channelId: string, user: User, client: string, hdhr = false) {
     const ch = this.s.queries.channel(channelId)
     if (!ch) throw new HttpError(404, 'No such channel')
     if (this.app.isBlocked(user.id, ch.id)) {
       throw new HttpError(403, 'An admin stopped this channel. Try again in a minute.', 'stopped')
     }
     if (!ctx.device) { ctx.user = user; this.s.devices.follow(ctx) }
-    const label = `${user.name}: ${ch.name} (${client})`
+    const userName = hdhr ? 'HDHomeRun tuner' : user.name
+    const label = `${userName}: ${ch.name} (${client})`
     const name = clientName(ctx)
     client = name === 'browser' ? client : name
-    const open = () => this.s.tuners.open(ch, 'original', { label })
-    const started = await streamLive(
-      ctx.res,
-      open,
-      { userId: user.id, userName: user.name, client, device: ctx.device },
-      188 * 7000
-    )
-    if (started === null) return
+    const open = (signal: AbortSignal) => this.s.tuners.open(ch, 'original', { label, signal })
+    let started: number | null
+    try {
+      started = await streamLive(ctx.res, open, { userId: user.id, userName, client, device: ctx.device }, 188 * 7000)
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'connection_limit') throw e
+      // No stream to be had: "not now", in the way a tuner says it. (Answered here, as a full provider is no fault
+      // of the server's, to be logged as one each time an app asks again.)
+      if (hdhr) ctx.res.setHeader('x-hdhomerun-error', '805 All Tuners In Use')
+      return ctx.json({ error: (e as Error).message, code: 'connection_limit' }, 503)
+    }
+    if (started === null || hdhr) return
     // Outside apps keep no history of their own: count what they watched here
     const epg = ch.epgKey
       ? this.app.db.get<{ title: string }>(
@@ -235,8 +280,14 @@ export class Outputs {
 
   /** What to show in Settings → Devices & apps */
   info (ctx: Ctx, user: User) {
-    const base = this.base(ctx)
-    const lan = lanAddresses().map((ip) => `http://${ip}:${ctx.req.socket.localPort}`)
+    // (asked over the door for outside, the socket's port is that door's)
+    const lan = lanAddresses().map((ip) => `http://${ip}:${this.mainPort || ctx.req.socket.localPort}`)
+    const here = this.base(ctx)
+    // What only works at home is given with the home's address, also to a page opened by the outside one:
+    // the tuner always, other apps unless they are allowed from outside
+    const byDoor = (ctx.req.socket as { encrypted?: boolean }).encrypted === true
+    const home = (ctx.outside || byDoor) && lan[0] ? lan[0] : here
+    const base = this.app.settings.outOutside ? here : home
     // Listening only to this computer (the desktop app until "Let other devices connect" is on)?
     const { server } = ctx.req.socket as { server?: { address?: () => { address?: string } | string | null } }
     const addr = server?.address?.()
@@ -244,7 +295,7 @@ export class Outputs {
     const u = this.appUsername(user), pw = this.appPassword(user.id)
     const st = this.app.auth.streamToken(user.id)
     return {
-      server: base, lan, localOnly,
+      server: here, lan, localOnly,
       // (each way of being a source for other apps can be turned off)
       on: { xtream: !this.off('xtream'), playlist: !this.off('playlist'), guide: !this.off('guide') },
       xtream: { server: base, username: u, password: pw },
@@ -253,11 +304,9 @@ export class Outputs {
       legacyM3u: `${base}/api/playlist.m3u?st=${st}`,
       hdhr: {
         enabled: !!this.app.settings.hdhrEnabled,
-        address: `${base}/hdhr`,
-        guide: `${base}/hdhr/guide.xml`,
+        address: `${home}/hdhr`,
+        guide: `${home}/hdhr/guide.xml`,
         tuners: this.app.settings.hdhrTuners || 4,
-        userId: this.app.settings.hdhrUserId || '',
-        favoritesOnly: !!this.app.settings.hdhrFavoritesOnly,
         deviceId: this.hdhr.deviceId(),
       },
     }

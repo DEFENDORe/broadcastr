@@ -6,6 +6,7 @@
 import { bareTitle, hitOfTmdb, kindKey, nothingOn, type TmdbHit } from '@broadcastr/core/lib/genre'
 import type { OnTv } from '@broadcastr/core/lib/tmdb'
 import type { Meta } from './meta'
+import type { Viewer } from './queries'
 
 const DAY = 86400_000
 /** How long a title found is that title, and how long TMDB not knowing one is */
@@ -59,13 +60,16 @@ export class ProgrammesOnTv {
     return p
   }
 
-  /** `enabled`: the sources that are on, to say whether the title is among the movies and series here */
-  async about (title: string, minutes: number, region: string, enabled: Set<string>): Promise<OnTv | null> {
+  /** `enabled`: the sources that are on, to say whether the title is among the movies and series `viewer` has here */
+  async about (
+    title: string, minutes: number, region: string, enabled: Set<string>, viewer: Viewer
+  ): Promise<OnTv | null> {
     const which = await this.which(title, minutes)
     if (!which?.tmdbId || !which.kind) return null
     const d = await this.meta.byTmdb(which.kind, which.tmdbId, region)
     const name = d?.title || bareTitle(title)
-    const here = this.meta.inLibrary([{ tmdbId: which.tmdbId, kind: which.kind, title: name }], enabled)[which.tmdbId]
+    const asked = [{ tmdbId: which.tmdbId, kind: which.kind, title: name }]
+    const here = this.meta.inLibrary(asked, enabled, viewer)[which.tmdbId]
     return {
       tmdbId: which.tmdbId,
       kind: which.kind,

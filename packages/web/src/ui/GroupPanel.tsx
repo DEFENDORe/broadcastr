@@ -63,10 +63,12 @@ interface Props {
   soughtKey?: string | null
   /** The list is on its way: nothing is said of there being none */
   loading?: boolean
+  /** It couldn't be had, which the page itself says */
+  failed?: boolean
 }
 
 export const GroupPanel = memo(function GroupPanel (
-  { groups: all, selected, onSelect, title, open, onClose, sought = 0, soughtKey, loading }: Props
+  { groups: all, selected, onSelect, title, open, onClose, sought = 0, soughtKey, loading, failed }: Props
 ) {
   const groups = useMemo(() => listed(all), [all])
   const [q, setQ] = useState('')
@@ -244,7 +246,9 @@ export const GroupPanel = memo(function GroupPanel (
             )
           })}
         </div>
-        {!filtered.length && (loading ? <LinesSkeleton /> : <div className="muted pad">Nothing here yet.</div>)}
+        {!filtered.length && (loading ? <LinesSkeleton />
+          : failed && !groups.length ? null
+          : <div className="muted pad">Nothing here yet.</div>)}
       </div>
     </aside>
   )

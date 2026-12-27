@@ -37,6 +37,7 @@ const app = {
   log () {},
   changed () {},
   events: { send () {} },
+  onSettings () {},
 }
 /** A channel that is open and sends nothing, until whoever reads it gives up */
 const tuners = {

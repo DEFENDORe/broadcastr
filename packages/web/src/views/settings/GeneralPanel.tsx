@@ -9,11 +9,32 @@ import { useSticky } from '../../lib/hooks'
 import { useStore } from '../../lib/store'
 import { couchStore, chooseCouch, type CouchChoice } from '../../input/couch'
 import { bump, useSettings } from '../../app/state'
+import { chooseTheme, useThemeChoice, type ThemeChoice } from '../../app/theme'
 import { updateSettings } from '../../app/actions'
 import { lightStore, chooseLight, type LightChoice } from '../../lib/light'
 import { GuideLooks } from './GuideLooks'
 import { ThisApp } from './ThisApp'
 import { Row, Group, Toggle } from './parts'
+
+const THEMES: [ThemeChoice, string][] = [['auto', 'Match device'], ['dark', 'Dark'], ['light', 'Light']]
+
+function ThemeRow () {
+  const choice = useThemeChoice()
+  return (
+    <Row label="Theme" scope="device" hint={shell?.tv ? undefined : 'Match device: light or dark as the device itself is.'}>
+      <div className="seg small">
+        {/* (a TV's own setting is about its menus: there it is one of the two) */}
+        {THEMES.filter(([id]) => id !== 'auto' || !shell?.tv).map(([id, label]) => (
+          <button
+            key={id} aria-pressed={choice === id} className={choice === id ? 'on' : ''} onClick={() => chooseTheme(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </Row>
+  )
+}
 
 /** On a TV: how large everything is drawn (tv.html does the drawing and reads this choice) */
 function TvSize () {
@@ -56,6 +77,7 @@ function WebSizeRow () {
         <option value="smallest">Smallest</option>
         <option value="small">Small</option>
         <option value="auto">The browser’s own</option>
+        <option value="tv">As on a TV</option>
         <option value="large">Large</option>
         <option value="largest">Largest</option>
       </select>
@@ -141,16 +163,7 @@ export function GeneralSettings () {
   return (
     <>
       <Group title="Appearance">
-        <Row label="Theme">
-          <div className="seg small">
-            <button className={s.theme !== 'light' ? 'on' : ''} onClick={() => updateSettings({ theme: 'dark' })}>
-              Dark
-            </button>
-            <button className={s.theme === 'light' ? 'on' : ''} onClick={() => updateSettings({ theme: 'light' })}>
-              Light
-            </button>
-          </div>
-        </Row>
+        <ThemeRow />
         {tvScreen && !tvScreen.web && <TvSize />}
         {!shell?.tv && <CouchRow />}
         {hasWebSize() && <WebSizeRow />}

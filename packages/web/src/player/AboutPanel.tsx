@@ -2,11 +2,13 @@
 // on a channel that is one of TMDB's (SidePanel.tsx has the frame it shares with a game's numbers). The button for
 // it is only there when there is something to show. Nothing in it takes the focus: it is to be read.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { useEffect, useRef, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { CastMember } from '@broadcastr/core/lib/tmdb'
 import { backend } from '../backend'
 import { epg, findAt } from '../guide/epg'
+import { isTopScope } from '../input/spatial'
 import { useAsync, useEpgVersion, useNow } from '../lib/hooks'
 import { PadKey } from '../ui/ButtonHints'
 import { CloseX } from '../ui/CloseX'
@@ -74,7 +76,7 @@ export function usePlayingAbout (): About | null | undefined {
     return {
       key: (ep ?? title).id,
       title: details.title || title.name,
-      sub: ep ? [`S${ep.season} E${ep.episode}`, ep.title].filter(Boolean).join(' · ') : undefined,
+      sub: ep ? [`S${ep.season} E${numberOf(ep)}`, ep.title].filter(Boolean).join(' · ') : undefined,
       year: details.release?.slice(0, 4),
       vote: details.vote,
       certification: details.certification,
@@ -186,7 +188,7 @@ export function AboutDialog ({ about, close }: { about: About, close: () => void
     // Esc, B or a remote's Back closes it, and nothing behind it
     const k = (e: KeyboardEvent) => {
       const by = { ArrowUp: [0, -STEP], ArrowDown: [0, STEP], ArrowLeft: [-ALONG, 0], ArrowRight: [ALONG, 0] }[e.key]
-      if (e.key !== 'Escape' && !by) return
+      if ((e.key !== 'Escape' && !by) || !isTopScope(box.current)) return
       e.stopImmediatePropagation()
       e.preventDefault()
       if (!by) close()

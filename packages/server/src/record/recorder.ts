@@ -2,13 +2,16 @@
 // client closed, and a channel someone is watching is recorded over the same provider connection.
 
 import { createWriteStream, mkdirSync, rmSync, statSync, existsSync, type WriteStream } from 'node:fs'
-import { join, dirname, isAbsolute } from 'node:path'
+import { basename, join, dirname, isAbsolute } from 'node:path'
 import type { Channel, Recording } from '@broadcastr/core/types'
 import { uid } from '@broadcastr/core/lib/util'
 import type { App } from '../app'
+import { fitFor } from '../data/parental'
 import type { Tuners } from '../stream/tuners'
 import { BehindError, type Tuner } from '../stream/tuner'
 import { probe } from '../stream/probe'
+import { giveRoom } from '../stream/filmKept'
+import { diskSays, freeOn, sameDisk } from '../disk'
 import { HttpError } from '../http/router'
 
 /**
@@ -17,21 +20,27 @@ import { HttpError } from '../http/router'
  */
 type OnDone = (rec: Recording, o: { ok: boolean, byHand: boolean, final: boolean, deleted?: boolean }) => boolean
 
+/** `from`: somebody wanted it from this moment on, not from its programme's beginning. (Stored, for a restart.) */
+type Kept = Recording & { from?: number }
+
 interface Active {
-  rec: Recording
+  rec: Kept
   channel: Channel
   until: number
   ctrl: AbortController
   out: WriteStream
   timer: ReturnType<typeof setTimeout>
   tuner: Tuner | null
+  /** How far into the channel it has copied (bytes) */
+  at?: number
   onDone?: OnDone
   /** Somebody ended it: that it isn't all there is what they wanted */
   byHand?: boolean
   /** Someone chose this end: it isn't cut short for the recording after it */
   firm?: boolean
-  /** Set when the file could not be written (disk full, drive gone) */
+  /** Set when the file could not be written (disk full, drive gone), with the end it should have had */
   writeError?: string
+  meant?: number
   /** How much there was when last looked, and since when it has been the same; `told`: somebody knows */
   seen: { bytes: number, since: number, told?: boolean }
 }
@@ -64,6 +73,9 @@ const stamp = (t: number) => {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`
 }
+
+/** What a recording's file is called, without any folder: also what a download of it is called */
+export const fileName = (title: string, started: number) => `${safeName(title)} ${stamp(started)}.ts`
 
 /**
  * A recording's place in the recordings folder (`dir`): a name nothing there has yet. The same programme begun twice
@@ -116,15 +128,24 @@ export function minutesAsked (n: unknown): number | undefined {
 const MISSED = 60
 
 /** Seconds of the booked programme that aren't in its recording: it began late, broke off, or had gaps */
-function missingFrom (r: Recording): number | undefined {
+function missingFrom (r: Kept): number | undefined {
   const { programmeStart, programmeStop, started, ended, duration } = r
   if (!r.scheduleId || !programmeStart || !programmeStop || !ended) return undefined
-  const late = Math.max(0, started - programmeStart)
+  const late = Math.max(0, started - Math.max(programmeStart, r.from ?? 0))
   const early = Math.max(0, programmeStop - ended)
   const gaps = duration === undefined ? 0 : Math.max(0, ended - started - duration * 1000)
   const missing = Math.round(Math.min(programmeStop - programmeStart, late + early + gaps) / 1000)
   return missing > MISSED ? missing : undefined
 }
+
+/**
+ * With less than this free (bytes) on the disk that is recorded to, what is only kept for comfort goes: what was read
+ * of films, and all but the last seconds of the channels that are open. It is looked at every so often (ms).
+ */
+const TIGHT = 400e6
+const LOOK_AT_DISK = 2000
+/** Further behind its channel than this (bytes), a recording is still copying what was before it began */
+const CATCHING_UP = 4e6
 
 /**
  * Nothing coming in for this long is worth telling someone, while there may still be something to do about it
@@ -142,6 +163,53 @@ export class Recorder {
     for (const r of this.list().filter((x) => x.status === 'recording')) this.brokenOff(r)
     this.watch = setInterval(() => this.lookForQuiet(), QUIET / 4)
     this.watch.unref?.()
+    let was = this.dir
+    app.onSettings(() => {
+      const old = was
+      was = this.dir
+      if (old !== was) this.folderChanged(old)
+    })
+  }
+
+  /**
+   * Recordings go to another folder from now on. Those there are stay where they are, so each is told its whole
+   * path: a name in the new folder is nothing there, and deleting it left the file behind. (Moved over by hand
+   * before the setting was changed, they are found where they are now.)
+   */
+  private folderChanged (old: string) {
+    const stays = (r: Recording) =>
+      isAbsolute(r.file) || existsSync(join(this.dir, r.file)) ? undefined : join(old, r.file)
+    this.app.db.tx(() => {
+      for (const r of this.list()) {
+        const file = stays(r)
+        if (file) this.write({ ...r, file })
+      }
+    })
+    // (what is being written goes on in the old folder until it ends)
+    for (const { rec } of this.active.values()) rec.file = isAbsolute(rec.file) ? rec.file : join(old, rec.file)
+    this.app.changed(['recordings'])
+  }
+
+  private looked = 0
+  /** A recording goes before everything that is only kept for comfort: makes room for it while there is some */
+  private makeRoom () {
+    const now = performance.now()
+    if (now - this.looked < LOOK_AT_DISK) return
+    this.looked = now
+    const { tmp, buffers } = this.app.paths
+    if (freeOn(this.dir) >= TIGHT) return
+    if (sameDisk(this.dir, tmp)) giveRoom()
+    if (!sameDisk(this.dir, buffers)) return
+    let freed = 0
+    // (one that began further back still has to copy from its channel's buffer: that is left until it has)
+    const needed = [...this.active.values()].map((a) => a.tuner && a.tuner.total - (a.at ?? 0) > CATCHING_UP && a.tuner)
+    for (const t of this.tuners.all()) {
+      if (!needed.includes(t)) try { freed += t.buffer.shrink() } catch { /* the channel says so itself */ }
+    }
+    if (freed > 10e6) {
+      this.app.log('warn', `the disk is nearly full: rewinding is down to seconds, as a recording needs the room (${
+        Math.round(freed / 1e6)} MB)`)
+    }
   }
 
   private brokenOff (r: Recording) {
@@ -210,30 +278,50 @@ export class Recorder {
     })
   }
 
-  private save (r: Recording) {
+  private write (r: Recording) {
     this.app.db.run(
       'INSERT OR REPLACE INTO recordings (id, data, started, status) VALUES (?, ?, ?, ?)',
       r.id, JSON.stringify(r), r.started, r.status
     )
+  }
+  private save (r: Recording) {
+    this.write(r)
     this.app.changed(['recordings'])
+  }
+
+  /** Tells every page how a recording is doing, but a kids profile nothing of one from a category for adults */
+  private announce (r: Recording) {
+    const event = { type: 'recording', id: r.id, status: r.status, title: r.title } as const
+    if (fitFor({ kids: true }, r)) { this.app.events.send(event); return }
+    for (const u of this.app.auth.users()) if (fitFor(u, r)) this.app.events.send(event, u.id)
   }
 
   /** One that is finished already (saved from the provider's archive) */
   add (r: Recording) {
     this.save(r)
-    this.app.events.send({ type: 'recording', id: r.id, status: r.status, title: r.title })
+    this.announce(r)
     this.app.log('info', `saved from catch-up: ${r.title} (${Math.round(r.bytes / 1e6)} MB)`)
     this.app.phone?.tell(
-      { kind: 'recorded', title: r.title, text: `Saved from catch-up on ${r.channelName}. Ready to watch.` },
+      {
+        kind: 'recorded',
+        title: r.title,
+        text: `Saved from catch-up on ${r.channelName}. ${r.error ?? 'Ready to watch.'}`,
+      },
       r.userId
     )
   }
 
-  path (r: Recording) { return isAbsolute(r.file) ? r.file : join(this.dir, r.file) }
+  path (r: Recording) {
+    if (!isAbsolute(r.file)) return join(this.dir, r.file)
+    // (from a folder that was used before, and carried over to the one that is used now)
+    const here = join(this.dir, basename(dirname(r.file)), basename(r.file))
+    return !existsSync(r.file) && existsSync(here) ? here : r.file
+  }
 
   /**
    * Starts recording `channel` until `until`. `from` (wall clock) starts earlier when the tuner's
-   * buffer reaches back that far ("record from the start of the programme").
+   * buffer reaches back that far ("record from the start of the programme"). `asked`: from this moment on is
+   * what somebody wanted, so what of the programme was before it isn't missing.
    */
   async start (channel: Channel, o: {
     title: string
@@ -241,6 +329,7 @@ export class Recorder {
     desc?: string
     until: number
     from?: number
+    asked?: number
     userId?: string
     scheduleId?: string
     ruleId?: string
@@ -260,9 +349,10 @@ export class Recorder {
     } catch (e) {
       // Let go of the channel again: nothing is recording it (the tuner closes itself when unused)
       tuner.recordings.delete(id)
-      throw new HttpError(500, `Can't write to the recordings folder (${this.dir}): ${(e as Error).message}`)
+      this.app.log('error', `can't write to the recordings folder ${this.dir}: ${(e as Error).message}`)
+      throw new HttpError(507, `${diskSays(e) ?? "The recordings folder can't be used."} Nothing can be recorded now.`)
     }
-    const rec: Recording = {
+    const rec: Kept = {
       id,
       title: o.title,
       sub: o.sub,
@@ -281,6 +371,7 @@ export class Recorder {
       ruleId: o.ruleId,
       programmeStart: o.programmeStart,
       programmeStop: o.programmeStop,
+      ...(o.asked ? { from: o.asked } : {}),
     }
     const out = createWriteStream(file)
     const ctrl = new AbortController()
@@ -298,9 +389,14 @@ export class Recorder {
     }
     this.active.set(id, a)
     // Disk full, drive unplugged: stop now and say why, rather than "recording" an empty file to the end
-    out.on('error', (e) => { a.writeError = `Couldn't write the recording: ${e.message}`; this.stop(id) })
+    out.on('error', (e) => {
+      a.writeError = `${diskSays(e) ?? "The recording's file couldn't be written."} It was recorded up to there.`
+      a.meant = a.until
+      this.app.log('warn', `recording ${rec.title}: ${e.message}`)
+      this.stop(id)
+    })
     this.save(rec)
-    this.app.events.send({ type: 'recording', id, status: 'recording', title: o.title })
+    this.announce(rec)
     void this.pump(a, tuner.keyframeBefore(tuner.offsetAt(started)))
     this.app.log(
       'info',
@@ -314,10 +410,15 @@ export class Recorder {
     let tuner = a.tuner
     let pos = offset
     let failures = 0
+    a.at = pos
     while (!a.ctrl.signal.aborted && Date.now() < a.until) {
       try {
         if (!tuner || tuner.closed) {
-          tuner = await this.tuners.open(a.channel, 'original', { recording: true, label: `recording ${a.rec.title}` })
+          tuner = await this.tuners.open(a.channel, 'original', {
+            recording: true,
+            label: `recording ${a.rec.title}`,
+            signal: a.ctrl.signal,
+          })
           // (over while this waited for a stream: counted as recording, the channel would never be let go of)
           if (a.ctrl.signal.aborted) break
           tuner.recordings.add(a.rec.id)
@@ -326,7 +427,9 @@ export class Recorder {
         }
         for await (const chunk of tuner.readFrom(pos, a.ctrl.signal)) {
           pos += chunk.length
+          a.at = pos
           a.rec.bytes += chunk.length
+          this.makeRoom()
           if (!a.out.write(chunk)) await writable(a.out)
           if (a.writeError) break
           if (Date.now() >= a.until) break
@@ -339,8 +442,13 @@ export class Recorder {
       } catch (e) {
         if (e instanceof BehindError) { pos = e.behind; continue }
         if ((e as Error).name === 'AbortError') break
-        failures++
         a.rec.error = (e as Error).message
+        // No stream free at the moment: there may be one until the programme ends, so that is no failure
+        if ((e as { code?: string }).code === 'connection_limit') {
+          await new Promise((r) => setTimeout(r, 5000))
+          continue
+        }
+        failures++
         if (failures > 20) break
         await new Promise((r) => setTimeout(r, Math.min(15_000, 1000 * failures)))
       }
@@ -356,6 +464,23 @@ export class Recorder {
     clearTimeout(a.timer)
     a.timer = this.endAt(id, a.until)
     return a.until
+  }
+
+  /**
+   * The guide has its programme at other times now: it goes on until `until`, or for as long as it would have.
+   * (Never shorter: guides are not that exact, and a recording that is too long loses nothing.)
+   */
+  follow (id: string, p: { start: number, stop: number }, until: number) {
+    const a = this.active.get(id)
+    if (!a) return
+    if (until > a.until) {
+      a.until = until
+      clearTimeout(a.timer)
+      a.timer = this.endAt(id, until)
+    }
+    a.rec.programmeStart = p.start
+    a.rec.programmeStop = p.stop
+    this.save(a.rec)
   }
 
   /**
@@ -401,7 +526,8 @@ export class Recorder {
     const rec: Recording = {
       ...a.rec,
       status: ok ? 'done' : 'failed',
-      ended: Date.now(),
+      // (a computer that slept past the end wakes hours later: that isn't when it ended)
+      ended: Math.min(Date.now(), a.until),
       bytes,
       duration,
       error: a.writeError
@@ -410,8 +536,13 @@ export class Recorder {
           : (a.rec.error || 'Nothing was recorded (the channel sent no video).')),
     }
     if (ok && !a.byHand) rec.missing = missingFrom(rec)
+    // (whatever was recorded until the disk was full is only a part of it, booked or not)
+    if (ok && a.meant) {
+      const missing = Math.round((a.meant - rec.ended!) / 1000)
+      if (missing > MISSED) rec.missing = Math.max(missing, rec.missing ?? 0)
+    }
     this.save(rec)
-    this.app.events.send({ type: 'recording', id, status: rec.status, title: rec.title })
+    this.announce(rec)
     this.app.log('info', `recording ${rec.status}: ${rec.title} (${Math.round(bytes / 1e6)} MB)`)
     if (a.onDone?.(rec, { ok, byHand: !!a.byHand, final: !!a.writeError })) return
     if (ok && !a.writeError) {
@@ -440,15 +571,20 @@ export class Recorder {
     const r = this.get(id)
     if (!r) return
     this.app.db.run('DELETE FROM recordings WHERE id = ?', id)
+    // (and how far anybody had got with it)
+    this.app.db.run('DELETE FROM progress WHERE item_id = ?', id)
     // (two recordings could share a file once: it goes with the last of them)
     const shared = this.list().some((x) => x.file === r.file)
     if (!shared) try { rmSync(this.path(r), { force: true }) } catch { /* ignore */ }
-    this.app.changed(['recordings'])
+    this.app.changed(['recordings', 'progress'])
   }
 
   rename (id: string, title: string) {
     const r = this.get(id)
     if (r) this.save({ ...r, title })
+    // (one that is still being made is written down again when it ends)
+    const a = this.active.get(id)
+    if (a) a.rec.title = title
   }
 
   /** Size so far (in-progress recordings grow) */

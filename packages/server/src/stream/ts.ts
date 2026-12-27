@@ -11,7 +11,13 @@ export function findSync (buf: Uint8Array): number {
   return -1
 }
 
-export interface PmtStream { pid: number, type: number, codec: string }
+export interface PmtStream {
+  pid: number
+  type: number
+  codec: string
+  /** The language it says it is in (three letters), if any */
+  lang?: string
+}
 
 const CODEC_BY_TYPE: Record<number, string> = {
   0x01: 'mpeg1video',
@@ -80,6 +86,13 @@ export function parsePmt (buf: Uint8Array): PmtStream[] | null {
         const epid = ((buf[q + 1] & 0x1f) << 8) | buf[q + 2]
         const esLen = ((buf[q + 3] & 0x0f) << 8) | buf[q + 4]
         let codec = CODEC_BY_TYPE[type] ?? `0x${type.toString(16)}`
+        let lang: string | undefined
+        for (let d = q + 5; d + 5 <= Math.min(q + 5 + esLen, end); d += 2 + buf[d + 1]) {
+          if (buf[d] === 0x0a && buf[d + 1] >= 3) {
+            lang = String.fromCharCode(buf[d + 2], buf[d + 3], buf[d + 4]).toLowerCase()
+            break
+          }
+        }
         if (type === 0x06) {
           for (let d = q + 5; d + 2 <= q + 5 + esLen && d + 2 <= end;) {
             const tag = buf[d]; const dl = buf[d + 1]
@@ -103,7 +116,7 @@ export function parsePmt (buf: Uint8Array): PmtStream[] | null {
             d += 2 + dl
           }
         }
-        streams.push({ pid: epid, type, codec })
+        streams.push({ pid: epid, type, codec, ...(lang && { lang }) })
         q += 5 + esLen
       }
       return streams
@@ -117,6 +130,24 @@ export const isAudioCodec = (c: string) => AUDIO.has(c)
 /** Audio that Chrome, Firefox and Electron can't play from MPEG-TS (MP2 is common on DVB channels) */
 export const needsAudioFix = (c: string) =>
   c === 'ac3' || c === 'eac3' || c === 'dts' || c === 'pcm_bluray' || c === 'mp2'
+
+/** The kinds of sound the web player looks for in the table (AAC, MP2, Dolby Digital): it takes the first of them */
+const TAKEN = new Set([0x0f, 0x11, 0x03, 0x04, 0x81])
+
+/**
+ * Does the sound have to be converted for a browser? That there is AAC somewhere isn't enough: the player takes the
+ * first track it knows, and with Dolby before the AAC that was one no browser plays. Tracks it doesn't know (Dolby
+ * Digital Plus, DTS) it passes over, which is fine, unless what it takes instead is in another language: converting
+ * makes the first track of all of them.
+ */
+export function soundNeedsFix (streams: PmtStream[]): boolean {
+  const audio = streams.filter((s) => isAudioCodec(s.codec))
+  const taken = audio.find((s) => TAKEN.has(s.type) || s.codec === 'opus')
+  if (!taken) return audio.some((s) => needsAudioFix(s.codec))
+  if (needsAudioFix(taken.codec)) return true
+  const [first] = audio
+  return needsAudioFix(first.codec) && !!first.lang && !!taken.lang && first.lang !== taken.lang
+}
 
 /**
  * The presentation time (ms) of the first keyframe that begins in these packets: the frame a copy made from here

@@ -6,6 +6,7 @@ import {
   bareTitle, kindKey, kindOfTmdb, longEnough, nothingOn, type Kind, type TmdbHit,
 } from '@broadcastr/core/lib/genre'
 import { HOUR } from '@broadcastr/core/lib/util'
+import { setImmediate as soon } from 'node:timers/promises'
 import type { App } from '../app'
 import type { Meta } from './meta'
 
@@ -22,6 +23,10 @@ const KNOWN = 100 * DAY
 const UNKNOWN = 30 * DAY
 /** What was found shows in the guide this often: every page that has it open reads it again */
 const TELL_EVERY = 5 * MINUTE
+/** Programmes read at a time, titles gone through and programmes written at a time: the streams wait for each lot */
+const READ = 5000
+const TITLES = 200
+const WRITTEN = 500
 
 interface Kept { at: number, kind: Kind | null }
 interface Title { title: string, minutes: number, rows: { id: number, title: string, minutes: number }[] }
@@ -54,22 +59,32 @@ export class Kinds {
 
   close () { this.closed = true; clearTimeout(this.timer) }
 
-  /** What is on in the next days and has no kind, by title, the most frequent first */
-  private unknown (): [string, Title][] {
+  /**
+   * What is on in the next days and has no kind, by title, the most frequent first. A big guide is a million rows
+   * and more: a few thousand at a time, and everything else has its turn in between.
+   */
+  private async unknown (): Promise<[string, Title][]> {
     const now = Date.now()
     const titles = new Map<string, Title>()
     // (in the file's own order: through an index the rows come from all over it)
-    for (const r of this.app.db.all<{ id: number, title: string, start: number, stop: number }>(
-      'SELECT id, title, start, stop FROM programmes NOT INDEXED WHERE genre IS NULL AND stop > ? AND start < ?',
-      now, now + 3 * DAY
-    )) {
-      if (nothingOn(r.title)) continue
-      const key = kindKey(r.title)
-      if (key.length < 2) continue
-      const minutes = (r.stop - r.start) / MINUTE
-      const t = titles.get(key)
-      if (t) t.rows.push({ id: r.id, title: r.title, minutes })
-      else titles.set(key, { title: bareTitle(r.title), minutes, rows: [{ id: r.id, title: r.title, minutes }] })
+    for (let from = 0; !this.closed;) {
+      const next = this.app.db.get<{ id: number | null }>('SELECT MIN(id) AS id FROM programmes WHERE id >= ?', from)?.id
+      if (next == null) break
+      from = next + READ
+      for (const r of this.app.db.all<{ id: number, title: string, start: number, stop: number }>(
+        `SELECT id, title, start, stop FROM programmes
+         WHERE id >= ? AND id < ? AND genre IS NULL AND +stop > ? AND +start < ?`,
+        next, from, now, now + 3 * DAY
+      )) {
+        if (nothingOn(r.title)) continue
+        const key = kindKey(r.title)
+        if (key.length < 2) continue
+        const minutes = (r.stop - r.start) / MINUTE
+        const t = titles.get(key)
+        if (t) t.rows.push({ id: r.id, title: r.title, minutes })
+        else titles.set(key, { title: bareTitle(r.title), minutes, rows: [{ id: r.id, title: r.title, minutes }] })
+      }
+      await soon()
     }
     return [...titles].sort((a, b) => b[1].rows.length - a[1].rows.length)
   }
@@ -79,21 +94,26 @@ export class Kinds {
     let found: [Kind, Title][] = []
     let told = Date.now()
     let count = 0
-    const tell = () => {
+    const tell = async () => {
       told = Date.now()
-      if (!found.length || this.closed) return
-      // (a guide may have been read again meanwhile, and a number be another programme's by now)
-      const set = this.app.db.stmt('UPDATE programmes SET genre = ? WHERE id = ? AND title = ? AND genre IS NULL')
-      this.app.db.tx(() => {
-        for (const [kind, t] of found) {
-          for (const r of t.rows) if (longEnough(kind, r.minutes)) set.run(kind, r.id, r.title)
-        }
-      })
+      const rows = found.flatMap(([kind, t]) => t.rows.filter((r) => longEnough(kind, r.minutes))
+        .map((r) => ({ kind, id: r.id, title: r.title })))
       found = []
-      this.app.changed(['programmes'])
+      if (!rows.length) return
+      for (let i = 0; i < rows.length && !this.closed; i += WRITTEN) {
+        // (a guide may have been read again meanwhile, and a number be another programme's by now)
+        const set = this.app.db.stmt('UPDATE programmes SET genre = ? WHERE id = ? AND title = ? AND genre IS NULL')
+        this.app.db.tx(() => { for (const r of rows.slice(i, i + WRITTEN)) set.run(r.kind, r.id, r.title) })
+        await soon()
+      }
+      if (!this.closed) this.app.changed(['programmes'])
     }
+    let n = 0
     try {
-      for (const [key, t] of this.unknown()) {
+      for (const [key, t] of await this.unknown()) {
+        // (most of them were asked about on other days: what was kept is read without a pause otherwise)
+        if (++n % TITLES === 0) await soon()
+        if (this.closed) return
         const kept = this.meta.cacheGet<Kept>('kind:' + key)
         let kind = kept?.kind
         if (!kept || Date.now() - kept.at > (kept.kind ? KNOWN : UNKNOWN)) {
@@ -110,10 +130,10 @@ export class Kinds {
           await new Promise((done) => setTimeout(done, GAP))
         }
         if (kind) { found.push([kind, t]); count++ }
-        if (Date.now() - told > TELL_EVERY) tell()
+        if (Date.now() - told > TELL_EVERY) await tell()
       }
     } finally {
-      tell()
+      await tell()
       if (count && !this.closed) this.app.log('info', `TMDB said what ${count} titles in the guide are`)
     }
   }

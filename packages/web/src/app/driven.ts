@@ -15,7 +15,7 @@ import { enterPage } from '../input/spatial'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { itemSub } from '../player/about'
 import { reachNow, seekOnBar } from '../player/bar'
-import { leaveFull, player } from '../player/controller'
+import { closeVideo, leaveFull, player } from '../player/controller'
 import { itemId, itemTitle, playerStore, watching, type PlayItem } from '../player/state'
 import { partLabel } from '../player/SkipButton'
 import { skipNow, skipStore } from '../player/skips'
@@ -54,7 +54,7 @@ function control ({ what, by = 0, to = 0 }: RemoteCommand & { do: 'player' }) {
   switch (what) {
     case 'toggle': player.togglePlay(); break
     case 'play': case 'pause': player.run(what === 'play'); break
-    case 'stop': player.stop(); break
+    case 'stop': closeVideo(); break
     case 'skip': player.skip(by); break
     case 'seek': if (playerStore.get().live) seekOnBar(to); else player.goTo(to); break
     case 'volume': player.volumeStep(by > 0 ? 1 : -1); break
@@ -152,7 +152,7 @@ async function start (what: RemoteItem, at: number | undefined, by: string) {
 }
 
 /** The channels it was picked from, or else those of its group, so that channel up and down go on from here */
-async function lineup (item: PlayItem & { kind: 'live' }, group?: string) {
+export async function lineup (item: PlayItem & { kind: 'live' }, group?: string) {
   const has = (list: Channel[]) =>
     list.some((c) => sameChannel(c, item.channel))
   let key = group

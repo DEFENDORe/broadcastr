@@ -29,6 +29,7 @@ test('by another name, with something to fall back on, and with a see-through co
 test('what the player is asked about its width, the window is', () => {
   assert.equal(oldStyles('@container player (max-width:520px){a{b:c}}'), '@media (max-width:520px){a{b:c}}')
   assert.equal(oldStyles('@container (max-width:470px){a{b:c}}'), '@media (max-width:470px){a{b:c}}')
+  assert.equal(oldStyles('a{width:clamp(72px,16cqw,220px)}'), 'a{width:clamp(72px,16vw,220px)}')
 })
 
 test('something it does not know stops the build', () => {

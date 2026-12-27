@@ -1,6 +1,5 @@
 // Importing an XMLTV guide, and the guide made from the names of event channels.
 
-import { setTimeout as sleep } from 'node:timers/promises'
 import { eventOf } from '@broadcastr/core/lib/eventName'
 import { channelCountry } from '@broadcastr/core/lib/region'
 import { HOUR, MINUTE } from '@broadcastr/core/lib/util'
@@ -13,14 +12,17 @@ import { XmltvParser, type SimpleProgramme } from '@broadcastr/core/import/Xmltv
 import type { EpgSource } from '@broadcastr/core/types'
 import { openSource } from '../net/fetch'
 import type { Db } from '../db/sqlite'
-import { BATCH, type EpgReporter } from './shared'
-import { forgetProgrammes } from './forget'
+import { A_FEW, A_TURN, inTurns, type EpgReporter } from './shared'
+import { forgetProgrammes, forgetThese } from './forget'
+import { joiningWords } from './words'
 import { KnownKinds, shareKinds } from './kinds'
 
 /** How long programmes are kept once they are over: as far back as the TV guide goes */
 const PAST = 12 * HOUR
 /** How often it is told that there is more of a guide, while it is read (ms) */
 const TELL_EVERY = 5000
+/** Programmes are written once this many were read (each time as many as fit in a turn: A_TURN) */
+const AT_ONCE = 1000
 
 /**
  * Gives event channels a guide of their own, made from their names (core/src/lib/eventName.ts).
@@ -38,9 +40,17 @@ export function importEvents (db: Db) {
   const add = db.raw.prepare(
     "INSERT INTO programmes (epg_key, start, stop, title, genre, cat) VALUES (?, ?, ?, ?, ?, 'Event')"
   )
+  const drop = db.raw.prepare('DELETE FROM programmes WHERE id = ?')
+  // (most are what they were: those are left alone, as each one written holds everybody else up)
+  const same = (key: string, start: number, stop: number, title: string) => JSON.stringify([key, start, stop, title])
+  const had = new Map(db.all<{ id: number, epg_key: string, start: number, stop: number, title: string }>(
+    "SELECT id, epg_key, start, stop, title FROM programmes WHERE epg_key >= 'event|' AND epg_key < 'event}'"
+  ).map((r) => [same(r.epg_key, r.start, r.stop, r.title), r.id]))
+  const fresh = rows.filter((r) => !had.delete(same(...r)))
+  if (!fresh.length && !had.size) return
   db.tx(() => {
-    db.run("DELETE FROM programmes WHERE epg_key >= 'event|' AND epg_key < 'event}'")
-    for (const [key, start, stop, title] of rows) add.run(key, start, stop, title, genreOf(undefined, title) ?? null)
+    for (const id of had.values()) drop.run(id)
+    for (const [key, start, stop, title] of fresh) add.run(key, start, stop, title, genreOf(undefined, title) ?? null)
   })
 }
 
@@ -96,11 +106,7 @@ async function forgetPast (db: Db, keepFrom: number, keepSport: number) {
   ).iterate(keepFrom) as Iterable<Pick<ProgrammeRow, 'id' | 'title' | 'sub' | 'genre'>>) {
     if (!sportyProgramme(r.title, r.sub, r.genre)) gone.push(r.id)
   }
-  const drop = db.stmt('DELETE FROM programmes WHERE id = ?')
-  for (let i = 0; i < gone.length; i += BATCH) {
-    db.tx(() => { for (const id of gone.slice(i, i + BATCH)) drop.run(id) })
-    await sleep(15)
-  }
+  await forgetThese(db, gone)
 }
 
 /** By how much each of a guide's channels is off, in milliseconds, by its id in the guide */
@@ -112,7 +118,10 @@ function shiftsOf (db: Db, eid: string) {
   return out
 }
 
-export async function importXmltv (
+/** Reads a guide. The index of its words is put in order at the end, once for everything that comes and goes */
+export const importXmltv = (...of: Parameters<typeof readGuide>) => joiningWords(of[0], () => readGuide(...of))
+
+async function readGuide (
   db: Db,
   src: EpgSource & { filePath?: string },
   report: EpgReporter,
@@ -152,28 +161,39 @@ export async function importXmltv (
   const insChan = db.raw.prepare(
     'INSERT OR REPLACE INTO epg_channels (id, epg_source_id, names, display) VALUES (?, ?, ?, ?)'
   )
-  let batch: unknown[][] = []
+  const batch: unknown[][] = []
   let chanBatch: unknown[][] = []
   // A guide whose times are off is put right as it is read: all of it (`shift`), and one channel of it more
   const shifts = shiftsOf(db, eid)
   const whole = (Number(src.shift) || 0) * MINUTE
 
+  // Broken off, nothing more is written. (The parser goes on to its end after a fault and says that it is done, and
+  // what was still to be written then went in while the rest of it was being taken out.)
+  let broken = false
+
+  /** Writes some of what was read: as many as fit in a turn */
   const flush = () => {
-    const b = batch, c = chanBatch
-    batch = []; chanBatch = []
-    if (!b.length && !c.length) return
+    if (broken) { batch.length = chanBatch.length = 0; return }
+    const c = chanBatch
+    chanBatch = []
+    if (!batch.length && !c.length) return
+    let n = 0
     db.tx(() => {
-      if (b.length) lastOld ??= newestRow()
+      if (batch.length) lastOld ??= newestRow()
       for (const r of c) insChan.run(...(r as [string, string, string, string | null]))
-      for (const r of b) {
-        insProg.run(...(r as [string, number, number, string, string
+      const until = performance.now() + A_TURN
+      for (; n < batch.length && (n % A_FEW || performance.now() < until); n++) {
+        insProg.run(...(batch[n] as [string, number, number, string, string
           | null, string | null, number | null, string | null, string | null, string | null]))
       }
     })
+    batch.splice(0, n)
     // (not with every batch: whoever shows the guide or today's games reads them again each time)
     if (Date.now() - told < TELL_EVERY) return
     told = Date.now()
-    report.changed(['programmes', 'epg'])
+    // (that channels may have another guide now is only said of one that is new here: of one that is read again they
+    // have the last one meanwhile, and every list of channels was made again as often as this was said)
+    report.changed(src.lastSync ? ['programmes'] : ['programmes', 'epg'])
   }
 
   const decide = (id: string, names: string[]) => {
@@ -189,6 +209,7 @@ export async function importXmltv (
   // Broken off, what came of it goes again where there was a guide before: that one stays whole, and each further
   // try would leave another copy of the same programmes
   const undo = async (e: unknown) => {
+    broken = true
     const [from, to] = [eid + '|', eid + '|￿']
     const had = lastOld !== undefined
       && db.get('SELECT 1 FROM programmes WHERE epg_key >= ? AND epg_key < ? AND id <= ? LIMIT 1', from, to, lastOld)
@@ -199,7 +220,7 @@ export async function importXmltv (
     throw e
   }
 
-  await new Promise<void>((resolve, reject) => {
+  await joiningWords(db, (step) => new Promise<void>((resolve, reject) => {
     const parser = new XmltvParser(opened.stream, opened.size, true)
     parser.on('channel', (ch: { id: string, 'display-name': { value: string }[], icon?: { src?: string }[] }) => {
       const id = ch.id.toLowerCase()
@@ -242,8 +263,11 @@ export async function importXmltv (
         extra,
       ])
       count++
-      if (batch.length >= BATCH) flush()
     })
+    // Written between two pieces of the guide, with a pause after each time
+    parser.throttle = async () => {
+      while (batch.length >= AT_ONCE) { flush(); await step() }
+    }
     parser.on('progress', (p) =>
       report.progress({
         phase: 'Reading guide',
@@ -255,11 +279,11 @@ export async function importXmltv (
         reject(new Error('The guide came with nothing in it. What was there before is kept.'))
         return
       }
-      try { flush(); resolve() } catch (e) { reject(e) }
+      void (async () => { do { flush(); await step() } while (batch.length) })().then(resolve, reject)
     })
     parser.on('error', reject)
     parser.Parse().catch(reject)
-  }).catch(undo)
+  })).catch(undo)
 
   report.progress({ phase: 'Cleaning up guide' })
   const prefix = eid + '|'
@@ -269,16 +293,16 @@ export async function importXmltv (
     ? pastSport(db, prefix, upTo, now).filter((r) => r.stop <= (begins.get(r.epg_key) ?? 0))
     : []
   await forgetProgrammes(db, 'epg_key >= ? AND epg_key < ? AND id <= ?', prefix, prefix + '￿', upTo)
-  db.tx(() => {
-    for (const r of before) {
+  if (before.length) {
+    await joiningWords(db, (step) => inTurns(db, before, (r) => {
       insProg.run(r.epg_key, r.start, r.stop, r.title, r.descr, r.sub, r.is_new, r.genre, r.cat, r.extra)
-    }
-  })
+    }, step))
+  }
   const staleCh = db.all<{ id: string }>(
     'SELECT id FROM epg_channels WHERE epg_source_id = ?',
     eid
   ).filter((r) => !seenChannels.has(r.id.slice(prefix.length)))
-  if (staleCh.length) db.tx(() => { for (const r of staleCh) db.run('DELETE FROM epg_channels WHERE id = ?', r.id) })
+  await inTurns(db, staleCh, (r) => { db.run('DELETE FROM epg_channels WHERE id = ?', r.id) })
   await forgetPast(db, keepFrom, keepSport)
   importEvents(db)
   await shareKinds(db)

@@ -23,6 +23,7 @@ import { startSports } from './sports/store'
 import { followGuide } from './player/channelGuide'
 import { followStreams } from './player/streams'
 import { backend } from './backend'
+import { get } from './backend/http'
 import { installReminders } from './app/reminders'
 import { startLive } from './app/startLive'
 import { installTells } from './app/tells'
@@ -60,7 +61,6 @@ installLastChannel()
 
 followLayout()
 createRoot(document.getElementById('root')!).render(<Guarded what="app"><App /></Guarded>)
-preloadPlayers()
 
 let started = false
 const afterSignIn = () => {
@@ -69,11 +69,28 @@ const afterSignIn = () => {
   startSports()
   followGuide()
   followStreams()
-  preloadViews()
   void startLive()
+  whenShown(() => { preloadViews(); preloadPlayers() })
 }
 appStore.subscribe(afterSignIn)
-boot().then(afterSignIn)
+
+/** Once the page that is open has what it shows (6 s at most): the rest of the app is fetched after that */
+function whenShown (then: () => void, looks = 24) {
+  setTimeout(() => {
+    if (looks && document.querySelector('.skel-box, .boot')) whenShown(then, looks - 1)
+    else then()
+  }, 250)
+}
+
+/** With the server out of reach, the app goes on by itself once it answers again */
+async function start () {
+  await boot()
+  while (appStore.get().auth === 'offline') {
+    await new Promise((r) => setTimeout(r, 4000))
+    if (await get('/api/status').then(() => true, () => false)) await boot()
+  }
+}
+void start()
 
 // Installable app (PWA); the desktop app and localhost don't need the offline shell
 if (

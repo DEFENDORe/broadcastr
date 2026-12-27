@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import type { MediaProbe } from '@broadcastr/core/types'
 import type { FileChapter } from '@broadcastr/core/lib/skips'
 import { ff, redact } from './ffmpeg'
+import type { Dolby } from './vodInfo'
 
 interface AskOptions {
   userAgent?: string
@@ -106,6 +107,23 @@ export async function keyframeAt (input: string, t: number, opts: {
   return { at: at < 0.011 ? 0 : Math.round(at * 1000) / 1000, lead: bframes ? 0.131 : 0.002 }
 }
 
+/**
+ * Where in a file (bytes) the last picture to start on before `t` seconds is, and when that one is due. Undefined:
+ * the file doesn't say, or not soon.
+ */
+export async function placeOf (file: string, t: number): Promise<{ at: number, pos: number } | undefined> {
+  if (!ff().probeOk) return undefined
+  const said = await ask(
+    file,
+    ['-select_streams', 'v:0', '-show_entries', 'packet=pos,pts_time', '-read_intervals', `+${t.toFixed(3)}%+#1`],
+    { timeout: 5000 }
+  ).catch(() => undefined) as { packets?: { pos?: string, pts_time?: string }[] } | undefined
+  const [p] = said?.packets ?? []
+  const at = Number(p?.pts_time)
+  const pos = Number(p?.pos)
+  return p?.pts_time && Number.isFinite(at) && pos > 0 ? { at, pos } : undefined
+}
+
 const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text'])
 
 function parseProbe (j: any): MediaProbe {
@@ -122,6 +140,12 @@ function parseProbe (j: any): MediaProbe {
     bitrate: Number(j.format?.bit_rate) || undefined,
   }
   if (v) {
+    // Dolby Vision of the kind with no ordinary picture underneath (profile 5): its colours are written in a way of
+    // their own, and read like any other's they come out green and purple. Said of HEVC only, and of all of it:
+    // missing, it was looked at by a version that didn't ask.
+    const dolby: Dolby = v.codec_name !== 'hevc' ? {} : {
+      dolby5: !!v.side_data_list?.some((d: any) => /^DOVI/.test(d.side_data_type) && Number(d.dv_profile) === 5),
+    }
     p.video = {
       codec: v.codec_name ?? '',
       width: v.width,
@@ -133,6 +157,7 @@ function parseProbe (j: any): MediaProbe {
       hlg: v.color_transfer === 'arib-std-b67' || undefined,
       turned: !!v.side_data_list?.some((d: any) => d.side_data_type === 'Display Matrix'),
       interlaced: v.field_order === 'progressive' ? false : /^(tt|bb|tb|bt)$/.test(v.field_order) || undefined,
+      ...dolby,
     }
   }
   p.audio = streams.filter((s) => s.codec_type === 'audio').map((s) => ({

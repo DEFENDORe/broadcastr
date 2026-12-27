@@ -8,6 +8,7 @@ import { HttpError } from '../../http/router'
 import { Players } from '../../stream/players'
 import type { VodKind } from '../../stream/vod'
 import { archiveUrl, kindOf } from '../../stream/urls'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 import { endLane, liveHls } from './hls'
 import { archived, recorded, vodItem } from './items'
@@ -40,6 +41,12 @@ export function playbackRoutes (api: Api) {
       lane?: string
       turn?: number
     }>()
+    shaped(b, {
+      kind: 'text', id: 'text', caps: 'thing?', quality: 'text?', force: 'text?', start: 'number?', stop: 'number?',
+      from: 'number?', replaces: 'thing?', lane: 'text?',
+    })
+    if (b.caps) shaped(b.caps, { video: 'texts?', audio: 'texts?', containers: 'texts?' })
+    if (b.kind === 'catchup') shaped(b, { start: 'number', stop: 'number' })
     const u = me(ctx)
     // Switching channels: let go of the one this player was on first (on a one-connection account it's needed)
     const who = `${u.id}|${String(b.lane || randomBytes(6).toString('hex')).slice(0, 40)}`
@@ -48,11 +55,17 @@ export function playbackRoutes (api: Api) {
     if (b.replaces) s.tuners.leave(b.replaces.tuner, b.replaces.viewer, b.kind === 'live' ? b.id : undefined)
     // Whatever this player was streaming before ends now (it may need the provider connection)
     if (b.lane) endLane(s, u.id, b.lane)
-    if (b.id && app.isBlocked(u.id, b.id)) {
+    if (b.id && app.isBlocked(u.id, b.id, ctx.device)) {
       if (b.auto) throw new HttpError(403, 'An admin stopped this. Press play to start it again.', 'stopped')
-      app.unblock(u.id, b.id)
+      app.unblock(u.id, b.id, ctx.device)
     }
-    const caps = b.caps ?? DEFAULT_CAPS
+    // (what a player doesn't say of itself is as for the plainest one)
+    const caps = b.caps ? {
+      ...b.caps,
+      video: b.caps.video ?? DEFAULT_CAPS.video,
+      audio: b.caps.audio ?? DEFAULT_CAPS.audio,
+      containers: b.caps.containers ?? DEFAULT_CAPS.containers,
+    } : DEFAULT_CAPS
     const prefs = s.userdata.prefs(u.id)
     checkParental(ctx, b.kind, b.id)
     // Whoever keeps in step with this device is about to follow it: what they hold elsewhere is not in its way
@@ -99,6 +112,7 @@ export function playbackRoutes (api: Api) {
         burn: typeof b.burn === 'number' && b.burn >= 0 ? b.burn : undefined,
         gone: wish.signal,
         device: ctx.device,
+        user: u.id,
         // (subtitles are in the preferred language unless another was chosen for them)
         wishes: {
           audioLang: prefs.audioLang,
@@ -118,7 +132,8 @@ export function playbackRoutes (api: Api) {
       const hls = stream.replace('/api/proxy?', '/api/proxy/hls/index.m3u8?')
       const converted = b.force !== 'transcode' ? undefined : await s.vod.converted(
         archived(kept, url, (b.stop! - b.start!) / 1000), caps, true,
-        `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(kept.id)}&mode=transcode`
+        `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(kept.id)}&mode=transcode`,
+        ctx.device ?? u.id
       )
       plan = converted ? (caps.hls ? { type: 'hls', url: hls + '&mode=transcode' } : converted)
         : kindOf(url) === 'hls' ? { type: 'hls', url: s.vod.proxy.url(url, kept.sourceId) }
@@ -134,7 +149,8 @@ export function playbackRoutes (api: Api) {
       const stills = `/api/recordings/${rec.id}/still`
       const converted = await s.vod.converted(
         it, caps, b.force === 'transcode',
-        `${caps.hls ? hls : `/api/recordings/${rec.id}/stream`}?mode=transcode`
+        `${caps.hls ? hls : `/api/recordings/${rec.id}/stream`}?mode=transcode`,
+        ctx.device ?? u.id
       )
       plan = converted ? { ...converted, inProgress, stills } as PlayPlan : caps.hls
         ? {

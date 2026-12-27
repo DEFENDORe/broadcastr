@@ -16,6 +16,12 @@ const LEAD = new RegExp(`^\\s*(?:[|[(]\\s*${TAG}\\s*[|\\])]\\s*[-:|]?\\s*|${TAG}
 const LEAD_CODE = /^\s*[A-Z]{2,4}(?:[-/][A-Z0-9]{1,4})?\s+[-–]\s+/
 const stripLead = (n: string) => n.replace(LEAD_CODE, '').replace(LEAD, '')
 
+/**
+ * The year a title ends with, if it is one: a film from 2049 is called that ("Blade Runner 2049"). In brackets it is
+ * always when it was made.
+ */
+export const isPlainYear = (year: string | undefined) => !!year && Number(year) <= new Date().getFullYear() + 1
+
 export interface VodKey { title: string, year?: string }
 
 /** Normalised title (+ year when present) that copies of the same movie/show share. */
@@ -43,7 +49,8 @@ function computeKey (name: string, year?: string): VodKey {
       ' '
     )
     .replace(/[\s\-–|:]+$/, '')
-  const ym = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
+  const found = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
+  const ym = found && (found[1] || isPlainYear(found[2] ?? found[3])) ? found : null
   const y = year || ym?.[1] || ym?.[2] || ym?.[3]
   // The title is what comes before "(1994)"; anything after it is tags or actor names ("… (1994) JIM CARREY")
   if (ym) {
@@ -75,7 +82,8 @@ export function displayTitle (name: string): string {
       ' '
     )
     .replace(/\s+/g, ' ').replace(/[\s\-–|:]+$/, '').trim()
-    .replace(/\s-?\s*((?:19|20)\d{2})$/, ' ($1)') // bare trailing year → "(2024)"
+    // bare trailing year → "(2024)"
+    .replace(/\s-?\s*((?:19|20)\d{2})$/, (all, year) => isPlainYear(year) ? ` (${year})` : all)
   return t || name
 }
 

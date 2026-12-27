@@ -94,6 +94,7 @@ export function oldStyles (css) {
     for (let depth = 1; depth; end++) depth += out[end] === '(' ? 1 : out[end] === ')' ? -1 : 0
     out = out.slice(0, at) + mix(out.slice(at + 'color-mix('.length, end - 1), seeThrough) + out.slice(end)
   }
-  // By the window instead of by the player: the same on a phone or a TV, where the player is as wide as that
-  return out.replace(/@container\s*(?:[a-z][\w-]*\s*)?\(/gi, '@media (')
+  // By the window instead of by the player: the same on a phone or a TV, where the player is as wide as that.
+  // (Its hundredths of the player's width, cqw, likewise: a rule with one is left out whole)
+  return out.replace(/@container\s*(?:[a-z][\w-]*\s*)?\(/gi, '@media (').replace(/(\d)cqw\b/gi, '$1vw')
 }

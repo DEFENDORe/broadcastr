@@ -2,7 +2,6 @@
 // connect.
 
 import { useState } from 'react'
-import type { User } from '@broadcastr/core/types'
 import { useApp, useIsAdmin, toast } from '../../app/state'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { get, post } from '../../backend/http'
@@ -10,6 +9,7 @@ import { QrCode } from '../../ui/QrCode'
 import { Icon } from '../../ui/Icon'
 import { ask } from '../../ui/ask'
 import { copyText } from '../../lib/clipboard'
+import { errMsg } from '@broadcastr/core/lib/util'
 import { canUseFiles } from '../../shell/shell'
 import { Row, Group, Toggle, NumInput } from './parts'
 import { useServerSettings } from './ServerPanel'
@@ -19,6 +19,8 @@ interface OutInfo {
   lan: string[]
   /** Only this computer can connect right now */
   localOnly?: boolean
+  /** The address for away from home, while remote access works (Settings → Remote access) */
+  away?: string
   /** Which ways of using this server from other apps are turned on */
   on: { xtream: boolean, playlist: boolean, guide: boolean }
   xtream: { server: string, username: string, password: string }
@@ -29,11 +31,14 @@ interface OutInfo {
     address: string
     guide: string
     tuners: number
-    userId: string
-    favoritesOnly: boolean
     deviceId: string
+    /** How many channels it has (told to admins, while it is on) */
+    channels?: number
   }
 }
+
+/** Channels a tuner may have before Plex has trouble with it */
+const PLEX_MOST = 480
 
 async function copy (text: string, said: string) {
   if (await copyText(text)) toast(said)
@@ -48,6 +53,7 @@ function CopyField ({ label, value, secret }: { label: string, value: string, se
       <span className="copy-label">{label}</span>
       <input
         readOnly
+        aria-label={label}
         value={show ? value : '•'.repeat(Math.min(12, value.length))}
         onFocus={(e) => e.currentTarget.select()}
         spellCheck={false}
@@ -92,12 +98,14 @@ function CopyButton ({ text }: { text: string }) {
 
 export function DevicesPanel () {
   const isAdmin = useIsAdmin()
-  const v = useDataVersion('serverSettings')
+  const v = useDataVersion('serverSettings', 'remote')
   const [n, setN] = useState(0)
   const [info] = useAsync(() => get<OutInfo>('/api/out/info'), [v, n], null as OutInfo | null)
   const regenerate = async () => {
-    if (!await ask('Make a new app password? Apps using the old one will need the new one.', 'Make a new one')) return
-    await post('/api/out/password'); setN((x) => x + 1); toast('New app password made.')
+    if (!await ask('Make a new app password? Apps using the old one will need the new one.', 'Make a new one', 'danger')) return
+    try { await post('/api/out/password') } catch (e) { toast(errMsg(e), 'error'); return }
+    setN((x) => x + 1)
+    toast('New app password made.')
   }
   // When opened on this computer the address says "localhost": other devices need the network address
   const reachable = (u: string) =>
@@ -114,8 +122,8 @@ export function DevicesPanel () {
           <div className="notice warn">
             <Icon name="info" size={16} />
             <span>
-              Right now only this computer can open
-              broadcastr. {isAdmin
+              Right now no other device at home can open
+              broadcastr, only this computer. {isAdmin
                 ? <>Turn on <b>Let other devices connect</b> below, then use the address here.</>
                 : 'An admin can turn on other devices here.'}
             </span>
@@ -140,6 +148,24 @@ export function DevicesPanel () {
               : <code>{location.origin}</code>}
           </dd></dl>
         </div>
+        {info?.away && (
+          <div className="lan-box">
+            <div className="lan-qr">
+              <QrCode text={info.away} label="The address for away from home" />
+              <span className="muted small">Scan with a phone on mobile data</span>
+            </div>
+            <dl className="kv grow"><dt>Away from home</dt><dd>
+              <div className="lan-addr">
+                <code>{info.away}</code>
+                <CopyButton text={info.away} />
+              </div>
+              <span className="muted small">
+                Profiles need a password to be opened from out there.
+                {isAdmin ? ' It is set up in Settings → Remote access.' : ''}
+              </span>
+            </dd></dl>
+          </div>
+        )}
         {isAdmin && <AllowRemote />}
         <details className="help-details">
           <summary>A phone or tablet can't connect?</summary>
@@ -152,9 +178,8 @@ export function DevicesPanel () {
             </li>
             <li>
               On a Mac, check <b>System Settings → Network → Firewall → Options</b>
-              : Broadcastr must be set to allow incoming connections (while developing it's "Electron" for the
-              desktop app, or "node" with <code>npm run dev</code>
-              ). If macOS once asked and you clicked Deny, change it there.
+              : Broadcastr must be set to allow incoming connections. If macOS
+              once asked and you clicked Deny, change it there.
             </li>
             <li>
               On Windows, allow Broadcastr through Windows Defender Firewall
@@ -205,7 +230,7 @@ export function DevicesPanel () {
             include your app password, so keep them private.
           </p>
           {isAdmin && (
-            <Row label="M3U playlist" hint="Your channels, movies and shows as a list other players can open.">
+            <Row label="M3U playlist" hint="Your channels and movies as a list other players can open.">
               <OutToggle name="outPlaylist" label="M3U playlist" on={info.on.playlist} />
             </Row>
           )}
@@ -234,7 +259,7 @@ function OutToggle ({ name, label, on }: {
     <Toggle
       label={label}
       checked={on}
-      onChange={(v) => { void save({ [name]: v }); toast(`${label}: ${v ? 'on' : 'off'}.`) }}
+      onChange={async (v) => { if (await save({ [name]: v })) toast(`${label}: ${v ? 'on' : 'off'}.`) }}
     />
   )
 }
@@ -242,7 +267,6 @@ function OutToggle ({ name, label, on }: {
 /** Admin: the pretend HDHomeRun tuner for Plex / Jellyfin / Emby */
 function HdhrGroup ({ info, reachable }: { info: OutInfo, reachable: (u: string) => string }) {
   const { s, save } = useServerSettings()
-  const [users] = useAsync(() => get<User[]>('/api/users'), [], [] as User[])
   if (!s) return null
   const h = info.hdhr
   return (
@@ -251,41 +275,35 @@ function HdhrGroup ({ info, reachable }: { info: OutInfo, reachable: (u: string)
       right={<Toggle
         label="HDHomeRun tuner"
         checked={s.hdhrEnabled}
-        onChange={(v) => { void save({ hdhrEnabled: v }); toast(v ? 'The tuner is on.' : 'The tuner is off.') }}
+        onChange={async (v) => {
+          if (await save({ hdhrEnabled: v })) toast(v ? 'The tuner is on.' : 'The tuner is off.')
+        }}
       />}
     >
       <p className="muted">
         broadcastr can pretend to be an HDHomeRun network tuner, so Plex, Jellyfin and Emby can show your
-        channels in their Live TV and record them. A tuner can't sign in, so anyone on your network can use it
-        while it's on.
+        channels in their Live TV and record them. It has every channel of the server's lineup (Settings →
+        IPTV Manager), except what is locked. A tuner can't sign in, so anyone on your network can use it while
+        it's on.
       </p>
       {s.hdhrEnabled && (
         <>
-          <Row
-            label="Channels from"
-            hint="The tuner shows this profile's channels (its hidden channels and channel order apply)."
-          >
-            <select value={s.hdhrUserId || ''} onChange={(e) => save({ hdhrUserId: e.target.value })}>
-              <option value="">First admin</option>
-              {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </select>
-          </Row>
-          <Row
-            label="Only favourites"
-            hint="Plex lists every channel the tuner offers; this keeps it to that profile's favourites."
-          >
-            <Toggle
-              label="Only favourites"
-              checked={s.hdhrFavoritesOnly}
-              onChange={(v) => save({ hdhrFavoritesOnly: v })}
-            />
-          </Row>
           <Row
             label="Tuners"
             hint="How many channels Plex may record or play at once. Shared channels don't use extra provider connections."
           >
             <NumInput value={s.hdhrTuners} min={1} max={16} onChange={(v) => save({ hdhrTuners: v })} />
           </Row>
+          {(h.channels ?? 0) > PLEX_MOST && (
+            <div className="notice warn">
+              <Icon name="info" size={16} />
+              <span>
+                The tuner has {h.channels!.toLocaleString()} channels. Plex is known to have trouble setting up a
+                tuner with more than about {PLEX_MOST}. Leave out groups you don't watch in <b>Settings → IPTV
+                Manager → Groups</b>.
+              </span>
+            </div>
+          )}
           <CopyField label="Tuner address" value={reachable(h.address)} />
           <CopyField label="Guide (XMLTV)" value={reachable(h.guide)} />
           <ol className="steps small">
@@ -324,7 +342,8 @@ function AllowRemote () {
     <Row
       label="Let other devices connect"
       hint={<>
-        The server only listens to this computer until you turn this on. Each device signs in with a profile.
+        Lets phones, TVs and other computers on your home network open broadcastr. Each signs in with a profile.
+        {s.remote !== 'off' ? ' From outside your home it is Remote access that lets them in.' : ''}
         {s.allowRemote && openAdmin && (
           <> <span className="error-text">
             Your profile is an admin without a password, so it only opens on this computer. Set a password
@@ -335,11 +354,11 @@ function AllowRemote () {
       </>}
     >
       <Toggle
-        label="Allow other devices"
+        label="Let other devices connect"
         checked={s.allowRemote}
-        onChange={(v) => {
-          void save({ allowRemote: v })
-          toast(v ? 'Other devices can now connect.' : 'Only this computer can connect now.')
+        onChange={async (v) => {
+          if (!await save({ allowRemote: v })) return
+          toast(v ? 'Devices at home can now connect.' : 'Devices at home can no longer connect, only this computer.')
         }}
       />
     </Row>

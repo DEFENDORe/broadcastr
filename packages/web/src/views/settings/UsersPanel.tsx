@@ -1,18 +1,18 @@
 // Settings → Profiles (admin: who uses this server, kids profiles) and Settings → Profile (your own name and
 // password, and a backup file of your things).
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { User } from '@broadcastr/core/types'
 import { useApp, toast, bump, appStore } from '../../app/state'
 import { useAsync, useDataVersion } from '../../lib/hooks'
-import { get, post, patch, del } from '../../backend/http'
+import { ApiError, get, post, patch, del } from '../../backend/http'
 import { Icon } from '../../ui/Icon'
 import { ask } from '../../ui/ask'
 import { player } from '../../player/controller'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { canUseFiles } from '../../shell/shell'
 import { DataSettings } from './DataPanel'
-import { Row, Group, OnOff } from './parts'
+import { Row, Group, OnOff, TextInput } from './parts'
 import { CloseX } from '../../ui/CloseX'
 
 export function UsersPanel () {
@@ -35,8 +35,8 @@ export function UsersPanel () {
       </div>
       <p className="muted">
         Everyone gets their own favourites, resume positions, history, reminders and settings. Sources, the
-        library and recordings are shared. Profiles without a password can be picked by anyone who can reach
-        this server; give each one a password if the server is reachable from the internet.
+        library and recordings are shared. A profile without a password can be opened by anyone at home, and
+        doesn't open at all away from home.
       </p>
       <div className="rec-list">
         {users.map((u) => (
@@ -67,6 +67,62 @@ export function UsersPanel () {
   )
 }
 
+/**
+ * Your own password is only changed or taken away with the one there is now, or a phone left lying about would be
+ * enough to shut you out. Not on the server's own computer, which is where somebody goes who forgot it.
+ */
+function useCurrentPassword (hasPassword: boolean) {
+  const local = useApp((s) => s.server?.local === true)
+  const [value, setValue] = useState('')
+  const [problem, setProblem] = useState('')
+  // (the server has the last word on where this device is)
+  const [asked, setAsked] = useState(false)
+  return {
+    needed: hasPassword && (asked || !local),
+    value,
+    problem,
+    type: (v: string) => { setValue(v); setProblem('') },
+    clear: () => { setValue(''); setProblem(''); setAsked(false) },
+    /** Was it refused for that? Then it is said at the box, and nowhere else */
+    refused: (e: unknown) => {
+      if (!(e instanceof ApiError) || (e.code !== 'current_password' && e.status !== 429)) return false
+      setAsked(true)
+      setProblem(errMsg(e))
+      return true
+    },
+  }
+}
+
+function CurrentPassword ({ c }: { c: ReturnType<typeof useCurrentPassword> }) {
+  const admin = useApp((s) => s.user?.role === 'admin')
+  const box = useRef<HTMLInputElement>(null)
+  // (what has to be typed again is under the highlight)
+  useEffect(() => { if (c.problem) { box.current?.focus(); box.current?.select() } }, [c.problem])
+  return (
+    <label>
+      Current password
+      <input
+        ref={box}
+        type="password"
+        value={c.value}
+        onChange={(e) => c.type(e.target.value)}
+        autoComplete="current-password"
+        aria-invalid={!!c.problem}
+      />
+      {c.problem && <span className="error-text small" role="alert">{c.problem}</span>}
+      <small className="muted">
+        Forgotten it? {admin ? 'Another admin' : 'An admin'} can give you a new one in Settings → Profiles. On the
+        server's own computer you can change it here without the old one.
+      </small>
+    </label>
+  )
+}
+
+/** Said while a password is short, not a rule: at home, on a child's profile, a short one does */
+const ShortHint = ({ pw }: { pw: string }) => pw && pw.length < 8
+  ? <small className="muted">At least 8 characters, if it is also used away from home.</small>
+  : null
+
 function UserDialog ({ user, self, onClose }: {
   user: Partial<User> & { password?: string }
   self: boolean
@@ -76,6 +132,9 @@ function UserDialog ({ user, self, onClose }: {
   const [clearPw, setClearPw] = useState(false)
   // (a second press while it is saved was told that there is a profile of that name already: the first one's)
   const [busy, setBusy] = useState(false)
+  const current = useCurrentPassword(self && !!user.hasPassword)
+  // (only for a password: a name or a limit is changed without)
+  const asks = current.needed && (!!u.password || clearPw)
   const save = async () => {
     setBusy(true)
     try {
@@ -86,11 +145,12 @@ function UserDialog ({ user, self, onClose }: {
           role: u.role,
           ...kids,
           ...(u.password ? { password: u.password } : clearPw ? { password: null } : {}),
+          ...(asks ? { current: current.value } : {}),
         })
       } else await post('/api/users', { name: u.name, role: u.role, ...kids, password: u.password || undefined })
       bump(['users'])
       onClose()
-    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
+    } catch (e) { if (!asks || !current.refused(e)) toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -114,7 +174,7 @@ function UserDialog ({ user, self, onClose }: {
               })}
           >
             <option value="user">Viewer: watches, records, sets reminders</option>
-            <option value="admin">Admin: also manages sources, library, users, server</option>
+            <option value="admin">Admin: also manages sources, the library, profiles and the server</option>
           </select>
         </label>
         <OnOff
@@ -143,6 +203,9 @@ function UserDialog ({ user, self, onClose }: {
                 onChange={(v) => setU({ ...u, allowUnrated: v })}
               />
             )}
+            {!!u.maxRating && !u.allowUnrated && (
+              <p className="hint small">Movies and Series may be nearly empty at first: few titles have a rating yet.</p>
+            )}
             <p className="muted small">
               Adult categories are always hidden. Ratings come from TMDB, Plex, Jellyfin or Emby; most IPTV
               movies and shows have none until someone opens them, so they stay hidden unless you allow
@@ -159,10 +222,12 @@ function UserDialog ({ user, self, onClose }: {
             placeholder={user.hasPassword ? 'Leave blank to keep it' : 'Optional'}
             autoComplete="new-password"
           />
+          <ShortHint pw={u.password} />
         </label>
         {user.hasPassword && (
           <OnOff label="Remove the password" checked={clearPw} onChange={setClearPw} />
         )}
+        {asks && <CurrentPassword c={current} />}
         <div className="row end">
           {user.id && !self && (
             <button
@@ -170,7 +235,7 @@ function UserDialog ({ user, self, onClose }: {
               onClick={async () => {
                 if (await ask(
                   `Remove ${user.name}? Their favourites, history and reminders are deleted.`,
-                  'Remove the profile'
+                  'Remove the profile', 'danger'
                 )) {
                   try {
                     await del(`/api/users/${user.id}`)
@@ -187,7 +252,13 @@ function UserDialog ({ user, self, onClose }: {
           )}
           <span className="grow" />
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={save} disabled={!u.name?.trim() || busy}>Save</button>
+          <button
+            className="btn"
+            onClick={save}
+            disabled={!u.name?.trim() || busy || (asks && !current.value)}
+          >
+            Save
+          </button>
         </div>
       </div>
     </div>
@@ -196,8 +267,8 @@ function UserDialog ({ user, self, onClose }: {
 
 // ---------------------------------------------------------------- my profile
 
-async function savePassword (password: string) {
-  await patch('/api/me', { password })
+async function savePassword (password: string, current?: string) {
+  await patch('/api/me', { password, current })
   // (the part of a stream's address that says who is asking changes with it)
   const me = await get<{ user: User, streamToken: string }>('/api/me')
   appStore.set({ user: me.user, streamToken: me.streamToken })
@@ -206,9 +277,9 @@ async function savePassword (password: string) {
 export function ProfilePanel () {
   const user = useApp((s) => s.user)
   const server = useApp((s) => s.server)
-  const owner = useApp((s) => s.owner)
   const [pw, setPw] = useState('')
-  const [name, setName] = useState(user?.name ?? '')
+  const [busy, setBusy] = useState(false)
+  const current = useCurrentPassword(!!user?.hasPassword)
   if (!user) return null
   // (the page starts again: nothing of this profile stays behind for the next, least of all what is playing)
   const leave = async () => {
@@ -225,67 +296,77 @@ export function ProfilePanel () {
             <b>{user.name}</b>
             <div className="muted small">{user.role === 'admin' ? 'Admin' : 'Viewer'} on {location.host}</div>
           </div>
-          {(server?.users.length ?? 0) > 1 || owner
+          {(server?.users.length ?? 0) > 1
             ? (
               <button title="Go back to the profile picker" className="btn ghost" onClick={leave}>
                 Switch profile
               </button>
             )
             : null}
-          {!owner && (
-            <button
-              title="Sign this device out. Other devices stay signed in."
-              className="btn ghost"
-              onClick={leave}
-            >
-              Sign out
-            </button>
-          )}
         </div>
         <Row label="Name">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={async () => {
-              if (name.trim() && name !== user.name) {
-                try {
-                  const u = await patch('/api/me', { name })
-                  appStore.set({ user: u })
-                } catch (e) {
-                  toast(errMsg(e), 'error')
-                  setName(user.name)
-                }
+          <TextInput
+            value={user.name}
+            onSave={async (name) => {
+              if (!name) return false
+              try {
+                appStore.set({ user: await patch('/api/me', { name }) })
+                return true
+              } catch (e) {
+                toast(errMsg(e), 'error')
+                return false
               }
             }}
           />
         </Row>
         <Row
           label={user.hasPassword ? 'Change password' : 'Set a password'}
-          hint={user.hasPassword ? 'Leave blank to keep the current one.'
+          hint={user.hasPassword ? 'Other devices using this profile have to sign in again with the new one.'
             : user.role === 'admin' ? 'Without one, your profile only opens on the server\'s own computer.'
-            : 'Without one, anyone who can reach this server can pick your profile.'}
+            : 'Without one, anyone at home can open your profile, and it doesn\'t open away from home.'}
         >
-          <span className="row nowrap">
-            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" />
-            <button
-              className="btn small"
-              disabled={!pw}
-              onClick={async () => {
-                try {
-                  await savePassword(pw)
-                  setPw('')
-                  toast('Password saved. Other devices using this profile have to sign in again.')
-                } catch (e) {
-                  toast(errMsg(e), 'error')
-                }
-              }}
-            >
-              Save
-            </button>
-          </span>
+          <form
+            className="own-password"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!pw || busy || (current.needed && !current.value)) return
+              setBusy(true)
+              savePassword(pw, current.needed ? current.value : undefined).then(() => {
+                setPw('')
+                current.clear()
+                toast('Password saved. Other devices using this profile have to sign in again.')
+              }, (err) => { if (!current.refused(err)) toast(errMsg(err), 'error') }).then(() => setBusy(false))
+            }}
+          >
+            {/* (which profile it is, for a password manager) */}
+            <input type="text" name="username" value={user.name} autoComplete="username" readOnly hidden />
+            {current.needed && <CurrentPassword c={current} />}
+            <label>
+              {user.hasPassword ? 'New password' : 'Password'}
+              <input
+                type="password"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                autoComplete="new-password"
+              />
+              <ShortHint pw={pw} />
+            </label>
+            <button className="btn small" disabled={!pw || busy || (current.needed && !current.value)}>Save</button>
+          </form>
+        </Row>
+        {/* (last, and asked about: it was the first thing the highlight came to, and one OK signed a TV out) */}
+        <Row label="This device" hint="Your other devices stay signed in.">
+          <button
+            title="Sign this device out. Other devices stay signed in."
+            className="btn ghost"
+            onClick={async () => { if (await ask('Sign out on this device?', 'Sign out', 'danger')) await leave() }}
+          >
+            Sign out
+          </button>
         </Row>
       </Group>
-      {canUseFiles && <DataSettings />}
+      {/* (a file that puts settings back is no toy) */}
+      {canUseFiles && !user.kids && <DataSettings />}
     </>
   )
 }

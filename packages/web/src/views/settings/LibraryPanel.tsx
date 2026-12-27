@@ -7,18 +7,21 @@ import { useAsync, useDataVersion } from '../../lib/hooks'
 import { get, post, del } from '../../backend/http'
 import { Icon } from '../../ui/Icon'
 import { ask } from '../../ui/ask'
+import { Failed } from '../../ui/Failed'
 import { QrCode } from '../../ui/QrCode'
 import { canOpenLinks } from '../../shell/shell'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { FolderPicker, OnOff } from './parts'
 import { CloseX } from '../../ui/CloseX'
 
+const many = (n = 0, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
+
 type LibraryRow = Library & { scanning?: { phase: string, done: number, total: number }, watching?: boolean }
 
 export function LibraryPanel () {
   const v = useDataVersion('libraries', 'sources')
   const imports = useApp((s) => s.imports)
-  const [libs] = useAsync(
+  const [libs, , failed] = useAsync(
     () => get<LibraryRow[]>('/api/libraries'),
     [v, Object.keys(imports).join()],
     [] as LibraryRow[]
@@ -58,7 +61,10 @@ export function LibraryPanel () {
             Kodi-style <code>.nfo</code> files are used when present. Samples, trailers and extras are skipped.
           </p>
         </details>
-        {!libs.length && <div className="empty-card"><Icon name="folder" size={36} /><p>No libraries yet.</p></div>}
+        {failed && !libs.length && <Failed failed={failed} what="The libraries" />}
+        {!failed && !libs.length && (
+          <div className="empty-card"><Icon name="folder" size={36} /><p>No libraries yet.</p></div>
+        )}
         {libs.map((l) => {
           const imp = imports['lib:' + l.id]
           return (
@@ -71,7 +77,7 @@ export function LibraryPanel () {
                 <div className="muted small">
                   {l.kind === 'movies'
                     ? `${(l.counts?.movies ?? 0).toLocaleString()} movies`
-                    : `${(l.counts?.series ?? 0).toLocaleString()} shows · ${(l.counts?.episodes ?? 0).toLocaleString()} episodes`}
+                    : `${many(l.counts?.series, 'show')} · ${many(l.counts?.episodes, 'episode')}`}
                   {l.lastScan
                     ? ` · scanned ${new Date(l.lastScan).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
                     : ''}
@@ -130,7 +136,9 @@ const kindName = (t?: string) => SERVER_KINDS.find((k) => k.id === t)?.name ?? '
 function MediaServersPanel () {
   const v = useDataVersion('libraries', 'sources')
   const imports = useApp((s) => s.imports)
-  const [list] = useAsync(() => get<ServerRow[]>('/api/servers'), [v, Object.keys(imports).join()], [] as ServerRow[])
+  const [list, , failed] = useAsync(
+    () => get<ServerRow[]>('/api/servers'), [v, Object.keys(imports).join()], [] as ServerRow[]
+  )
   const [editing, setEditing] = useState<ServerDraft | null>(null)
   return (
     <section className="card-section">
@@ -150,7 +158,8 @@ function MediaServersPanel () {
         and details it already has. They play straight from your server, so they count as your own content:
         nothing touches your IPTV provider's connections.
       </p>
-      {!list.length && (
+      {failed && !list.length && <Failed failed={failed} what="The media servers" />}
+      {!failed && !list.length && (
         <div className="empty-card"><Icon name="server" size={36} /><p>No media servers connected.</p></div>
       )}
       {list.map((s) => {
@@ -161,7 +170,8 @@ function MediaServersPanel () {
               <div className="source-name"><span className="tag">{kindName(s.type)}</span> {s.name}</div>
               <div className="muted small">{s.url}{s.version ? ` · version ${s.version}` : ''}</div>
               <div className="muted small">
-                {`${(s.counts?.movies ?? 0).toLocaleString()} movies · ${(s.counts?.series ?? 0).toLocaleString()} shows · ${(s.counts?.episodes ?? 0).toLocaleString()} episodes`}
+                {many(s.counts?.movies, 'movie')} · {many(s.counts?.series, 'show')}
+                {' · '}{many(s.counts?.episodes, 'episode')}
                 {s.lastSync
                   ? ` · updated ${new Date(s.lastSync).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
                   : ''}
@@ -281,6 +291,7 @@ function MediaServerDialog ({ server, onClose }: { server: ServerDraft, onClose:
             {SERVER_KINDS.map((k) => (
               <button
                 key={k.id}
+                aria-pressed={s.type === k.id}
                 className={s.type === k.id ? 'on' : ''}
                 onClick={() => up({ type: k.id, token: undefined, username: undefined, password: undefined })}
               >
@@ -347,7 +358,10 @@ function MediaServerDialog ({ server, onClose }: { server: ServerDraft, onClose:
             <div className="two">
               <label>
                 User name
-                <input value={s.username ?? ''} onChange={(e) => up({ username: e.target.value })} autoComplete="off" />
+                <input
+                  value={s.username ?? ''} onChange={(e) => up({ username: e.target.value })} autoComplete="off"
+                  autoCapitalize="none"
+                />
               </label>
               <label>
                 Password
@@ -436,7 +450,7 @@ function MediaServerDialog ({ server, onClose }: { server: ServerDraft, onClose:
               onClick={async () => {
                 if (await ask(
                   `Disconnect "${server.name}"? Nothing on the media server is touched.`,
-                  'Disconnect it'
+                  'Disconnect it', 'danger'
                 )) {
                   await del(`/api/servers/${server.id}`)
                   bump(['libraries', 'sources', 'movies', 'series', 'groups'])
@@ -485,8 +499,18 @@ function LibraryDialog ({ lib, onClose }: { lib: Partial<Library>, onClose: () =
         <h2>{lib.id ? 'Edit library' : 'Add a library'}</h2>
         {!lib.id && (
           <div className="seg wide">
-            <button className={l.kind === 'movies' ? 'on' : ''} onClick={() => up({ kind: 'movies' })}>Movies</button>
-            <button className={l.kind === 'tv' ? 'on' : ''} onClick={() => up({ kind: 'tv' })}>TV shows</button>
+            <button
+              aria-pressed={l.kind === 'movies'} className={l.kind === 'movies' ? 'on' : ''}
+              onClick={() => up({ kind: 'movies' })}
+            >
+              Movies
+            </button>
+            <button
+              aria-pressed={l.kind === 'tv'} className={l.kind === 'tv' ? 'on' : ''}
+              onClick={() => up({ kind: 'tv' })}
+            >
+              TV shows
+            </button>
           </div>
         )}
         <label>
@@ -546,7 +570,7 @@ function LibraryDialog ({ lib, onClose }: { lib: Partial<Library>, onClose: () =
             <button
               className="btn danger"
               onClick={async () => {
-                if (await ask(`Remove the library "${lib.name}"? Your files are not touched.`, 'Remove it')) {
+                if (await ask(`Remove the library "${lib.name}"? Your files are not touched.`, 'Remove it', 'danger')) {
                   await del(`/api/libraries/${lib.id}`)
                   bump(['libraries', 'sources', 'movies', 'series'])
                   onClose()

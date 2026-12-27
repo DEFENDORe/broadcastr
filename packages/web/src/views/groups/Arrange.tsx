@@ -148,7 +148,7 @@ export function ArrangeDialog ({ list, name }: { list: string, name: string }) {
         <h2>Channels in {name}</h2>
         <p className="muted small">
           {list === 'fav'
-            ? 'The order your favorites are listed in, for this profile.'
+            ? 'The order your favourites are listed in, for this profile.'
             : 'The order they are listed in, for everybody and for other apps. A channel your provider adds later ' +
               'comes after those you placed.'}
           <span className="arr-hint"> Drag a line by its handle, or use its buttons.</span>

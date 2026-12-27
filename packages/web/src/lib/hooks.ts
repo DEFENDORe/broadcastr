@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, useRef, type Re
 import { epg } from '../guide/epg'
 import { appStore } from '../app/state'
 import { useStore } from './store'
+import { errMsg } from '@broadcastr/core/lib/util'
 
 /** Current time, updated every `ms` (shared clock per interval). */
 const clocks = new Map<number, { now: number, subs: Set<() => void>, timer?: ReturnType<typeof setInterval> }>()
@@ -44,18 +45,32 @@ export function useElementSize (ref: RefObject<HTMLElement | null>) {
   return size
 }
 
-/** Async data with cancellation; re-runs when deps change. Keeps previous data while loading. */
-export function useAsync<T> (fn: () => Promise<T>, deps: unknown[], initial: T): [T, boolean] {
-  const [state, setState] = useState<{ data: T, loading: boolean }>({ data: initial, loading: true })
+/** The last try came to nothing: why, in words, and asking again */
+export interface Failure { why: string, again: () => void }
+
+/**
+ * Async data with cancellation; re-runs when deps change. Keeps previous data while loading, and also when it
+ * fails: a page whose list may then be another one's looks at the third value, which is there until the next try.
+ */
+export function useAsync<T> (fn: () => Promise<T>, deps: unknown[], initial: T): [T, boolean, Failure | null] {
+  const [state, setState] = useState<{ data: T, loading: boolean, failed: Failure | null }>(
+    { data: initial, loading: true, failed: null }
+  )
+  const [tries, setTries] = useState(0)
   const seq = useRef(0)
   useEffect(() => {
     const id = ++seq.current
-    setState((s) => ({ ...s, loading: true }))
-    fn().then((data) => { if (id === seq.current) setState({ data, loading: false }) })
-      .catch((e) => { console.error(e); if (id === seq.current) setState((s) => ({ ...s, loading: false })) })
+    setState((s) => ({ ...s, loading: true, failed: null }))
+    fn().then((data) => { if (id === seq.current) setState({ data, loading: false, failed: null }) })
+      .catch((e) => {
+        console.error(e)
+        if (id !== seq.current) return
+        const failed = { why: errMsg(e), again: () => setTries((n) => n + 1) }
+        setState((s) => ({ ...s, loading: false, failed }))
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
-  return [state.data, state.loading]
+  }, [...deps, tries])
+  return [state.data, state.loading, state.failed]
 }
 
 export const useMediaQuery = (q: string) => useSyncExternalStore(

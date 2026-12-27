@@ -71,6 +71,7 @@ export function SportsSettings () {
         {LEAGUES.map((l) => (
           <button
             key={l.id}
+            aria-pressed={s.sportsLeagues.includes(l.id)}
             className={'fchip' + (s.sportsLeagues.includes(l.id) ? ' on' : '')}
             onClick={() => toggle(l.id)}
           >

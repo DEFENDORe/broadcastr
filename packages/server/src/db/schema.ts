@@ -225,6 +225,60 @@ const MIGRATIONS: string[] = [
   -- Of a channel's versions that have an archive: the one an admin chose to play what was shown from
   ALTER TABLE guide_channels ADD COLUMN archive INTEGER;
   `,
+  `
+  -- Who signed in and who tried to: the same again from an address within minutes is one line (times)
+  CREATE TABLE sign_ins (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    last INTEGER NOT NULL,
+    times INTEGER NOT NULL DEFAULT 1,
+    user_id TEXT,
+    ok INTEGER NOT NULL,
+    why TEXT,
+    ip TEXT NOT NULL,
+    outside INTEGER NOT NULL,
+    agent TEXT,
+    known INTEGER NOT NULL DEFAULT 0,
+    home_ip INTEGER
+  );
+  CREATE INDEX sign_ins_last ON sign_ins (last);
+  `,
+  `
+  -- A file may be in two libraries (a folder with films and shows, given to one of each): each knows it for itself.
+  -- 'names': by which reading of file names its title was made (READ_BY in library/names.ts); 0 is before that was kept
+  CREATE TABLE library_files_now (
+    library_id TEXT NOT NULL, path TEXT NOT NULL, item_id TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL,
+    mtime INTEGER NOT NULL, names INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (library_id, path)
+  );
+  INSERT INTO library_files_now (library_id, path, item_id, kind, size, mtime)
+    SELECT library_id, path, item_id, kind, size, mtime FROM library_files;
+  DROP TABLE library_files;
+  ALTER TABLE library_files_now RENAME TO library_files;
+  CREATE INDEX library_files_item ON library_files (item_id);
+  `,
+  `
+  -- What kinds of programme are on now, of every channel at once (the filter above the guide): read from this alone.
+  -- Through the index on when programmes end it was most of the table, seconds of it with a big guide, for every
+  -- page with the guide open. It takes the place of the one that only had sport, which nothing asks for any more.
+  CREATE INDEX programmes_kinds ON programmes (start, stop, epg_key, genre) WHERE genre IS NOT NULL;
+  DROP INDEX IF EXISTS programmes_sports;
+  `,
+  `
+  -- By which reading of file names a file's title was made (READ_BY in library/names.ts), beside the files and not
+  -- among their columns: 0.2.0 puts a backup back column by column, and could restore none with one it doesn't know.
+  -- A row of a file that is written anew is without it until that is said: 0.2.0, gone back to, reads names its way.
+  CREATE TABLE library_names (
+    library_id TEXT NOT NULL, path TEXT NOT NULL, read_by INTEGER NOT NULL, PRIMARY KEY (library_id, path)
+  );
+  INSERT INTO library_names (library_id, path, read_by) SELECT library_id, path, names FROM library_files WHERE names > 0;
+  ALTER TABLE library_files DROP COLUMN names;
+  CREATE TRIGGER library_files_anew AFTER INSERT ON library_files BEGIN
+    DELETE FROM library_names WHERE library_id = new.library_id AND path = new.path;
+  END;
+  CREATE TRIGGER library_files_gone AFTER DELETE ON library_files BEGIN
+    DELETE FROM library_names WHERE library_id = old.library_id AND path = old.path;
+  END;
+  `,
 ]
 
 /** The version a database has once every entry has run */
@@ -242,4 +296,8 @@ export function migrate (db: Db) {
   })
   if (!current) step(SCHEMA, FIRST)
   for (let v = Math.max(current, FIRST); v < SCHEMA_VERSION; v++) step(MIGRATIONS[v - FIRST], v + 1)
+  // (a copy from before that table was released made it without this one)
+  if (!db.all<{ name: string }>('PRAGMA table_info(sign_ins)').some((c) => c.name === 'home_ip')) {
+    db.exec('ALTER TABLE sign_ins ADD COLUMN home_ip INTEGER')
+  }
 }

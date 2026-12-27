@@ -3,18 +3,21 @@
 
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import { SystemStats } from './net/system'
-import { running as ffRunning, initFfmpeg, setFfLog } from './stream/ffmpeg'
+import { running as ffRunning, initFfmpeg, killAll, setFfLog } from './stream/ffmpeg'
 import { chipReads } from './stream/chip'
 import http from 'node:http'
 import dgram from 'node:dgram'
-import { existsSync, createReadStream, statSync, readFileSync } from 'node:fs'
-import { gzipSync } from 'node:zlib'
-import { join, normalize, resolve, extname, dirname } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { App, STOPPED, VERSION } from './app'
 import { DEFAULT_PORT, type ServerOptions, type ServerSettings } from './config'
-import { makeCtx, sendError, HttpError, setHttpErrorLog, pipeFile } from './http/router'
+import { makeCtx, sendError, HttpError, logFault, setHttpErrorLog } from './http/router'
+import { staticFiles } from './http/static'
+import { forOtherPlayer } from './http/auth'
+import { setTrustedProxies, setOwnDomain } from './http/whoAsks'
+import { Remote } from './remote/remote'
 import { Catalog } from './data/catalog'
 import { withoutLogin } from './data/mask'
 import { Parental } from './data/parental'
@@ -46,7 +49,8 @@ import { Images } from './http/images'
 import { Skips } from './stream/skips'
 import { Notifier } from './data/notify'
 import { Updates } from './data/updates'
-import { Devices } from './data/devices'
+import { Devices, agentName } from './data/devices'
+import { SignIns } from './data/signIns'
 import { PlayLog } from './data/playLog'
 import { Remotes } from './data/remotes'
 import { Backups } from './backup/backups'
@@ -71,21 +75,14 @@ export interface RunningServer {
 const DISCOVERY_PORT = 7709
 const DISCOVERY_HELLO = 'broadcastr?'
 
-const DATA_CSP = "default-src 'none'; sandbox"
+/** How long (ms) somebody who isn't signed in may take to send what they send: a sign-in, and nothing larger */
+const SEND_WITHIN = 15_000
+/** Of a recording as it is, or of catch-up, players ask for a piece at a time: still watched this long after one */
+const BETWEEN_PIECES = 15_000
+/** What is sent as it is, and is in neither the open channels nor the films (`activity`) */
+const AS_IT_IS = /^\/api\/(recordings\/[^/]+\/file|proxy)$/
 
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.woff2': 'font/woff2',
-}
+const DATA_CSP = "default-src 'none'; sandbox"
 
 const here = () => { try { return dirname(fileURLToPath(import.meta.url)) } catch { return process.cwd() } }
 
@@ -200,7 +197,11 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   }
   // (before any channel is made: they are shown without their provider's tag where that is asked for)
   setTidy(app.settings.tidyNames)
+  setTrustedProxies(app.settings.trustedProxies)
+  setOwnDomain(app.settings.remoteDomain)
   app.onSettings((s, before) => {
+    if (s.trustedProxies !== before.trustedProxies) setTrustedProxies(s.trustedProxies)
+    if (s.remoteDomain !== before.remoteDomain) setOwnDomain(s.remoteDomain)
     if (s.groupTags !== before.groupTags) app.changed(['groups'])
     // (how the lists are made is the server's, and every list is made of it)
     const lists = ['combineVariants', 'qualityPref', 'hideNoGuide'] as const
@@ -241,7 +242,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   app.limiter.onNote = (sourceId, what) => app.log('info', `${app.source(sourceId)?.name ?? 'the provider'} ${what}`)
   tuners.films = { watched: (sourceId) => vod.watched(sourceId), end: (w, why) => vod.endWatched(w, why) }
   tuners.freeQuiet = (except) => hls.endQuiet(6000, except)
-  vod.roomToConvert = () => tuners.roomToConvert()
+  vod.roomToConvert = (promised) => tuners.roomToConvert(promised)
+  vod.promiseOver = (promised) => tuners.conversionBegan(promised)
   const notifier = app.phone = new Notifier(app)
   const recorder = new Recorder(app, tuners)
   const archive = new ArchiveCopies(app, recorder)
@@ -252,6 +254,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     && !(userId && app.auth.user(userId)?.kids && ADULT.test(ch.group))
   vod.ahead.recordsSoon = (sourceId) => scheduler.recordsSoon(sourceId, Date.now())
   const library = new MediaLibrary(app, catalog)
+  // (a scan looks into files one at a time while the disk is wanted for something that plays)
+  library.busy = () => tuners.all().length > 0 || vod.sessions.size > 0 || recorder.activeAll().length > 0
   const servers = new MediaServers(app)
   vod.skipFinder = new Skips(app, servers)
   vod.mediaServers = servers
@@ -272,18 +276,19 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     meta.queueLibrary(sid, fresh)
   }
   const queueAllLibraries = () => { for (const l of library.list()) meta.queueLibrary('lib:' + l.id) }
-  setTimeout(queueAllLibraries, 20_000).unref?.()
+  const later = [setTimeout(queueAllLibraries, 20_000)]
   // What is too old to keep goes just before that, and once a day; what is gone of a library is asked for again
   const forgetOld = async () => {
     const gone = meta.forgetOld() + await images.forgetOld()
     if (gone) queueAllLibraries()
   }
-  setTimeout(() => void forgetOld(), 15_000).unref?.()
-  setInterval(() => void forgetOld(), 24 * 3600_000).unref?.()
+  later.push(setTimeout(() => void forgetOld(), 15_000), setInterval(() => void forgetOld(), 24 * 3600_000))
+  for (const t of later) t.unref()
   app.onSettings((st, before) => {
     if (tmdbOn(st) && (!tmdbOn(before) || tmdbKey(st) !== tmdbKey(before))) { queueAllLibraries(); kinds.soon() }
   })
   const devices = new Devices(app)
+  app.signIns = new SignIns(app, agentName)
   const playLog = new PlayLog(app)
   devices.watching = () => [
     ...tuners.onDevices(),
@@ -308,10 +313,11 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   backups.quiet = () => !tuners.all().length && !vod.sessions.size && !recorder.activeAll().length && !ffRunning.size
     && !Object.keys(catalog.imports).length && !library.scanning.size && !servers.syncing.size
   const updates = new Updates(app)
+  const remoteRef: { now?: Remote } = {}
   const router = routes(app, {
     catalog, queries, userdata, meta, onTv, sports, tuners, vod, recorder, scheduler, library, servers,
     images, outputs, parental, joins, looks, lineup, shifts, myGroups, hls, system, devices, playLog, remotes,
-    backups, notifier, updates, newEpisodes, forYou,
+    backups, notifier, updates, newEpisodes, forYou, remote: remoteRef,
   })
 
   const webDir = resolve(opts.webDir || defaultWebDir())
@@ -329,68 +335,46 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     }
   }
 
-  const serveStatic = (req: http.IncomingMessage, res: http.ServerResponse, pathname: string) => {
-    let decoded = pathname
-    try { decoded = decodeURIComponent(pathname) } catch { /* served as index.html below */ }
-    let file = normalize(join(webDir, decoded))
-    if (!file.startsWith(webDir)) {
-      res.writeHead(403)
-      res.end()
-      return
-    }
-    if (!existsSync(file) || statSync(file).isDirectory()) file = join(webDir, 'index.html')
-    if (!existsSync(file)) {
-      res.writeHead(503, { 'content-type': 'text/plain' })
-      res.end('broadcastr server is running, but the web client has not been built.')
-      return
-    }
-    const ext = extname(file)
-    const headers: Record<string, string | number> = {
-      'content-type': MIME[ext] || 'application/octet-stream',
-      'cache-control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=604800, immutable',
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'no-referrer',
-    }
-    // Text assets go out gzipped (compressed once, kept in memory)
-    if (
-      ['.js', '.css', '.html', '.svg', '.json', '.webmanifest'].includes(ext)
-      && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))
-    ) {
-      const st = statSync(file)
-      const key = `${file}:${st.mtimeMs}:${st.size}`
-      let z = zipped.get(key)
-      if (!z) {
-        z = gzipSync(readFileSync(file), { level: 6 })
-        zipped.set(key, z)
-        if (zipped.size > 300) zipped.delete(zipped.keys().next().value!)
-      }
-      res.writeHead(200, {
-        ...headers,
-        'content-encoding': 'gzip',
-        'content-length': z.length,
-        vary: 'accept-encoding',
-      })
-      res.end(req.method === 'HEAD' ? undefined : z)
-      return
-    }
-    res.writeHead(200, headers)
-    if (req.method === 'HEAD') { res.end(); return }
-    pipeFile(createReadStream(file), res)
-  }
-  const zipped = new Map<string, Buffer>()
+  const serveStatic = staticFiles(webDir)
 
-  const server = http.createServer((req, res) => {
+  const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
     // Nothing a request does may take the server down (a malformed address used to)
     handle(req, res).catch((e) => {
       const path = withoutLogin(req.url?.split('?')[0] ?? '')
-      app.log('error', `request failed: ${req.method} ${path}: ${e instanceof Error ? e.message : e}`)
+      logFault(`${req.method} ${path}`, e)
       try {
         if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' })
         res.end('Bad request')
       } catch { /* gone */ }
     })
-  })
+  }
+  const server = http.createServer(onRequest)
+  /** A request that is never finished would hold its connection for ever: there is no other limit (long uploads) */
+  const mustEnd = (req: http.IncomingMessage) => {
+    if (req.complete || !(req.headers['content-length'] || req.headers['transfer-encoding'])) return
+    const timer = setTimeout(() => { if (!req.complete) req.destroy() }, SEND_WITHIN)
+    timer.unref()
+    req.once('close', () => clearTimeout(timer))
+  }
+  /** Who is sent a recording or catch-up: how many requests they have open, and when the last one ended */
+  const sentAsIs = new Map<string, { open: number, ended: number }>()
+  const noteSent = (who: string, res: http.ServerResponse) => {
+    if (res.destroyed) return
+    const x = sentAsIs.get(who) ?? { open: 0, ended: 0 }
+    sentAsIs.set(who, x)
+    x.open++
+    res.once('close', () => { x.open--; x.ended = Date.now() })
+  }
+  const watchingAsIs = () => {
+    for (const [who, x] of sentAsIs) if (!x.open && Date.now() - x.ended > BETWEEN_PIECES) sentAsIs.delete(who)
+    return sentAsIs.size
+  }
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    if (!URL.canParse(req.url || '/', 'http://localhost')) {
+      res.writeHead(400, { 'content-type': 'text/plain', connection: 'close' })
+      res.end('Bad request')
+      return
+    }
     const url = new URL(req.url || '/', 'http://localhost')
     // Everything except the web client's own files is data, and much of it is passed on from
     // providers and guides. None of it may ever run as a page of this site (a provider answering
@@ -398,19 +382,31 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     // Players, <img> and fetch() are unaffected; only opening such an answer as a page is.
     res.setHeader('content-security-policy', DATA_CSP)
     res.setHeader('x-content-type-options', 'nosniff')
+    // Over our own https (remote access), a browser is told to never ask this name in the clear again
+    if ((req.socket as { encrypted?: boolean }).encrypted) {
+      res.setHeader('strict-transport-security', 'max-age=15552000')
+    }
     // Xtream Codes API, HDHomeRun and playlists for other apps
+    if (!url.pathname.startsWith('/api/')) mustEnd(req)
     if (!url.pathname.startsWith('/api/') && outputs.handle(req, res, url)) return
     if (!url.pathname.startsWith('/api/')) {
       res.removeHeader('content-security-policy')
-      if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname)
+      if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url)
       res.writeHead(405); res.end(); return
     }
     const ctx = makeCtx(req, res, url)
     try {
       const m = router.match(req.method || 'GET', url.pathname)
-      if (!m) throw new HttpError(404, 'Not found')
+      if (!m) {
+        mustEnd(req)
+        throw new HttpError(404, 'Not found')
+      }
       ctx.params = m.params
       app.auth.authenticate(ctx)
+      if (!ctx.user) mustEnd(req)
+      // (from outside, a link for another player opens no more than the playlist it came from would)
+      const off = ctx.outside && forOtherPlayer(ctx) ? outputs.off('streams', ctx) : undefined
+      if (off) throw off
       devices.follow(ctx)
       if (m.route.auth !== 'none' && !ctx.user) throw new HttpError(401, 'Please sign in.', 'auth')
       if (m.route.auth === 'admin' && ctx.user?.role !== 'admin') throw new HttpError(403, 'Only an admin can do that.')
@@ -419,13 +415,15 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
       if (origin && req.method !== 'GET' && req.method !== 'HEAD' && !sameSite(origin, req.headers.host)) {
         throw new HttpError(403, 'Cross-site request refused')
       }
+      if (AS_IT_IS.test(url.pathname)) noteSent(`${ctx.user?.id}:${ctx.device ?? ctx.ip}`, res)
       await m.route.handler(ctx)
     } catch (e) {
       sendError(ctx, e)
     }
   }
   server.keepAliveTimeout = 65_000
-  server.requestTimeout = 0 // long-lived streams
+  // (how long a request may take to arrive, an upload included; what is sent for hours isn't touched by it)
+  server.requestTimeout = 3600_000
 
   let host = opts.host ?? (app.settings.allowRemote ? '0.0.0.0' : '127.0.0.1')
   const port = opts.port ?? Number(process.env.BROADCASTR_PORT || DEFAULT_PORT)
@@ -483,6 +481,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   }
   discovery(host === '0.0.0.0')
   // HDHomeRun discovery while the tuner is on and other devices may connect
+  outputs.mainPort = actualPort
+  outputs.hdhr.begin().catch((e) => app.log('warn', `numbers for the tuner's channels: ${(e as Error).message}`))
   const hdhrDiscovery = () => outputs.hdhr.discovery(!!app.settings.hdhrEnabled && host === '0.0.0.0', actualPort)
   hdhrDiscovery()
   app.onSettings((st, before) => {
@@ -507,10 +507,16 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     })
   }
 
+  // Reachable from outside the home, if an admin turned that on
+  const remote = remoteRef.now = new Remote(app, { mainPort: actualPort, onRequest }).start()
+
   const close = async () => {
     app.log('info', STOPPED)
+    await remote.stop()
     process.off('uncaughtExceptionMonitor', unexpected)
     process.off('unhandledRejection', unexpected)
+    // (a server that starts again in this program would find the last one's database closed)
+    for (const t of later) clearTimeout(t)
     discovery(false)
     outputs.hdhr.discovery(false, 0)
     updates.close()
@@ -525,6 +531,8 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     archive.close()
     recorder.stopAll()
     tuners.closeAll()
+    hls.close()
+    killAll()
     forgetAllKept()
     catalog.close()
     library.close()
@@ -556,7 +564,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
     const ts = tuners.info()
     return {
       tuners: ts.length,
-      viewers: ts.reduce((n, t) => n + (t.viewers || 0), 0),
+      viewers: ts.reduce((n, t) => n + (t.viewers || 0), 0) + vod.sessions.size + watchingAsIs(),
       recordings: recorder.activeAll().length,
     }
   }

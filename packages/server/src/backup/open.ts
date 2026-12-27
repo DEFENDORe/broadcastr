@@ -14,7 +14,7 @@ type Log = (level: 'info' | 'warn' | 'error', msg: string) => void
 /** A checked, unpacked backup lies here from the moment it is chosen until the server has started again */
 export const restoreFile = (p: Paths) => join(p.data, 'restore.db')
 
-export interface Opened { db: Db, notice?: { text: string, kind: 'info' | 'error' } }
+export interface Opened { db: Db, notice?: { text: string, kind: 'info' | 'error', told?: () => void } }
 
 /** Reads a little of what everything depends on: SQLite opens a broken file without a word */
 function readable (path: string) {
@@ -25,6 +25,21 @@ function readable (path: string) {
     }
     return Number(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version)
   } finally { db.close() }
+}
+
+/**
+ * A database a later version has changed (somebody went back to this one) mostly works, but what this version doesn't
+ * know of may be lost without a word. Said in the log every time, and to an admin once for each such version.
+ */
+function isNewer (db: Db, version: number, log: Log): Opened['notice'] {
+  if (version <= SCHEMA_VERSION) return undefined
+  log('warn', `this database was changed by a newer version of broadcastr (it is at ${version}, this one knows ${SCHEMA_VERSION})`)
+  if (db.kvGet<number>('newerDatabase') === version) return undefined
+  return {
+    kind: 'error',
+    told: () => db.kvSet('newerDatabase', version),
+    text: 'This server was used with a newer version of broadcastr. To stay with this older one, restore the backup called “Before an update” in Settings → Backups. Otherwise install the newer version again.',
+  }
 }
 
 export function openDatabase (paths: Paths, log: Log): Opened {
@@ -89,9 +104,11 @@ export function openDatabase (paths: Paths, log: Log): Opened {
   }
 
   const db = new Db(paths.db)
-  if (!existsSync(chosen)) return { db }
+  if (!existsSync(chosen)) return { db, notice: isNewer(db, version, log) }
   try {
     applyBackup(db, chosen, damaged || !version, paths.recordings)
+    // (its tables are as the newer version made them for good, and an admin has done what there is to do)
+    if (version > SCHEMA_VERSION) db.kvSet('newerDatabase', version)
     log('info', 'the backup was restored')
     return { db, notice: { kind: 'info', text: 'The backup was restored. Playlists and guides are being read again.' } }
   } catch (e) {

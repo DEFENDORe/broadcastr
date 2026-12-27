@@ -1,7 +1,8 @@
 // The app's shell: who may come in (sign-in, set-up), the page that is open with the menus around it, the player,
 // and whatever is shown over all of it.
 
-import { useEffect, useMemo, Suspense } from 'react'
+import { useEffect, useMemo, Suspense, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useMediaQuery } from '../lib/hooks'
 import { keepScreenOn } from '../lib/screenOn'
 import { PhoneOrientation, PHONE_LAYOUT } from '../ui/PhoneOrientation'
@@ -25,7 +26,8 @@ import { RemoteBar } from '../ui/Remote'
 import { LiveView } from '../views/LiveView'
 import { GlobalDialogs } from '../views/programme/ProgrammeDialog'
 import { installShortcuts } from './shortcuts'
-import { NAV, SETTINGS_ITEM } from './sections'
+import { NAV, SETTINGS_ITEM, pageName } from './sections'
+import { useTheme } from './theme'
 import { PhoneTabs, PhoneTop } from './Phone'
 import { RailImport, RailCast, RailNowPlaying, RailItem } from './Rail'
 
@@ -45,7 +47,7 @@ export function App () {
   const sources = useApp((s) => s.sources.length)
   const adding = useFirstRun().sourceId !== undefined
   const view = useNav((s) => s.view)
-  const theme = useSettings((s) => s.theme)
+  const theme = useTheme()
   const item = usePlayer((s) => !!s.item)
   const playingTitle = usePlayer((s) => (s.item ? itemTitle(s.item) : ''))
   const mode = usePlayer((s) => s.mode)
@@ -66,7 +68,9 @@ export function App () {
   const off = (view === 'sports' && !sportsOn) || (view === 'home' && !homeOn)
   useEffect(() => { if (ready && auth === 'ok' && off) replaceView('live') }, [ready, auth, off])
 
-  useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+  // (what a screen reader says of the page, and what the browser's history and tabs call it)
+  const page = auth !== 'ok' ? '' : pageName(view)
+  useEffect(() => { document.title = page ? `${page} · broadcastr` : 'broadcastr' }, [page])
   // Phones: the browser's own bars take the colour of the app's bars (Safari tints its toolbar with it)
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]')
@@ -75,6 +79,10 @@ export function App () {
     meta.setAttribute('content', phone && bar ? bar : theme === 'light' ? '#f4f6f9' : '#0d1117')
   }, [theme, phone])
   useEffect(() => installShortcuts(), [])
+  // (for what lies over the picture and is turned with it on a phone held upright: see `OnTop`)
+  useEffect(() => {
+    document.documentElement.classList.toggle('picture-full', item && mode === 'full')
+  }, [item, mode])
   // A TV app keeps the screen from dimming while something plays (a console only does that for games)
   const playing = usePlayer((s) =>
     !!s.item && (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading'))
@@ -171,14 +179,21 @@ export function App () {
         <Guarded what="player" over close={() => player.stop()}><PlayerFrame variant="full" /></Guarded>
       )}
       <Guarded what="dialog" over close={closeDialog}><GlobalDialogs /></Guarded>
-      <PinPrompt />
-      <QuestionBox />
-      <Asleep />
+      <OnTop><PinPrompt /></OnTop>
+      <OnTop><QuestionBox /></OnTop>
+      <OnTop><Asleep /></OnTop>
       <PhoneOrientation />
-      <Toast />
+      <OnTop><Toast /></OnTop>
     </div>
   )
 }
+
+/**
+ * Over everything, the dialogs that are put on the body included (a person's page, the streams of a game): inside
+ * the app they lay behind those, and "keep watching?" could be neither seen nor answered. Each by itself, so that
+ * whatever comes last is the last on the page, which is what has the keys (`isTopScope` in input/spatial.ts).
+ */
+const OnTop = ({ children }: { children: ReactNode }) => createPortal(children, document.body)
 
 function Toast () {
   const t = useApp((s) => s.toast)

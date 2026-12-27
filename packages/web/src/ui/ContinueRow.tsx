@@ -1,18 +1,19 @@
 // "Continue watching": a shelf (Home and the Activity page) and a grid (the category in Movies and Series).
 
 import { isWeakPoster, fallbackPoster } from '../data/art'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { memo } from 'react'
 import type { ContinueItem } from '@broadcastr/core/prefs'
+import type { Recording } from '@broadcastr/core/types'
 import { backend } from '../backend'
 import { useAsync, useDataVersion } from '../lib/hooks'
-import { player } from '../player/controller'
 import { Poster } from './Logo'
 import { Icon } from './Icon'
-import { openTitle } from '../app/nav'
+import { navigate, openTitle, recordingsTab } from '../app/nav'
+import { appStore } from '../app/state'
+import { carryOn, idOf, leftOf, minutesOf, nameOf } from '../data/continuing'
 import { isCouch } from '../input/couch'
 import { openChoices } from '../input/picker'
-import { fmtDuration } from '@broadcastr/core/lib/util'
 
 export function ContinueRow () {
   const version = useDataVersion('progress', 'movies', 'series')
@@ -26,7 +27,7 @@ export function ContinueShelf ({ items }: { items: ContinueItem[] }) {
     <div className="shelf continue">
       <h3>Continue watching</h3>
       <div className="shelf-row" data-nav-group="continue-shelf">
-        {items.map((it) => <ContinueCard key={it.kind === 'movie' ? it.movie.id : it.series.id} it={it} />)}
+        {items.map((it) => <ContinueCard key={idOf(it)} it={it} />)}
       </div>
     </div>
   )
@@ -43,17 +44,29 @@ export function ContinueGrid ({ items, group, empty }: {
   if (!items.length) return <div className="guide-empty">{empty}</div>
   return (
     <div className="continue-grid" data-nav-group={group} data-nav-default>
-      {items.map((it) => <ContinueCard key={it.kind === 'movie' ? it.movie.id : it.series.id} it={it} />)}
+      {items.map((it) => <ContinueCard key={idOf(it)} it={it} />)}
     </div>
   )
 }
 
+const PAGE = { movie: 'Open the movie’s page', episode: 'Open the show’s page', recording: 'Open Recordings' }
+const PAGE_TIP = {
+  movie: PAGE.movie + ': its versions and cast',
+  episode: PAGE.episode + ': all its episodes',
+  recording: PAGE.recording + ': all that was recorded',
+}
+
+/** A recording has no poster of its own: TMDB may have one of what was on */
+const posterOf = async (r: Recording) =>
+  appStore.get().tmdb ? (await backend.onTv(r.title, minutesOf(r)))?.poster : undefined
+
 const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
-  const play = () => it.kind === 'movie'
-    ? player.open({ kind: 'movie', movie: it.movie }, { mode: 'dock' })
-    : player.open({ kind: 'episode', episode: it.episode, series: it.series }, { mode: 'dock' })
-  /** Its own page: the versions, the cast, the other episodes */
-  const page = () => it.kind === 'movie' ? openTitle('movie', it.movie.id) : openTitle('series', it.series.id)
+  const play = () => carryOn(it)
+  /** Its own page: the versions, the cast, the other episodes. A recording is among the others. */
+  const page = () => {
+    if (it.kind === 'recording') { recordingsTab.set('recorded'); navigate('recordings') }
+    else openTitle(it.kind === 'movie' ? 'movie' : 'series', idOf(it))
+  }
   // The card itself plays on from where it was. Its page and taking it off the list are two small buttons over
   // the poster. Keyboard: up from the title is the first of them, left and right go between them, down is the
   // title again. TV layout: X (or Menu) offers both instead, so that going up is always going up.
@@ -62,7 +75,7 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
       if (e.key !== 'i' && e.key !== 'ContextMenu') return
       openChoices(name, [
         { label: 'Play', run: play },
-        { label: it.kind === 'movie' ? 'Open the movie’s page' : 'Open the show’s page', run: page },
+        { label: PAGE[it.kind], run: page },
         { label: 'Remove from Continue watching', run: () => void backend.hideContinue(it) },
       ])
       e.preventDefault()
@@ -83,18 +96,17 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
     if (inward || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation() }
   }
   const p = it.progress
-  const name = displayTitle(it.kind === 'movie' ? it.movie.name : it.series.name)
-  const poster = it.kind === 'movie' ? it.movie.poster : it.series.poster
-  const sub = it.kind === 'movie'
-    ? (p ? `${fmtDuration(Math.max(0, p.duration - p.position))} left` : '')
-    : `${it.next ? 'Next: ' : ''}S${it.episode.season}E${it.episode.episode}${p ? ` · ${fmtDuration(Math.max(0, p.duration - p.position))} left` : ''}`
+  const name = nameOf(it)
+  const poster = it.kind === 'movie' ? it.movie.poster : it.kind === 'episode' ? it.series.poster : undefined
+  const which = it.kind === 'episode' ? (it.next ? 'Next: ' : '') + episodeLabel(it.episode) : ''
+  const sub = [which, leftOf(it)].filter(Boolean).join(' · ')
   return (
     <div className="shelf-item continue-item">
       {/* Keyboard and controllers: up from the title is its Remove button, down from that is the title again */}
       <button
         className="continue-play"
         data-nav
-        data-nav-id={it.kind === 'movie' ? it.movie.id : it.series.id}
+        data-nav-id={idOf(it)}
         onClick={play}
         title={`${name} — ${sub}`}
         onKeyDown={onKey}
@@ -102,7 +114,8 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
         <Poster
           src={poster}
           name={name}
-          fallback={() => it.kind === 'movie' ? fallbackPoster('movie', it.movie) : fallbackPoster('series', it.series)}
+          fallback={() => it.kind === 'movie' ? fallbackPoster('movie', it.movie)
+            : it.kind === 'episode' ? fallbackPoster('series', it.series) : posterOf(it.recording)}
           prefer={it.kind === 'episode' && isWeakPoster('series', it.series)}
         />
         <span className="continue-icon"><Icon name="play" size={22} /></span>
@@ -113,8 +126,8 @@ const ContinueCard = memo(function ContinueCard ({ it }: { it: ContinueItem }) {
         <small className="muted">{sub}</small>
       </button>
       <button className="ib continue-info" tabIndex={-1} onClick={page} onKeyDown={over('.continue-x')}
-        aria-label={`Open the page of ${name}`}
-        title={it.kind === 'movie' ? 'Open the movie’s page: its versions and cast' : 'Open the show’s page: all its episodes'}
+        aria-label={it.kind === 'recording' ? PAGE.recording : `Open the page of ${name}`}
+        title={PAGE_TIP[it.kind]}
       >
         <Icon name="info" size={14} />
       </button>

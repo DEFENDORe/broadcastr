@@ -99,7 +99,8 @@ export class Images {
     return null
   }
 
-  private fetch (url: string) {
+  /** `lanToo`: an address on the home network may be asked (never for somebody outside it) */
+  private fetch (url: string, lanToo = true) {
     const hit = this.cached(url)
     if (hit) return Promise.resolve(hit)
     const key = createHash('sha1').update(url).digest('hex')
@@ -116,7 +117,7 @@ export class Images {
       try {
         const res = await upstream(url, {
           timeout: 10_000,
-          publicOnly: !this.app.settings.allowLan,
+          publicOnly: !this.app.settings.allowLan || !lanToo,
           headers: { accept: 'image/*,*/*;q=0.5' },
           signal: AbortSignal.timeout(DOWNLOAD_MS),
         })
@@ -168,7 +169,7 @@ export class Images {
     if (hit) return this.sendSized(ctx, createHash('sha1').update(url).digest('hex'), hit)
     const h = this.host(url)
     const slow = h.slowUntil > Date.now()
-    const job = this.fetch(url)
+    const job = this.fetch(url, !ctx.outside)
     const WAIT = slow ? 0 : 2500
     const got = await Promise.race([
       job.catch((e) => e as Error),

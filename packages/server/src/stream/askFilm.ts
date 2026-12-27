@@ -23,6 +23,11 @@ const AT_FIRST = [150, 200, 250, 300, 600]
  * (ms) to begin its answer. One that is switched off kept somebody waiting the best part of a minute otherwise.
  */
 const OWN_TIMEOUT = 5000
+/**
+ * It says that it sends the film, and nothing follows for this long (ms): that counts as no answer. Node by itself
+ * waits five minutes.
+ */
+export const SILENT = 10_000
 /** Nothing came back, or not all of it. Anything else that goes wrong is between Node and this server. */
 const NO_ANSWER = new Set([
   'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH',
@@ -61,14 +66,8 @@ export async function askFilm (slot: Slot, film: string, q: {
   // full for as long as they are asked.)
   let status = slot.full()
   if (status) throw new NotTheFilm(status)
-  const u = new URL(slot.url(film))
+  const address = slot.url(film)
   const headers: Record<string, string> = { 'accept-encoding': 'identity', range: q.range }
-  // (a login in front of the host: Node wants that apart from the address)
-  if (u.username) {
-    const login = `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`
-    headers.authorization = 'Basic ' + Buffer.from(login).toString('base64')
-    u.username = u.password = ''
-  }
   const own = isOwnSource(slot.sourceId)
   let lost: unknown
   let busy = false
@@ -84,11 +83,17 @@ export async function askFilm (slot: Slot, film: string, q: {
       busy = true
       // (some don't answer an extra connection at all, they drop it)
       const who = own ? 'the media server' : PROVIDER
-      const got = await upstream(u.href, { signal, headers, who, ...(own && { timeout: OWN_TIMEOUT }) }).catch((e) => {
+      // (one that says nothing has to be hung up on, and only that one)
+      const mute = new AbortController()
+      const one = AbortSignal.any([signal, mute.signal])
+      const how = { signal: one, headers, who, ...(own && { timeout: OWN_TIMEOUT }) }
+      const got = await upstream(address, how).catch((e) => {
         lost = e
         if (signal.aborted || !noAnswer(e)) throw e
       })
+      const silent = setTimeout(() => mute.abort(), SILENT)
       const answer = got && await theFilm(got, q.at)
+      clearTimeout(silent)
       signal.throwIfAborted()
       if (answer) {
         if (n) slot.refused(n, status, first, began)
@@ -96,6 +101,8 @@ export async function askFilm (slot: Slot, film: string, q: {
         return answer
       }
       busy = false
+      // (that connection was open: the provider needs its moment to notice that it is over)
+      if (mute.signal.aborted) slot.hungUp()
       got?.body?.cancel().catch(() => undefined)
       status = got?.status
       const waits = own ? []

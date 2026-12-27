@@ -18,11 +18,6 @@ export interface ServerOptions {
   ffprobe?: string
   /** Where the ffmpeg broadcastr ships is (the desktop app's copy); used before an installed one */
   bundledFfmpeg?: string
-  /**
-   * A secret the desktop app uses to sign its own window in as the owner without a password.
-   * Only requests carrying it (as a cookie the app sets) get this privilege.
-   */
-  ownerToken?: string
   /** Desktop app: name for the first admin when the database is new */
   ownerName?: string
   log?: (level: 'info' | 'warn' | 'error', msg: string) => void
@@ -87,12 +82,8 @@ export interface ServerSettings {
   outGuide: boolean
   /** Pretend to be an HDHomeRun tuner (for Plex / Jellyfin / Emby live TV) */
   hdhrEnabled: boolean
-  /** Whose channel list the HDHomeRun tuner shows (blank = the first admin) */
-  hdhrUserId: string
   /** Tuners it says it has (how many channels Plex records at once) */
   hdhrTuners: number
-  /** Only that profile's favourite channels */
-  hdhrFavoritesOnly: boolean
   /** Make a backup every night */
   backups: boolean
   /** A second folder to keep the backups in, such as another drive (blank = none) */
@@ -101,6 +92,25 @@ export interface ServerSettings {
   notifyServer: string
   /** Ask GitHub once a day whether there is a newer broadcastr */
   updateCheck: boolean
+  /** Reverse proxies whose word on who is asking is taken: addresses and networks (http/whoAsks.ts) */
+  trustedProxies: string
+  /** Other apps (IPTV apps, playlists, guides) may use this server from outside the home */
+  outOutside: boolean
+  /** An admin may reach into the server's computer (folders, backups, programs) from outside the home */
+  adminOutside: boolean
+  /**
+   * Reachable from outside the home over https (remote/remote.ts): off, by a domain of the admin's own,
+   * or by the home's bare address
+   */
+  remote: 'off' | 'domain' | 'ip'
+  /** The name an admin's own domain gives this server (for `domain`) */
+  remoteDomain: string
+  /** The port on the internet's side */
+  remotePort: number
+  /** Ask the router to open it (UPnP, NAT-PMP); off: it is forwarded by hand */
+  remoteOpenPort: boolean
+  /** The certificate authority's ACME directory (blank = Let's Encrypt) */
+  acmeApi: string
 }
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
@@ -134,13 +144,19 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   outPlaylist: true,
   outGuide: true,
   hdhrEnabled: false,
-  hdhrUserId: '',
   hdhrTuners: 4,
-  hdhrFavoritesOnly: false,
   backups: true,
   backupCopyDir: '',
   notifyServer: '',
   updateCheck: true,
+  trustedProxies: '',
+  outOutside: false,
+  adminOutside: false,
+  remote: 'off',
+  remoteDomain: '',
+  remotePort: 443,
+  remoteOpenPort: true,
+  acmeApi: '',
 }
 
 function defaultDataDir () {

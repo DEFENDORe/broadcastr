@@ -6,6 +6,7 @@ import { LANGUAGES } from '@broadcastr/core/lib/tracks'
 import { settingsSection } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
 import { useEvenness, canEven, chooseEvenness, EVENNESS, type Evenness } from '../../player/evenSound'
+import { openTab } from './IptvManager'
 import { Group, Row } from './parts'
 import { SUB_SIZES } from '../../player/Subtitles'
 
@@ -39,6 +40,7 @@ export function PlaybackSettings () {
         >
           <select
             value={s.streamQuality}
+            aria-label="Streaming quality"
             onChange={(e) => updateSettings({ streamQuality: e.target.value as typeof s.streamQuality })}
           >
             <option value="original">Original</option>
@@ -54,6 +56,7 @@ export function PlaybackSettings () {
         >
           <select
             value={s.skipIntros}
+            aria-label="Intros and recaps"
             onChange={(e) => updateSettings({ skipIntros: e.target.value as typeof s.skipIntros })}
           >
             <option value="button">Show a button to skip</option>
@@ -177,13 +180,20 @@ export function PlaybackSettings () {
           </div>
         </div>
       </Group>
-      <Group title="Elsewhere">
-        <Row label="Default stream" hint="Which one plays of a channel, movie or show that comes in several.">
-          <button className="btn ghost small" onClick={() => settingsSection.set('channels')}>
-            Channels<Icon name="right" size={15} />
-          </button>
-        </Row>
-        {admin && (
+      {/* (both are the server's: nothing there for anybody else to open) */}
+      {admin && (
+        <Group title="Elsewhere">
+          <Row
+            label="Default stream"
+            hint="Which one plays of a channel, movie or show that comes in several. Set for the whole server, so for everybody."
+          >
+            <button
+              className="btn ghost small"
+              onClick={() => { openTab('options'); settingsSection.set('iptv') }}
+            >
+              IPTV Manager<Icon name="right" size={15} />
+            </button>
+          </Row>
           <Row
             label="Rewind buffer, recording padding, converting"
             hint="Set for the whole server, so for everybody."
@@ -192,8 +202,8 @@ export function PlaybackSettings () {
               Streaming &amp; recording<Icon name="right" size={15} />
             </button>
           </Row>
-        )}
-      </Group>
+        </Group>
+      )}
     </>
   )
 }

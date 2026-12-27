@@ -4,6 +4,7 @@ import type { ItemKind, Movie, Series } from '@broadcastr/core/types'
 import { KeptAnswers } from '../../http/kept'
 import { HttpError } from '../../http/router'
 import { loadXtreamEpisodes } from '../../import/xtream'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
 /** A short list of ids somebody sent */
@@ -22,11 +23,15 @@ const forList = (list: (Movie | Series)[], plots: boolean) => list.map((x) => {
   return slim
 })
 
-export function browseRoutes ({ r, app, s, me, viewer }: Api) {
+export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
   // The whole lists are kept as they were sent, and a page that still has one is told so (http/kept.ts)
   const kept = new KeptAnswers()
-  r.get('/api/groups', (ctx) =>
-    ctx.json(s.queries.groupsFor(viewer(ctx), (ctx.query.get('kind') || 'live') as ItemKind)))
+  r.get('/api/groups', async (ctx) => {
+    const kind = (ctx.query.get('kind') || 'live') as ItemKind
+    // (in steps: counting a big library in one go would hold up everything that plays)
+    await s.queries.countFirst(viewer(ctx), kind)
+    return ctx.json(s.queries.groupsFor(viewer(ctx), kind))
+  })
   r.get('/api/channels', async (ctx) => {
     const who = viewer(ctx)
     const group = ctx.query.get('group') || 'all'
@@ -36,13 +41,11 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     return key ? kept.send(ctx, `${key}|${s.parental.marksKey}`, make) : ctx.json(await make())
   })
   r.get('/api/channels/:id', (ctx) => {
-    const c = s.queries.channel(ctx.params.id)
-    if (!c) throw new HttpError(404, 'No such channel')
+    const c = found(ctx, s.queries.channel(ctx.params.id), true)
     return ctx.json({ ...c, groupKey: s.queries.groupKeyOf(c) })
   })
   r.get('/api/channels/:id/streams', (ctx) => {
-    const c = s.queries.channel(ctx.params.id)
-    if (!c) throw new HttpError(404, 'No such channel')
+    const c = found(ctx, s.queries.channel(ctx.params.id), true)
     return ctx.json(s.queries.streamsOf(viewer(ctx), c))
   })
   r.get('/api/vod', async (ctx) => {
@@ -64,23 +67,19 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     return ctx.json(rows.map((row) => ({ ...row, items: forList(row.items, false) })))
   })
   r.get('/api/movies/:id', (ctx) => {
-    const m = s.queries.movie(ctx.params.id)
-    if (!m) throw new HttpError(404, 'Not found')
-    return ctx.json(m)
+    return ctx.json(found(ctx, s.queries.movie(ctx.params.id)))
   })
   r.get('/api/series/:id', (ctx) => {
-    const x = s.queries.series(ctx.params.id)
-    if (!x) throw new HttpError(404, 'Not found')
-    return ctx.json(x)
+    return ctx.json(found(ctx, s.queries.series(ctx.params.id)))
   })
   r.get('/api/episodes/:id', (ctx) => {
     const e = s.queries.episode(ctx.params.id)
     if (!e) throw new HttpError(404, 'Not found')
+    found(ctx, s.queries.series(e.seriesKey))
     return ctx.json(e)
   })
   r.get('/api/series/:id/episodes', async (ctx) => {
-    const x = s.queries.series(ctx.params.id)
-    if (!x) throw new HttpError(404, 'Not found')
+    const x = found(ctx, s.queries.series(ctx.params.id))
     const src = app.source(x.sourceId)
     const have = s.queries.episodes(x.id)
     // Xtream loads a show's episodes on demand (refreshed if older than a day or asked for)
@@ -102,13 +101,25 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     const item = kind === 'movie'
       ? s.queries.movie(ctx.query.get('id') ?? '')
       : s.queries.series(ctx.query.get('id') ?? '')
-    if (!item) throw new HttpError(404, 'Not found')
-    return ctx.json(s.queries.versionsOf(viewer(ctx), kind, item))
+    return ctx.json(s.queries.versionsOf(viewer(ctx), kind, found(ctx, item)))
   })
   r.get('/api/search', (ctx) => ctx.json(s.queries.search(viewer(ctx), ctx.query.get('q') ?? '')))
-  r.get('/api/search/programmes', (ctx) => ctx.json(s.queries.searchProgrammes(viewer(ctx), ctx.query.get('q') ?? '')))
+  r.get('/api/search/programmes', async (ctx) => {
+    // (nobody waits for it any more once the page has gone: the rest of the guide needn't be looked through)
+    const gone = new AbortController()
+    ctx.res.on('close', () => gone.abort())
+    const who = viewer(ctx)
+    const q = ctx.query.get('q') ?? ''
+    const hits = await s.queries.searchProgrammes(who, q, 50, `${who.id}|${ctx.device ?? ctx.token}`, gone.signal)
+      .catch((e) => {
+        if (gone.signal.aborted) return null
+        throw e
+      })
+    if (hits) return ctx.json(hits)
+  })
   r.post('/api/programmes', async (ctx) => {
-    const b = await ctx.body<{ keys: string[], from?: number, to?: number }>()
+    const b = await ctx.body<{ keys?: string[], from?: number, to?: number }>()
+    shaped(b, { keys: 'texts?', from: 'number?', to: 'number?' })
     const now = Date.now()
     return ctx.json(s.queries.programmes(
       (b.keys ?? []).slice(0, 600),
@@ -127,7 +138,7 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     const channels = ids(b.ids)
     if (!channels.length) throw new HttpError(400, 'Which channel?')
     s.queries.setPins(channels, typeof b.epgKey === 'string' ? b.epgKey : undefined)
-    s.scheduler.rules.guideChanged(channels)
+    await s.scheduler.rules.guideChanged(channels)
     return ctx.json({ ok: true })
   }, 'admin')
   // One channel of a guide whose times are off, by so many minutes: for everybody who has that guide channel
@@ -137,7 +148,8 @@ export function browseRoutes ({ r, app, s, me, viewer }: Api) {
     s.shifts.set(typeof b.epgKey === 'string' ? b.epgKey : '', b.minutes)
     return ctx.json({ ok: true })
   }, 'admin')
-  // The guide channels with each kind of programme on right now, for the filter above the guide
+  // The guide channels with each kind of programme on right now, for the filter above the guide. Every page with the
+  // guide open asks every few minutes, so it is read from an index made for it (programmes_kinds in db/schema.ts).
   r.get('/api/guide/kinds-now', (ctx) => {
     const now = Date.now()
     const out: Record<string, string[]> = {}

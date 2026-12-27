@@ -83,13 +83,13 @@ export function ServerTab () {
           sub={info?.platform === 'win32' ? `${info.cores} cores` : `Load average ${last.load}`}
           legend={[
             { name: 'Whole computer', color: C.all, value: fmtPct(last.cpu) },
-            { name: 'Broadcastr and ffmpeg', color: C.app, value: fmtPct(last.cpuApp) },
+            { name: 'broadcastr and ffmpeg', color: C.app, value: fmtPct(last.cpuApp) },
           ]}
         >
           <TimeChart times={times} span={span} max={100} format={fmtPct} label="Processor use over time"
             series={[
               { name: 'Whole computer', color: C.all, values: samples.map((s) => s.cpu), area: true },
-              { name: 'Broadcastr', color: C.app, values: samples.map((s) => s.cpuApp) },
+              { name: 'broadcastr', color: C.app, values: samples.map((s) => s.cpuApp) },
             ]} />
         </ChartCard>
 
@@ -100,7 +100,7 @@ export function ServerTab () {
           sub={`${fmtMem(last.memUsed)} of ${fmtMem(last.memTotal)} in use`}
           legend={[
             { name: 'Whole computer', color: C.all, value: fmtMem(last.memUsed) },
-            { name: 'Broadcastr and ffmpeg', color: C.app, value: fmtMem(last.memApp) },
+            { name: 'broadcastr and ffmpeg', color: C.app, value: fmtMem(last.memApp) },
           ]}
         >
           <TimeChart times={times} span={span} max={100} format={fmtPct} label="Memory use over time"
@@ -111,7 +111,7 @@ export function ServerTab () {
                 values: samples.map((s) => s.memUsed / s.memTotal * 100),
                 area: true,
               },
-              { name: 'Broadcastr', color: C.app, values: samples.map((s) => s.memApp / s.memTotal * 100) },
+              { name: 'broadcastr', color: C.app, values: samples.map((s) => s.memApp / s.memTotal * 100) },
             ]} />
         </ChartCard>
 
@@ -227,7 +227,7 @@ export function ServerTab () {
             <h3>Details</h3>
           </div>
           <dl className="srv-dl">
-            <dt>Broadcastr</dt><dd>{info?.version}</dd>
+            <dt>broadcastr</dt><dd>{info?.version}</dd>
             <dt>ffmpeg</dt><dd>{info?.ffmpeg ?? <span className="error-text">not found</span>}</dd>
             <dt>Video encoder</dt><dd>{info?.encoder}</dd>
             <dt>Node.js</dt><dd>{info?.node}</dd>

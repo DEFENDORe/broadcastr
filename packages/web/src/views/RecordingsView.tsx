@@ -3,21 +3,30 @@
 import { useEffect, useState } from 'react'
 import { useAsync, useDataVersion, useNow } from '../lib/hooks'
 import type { Recording, Schedule, SeriesRule, Channel } from '@broadcastr/core/types'
-import { player } from '../player/controller'
-import { usePlayer, watching } from '../player/state'
+import { canResume, isRecordingSeen } from '@broadcastr/core/lib/recordings'
+import { playRecording } from '../data/continuing'
+import { closeVideo } from '../player/controller'
+import { playerStore, usePlayer, watching } from '../player/state'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { ask } from '../ui/ask'
-import { toast, bump, appStore } from '../app/state'
+import { toast, bump, appStore, useApp } from '../app/state'
 import { saveSeriesRule } from '../app/clashes'
 import { recordingsTab, useRecordingsTab } from '../app/nav'
 import { useShoulders } from '../input/gamepad'
-import { isCouch } from '../input/couch'
 import { canUseFiles } from '../shell/shell'
 import { Upcoming } from './recordings/RemindersView'
 import { fmtBytes, fmtDuration, fmtTime, errMsg } from '@broadcastr/core/lib/util'
 import { backend } from '../backend'
 import { get, post, del } from '../backend/http'
 import { CloseX } from '../ui/CloseX'
+import { SeenTick, markSeen } from './vod/Seen'
+
+/** Everybody sees them; who set one up, or an admin, may change it (as the server has it: `theirOwn`) */
+function useMine () {
+  const me = useApp((s) => s.user)
+  return (x: { userId?: string }) => !x.userId || x.userId === me?.id || me?.role === 'admin'
+}
 
 type Rec = Recording & { active?: boolean, size?: number }
 const NO_RECS: Rec[] = []
@@ -38,7 +47,10 @@ async function download (rec: Recording) {
 }
 
 async function remove (rec: Recording) {
-  if (!await ask(`Delete "${rec.title}"? This cannot be undone.`, 'Delete it')) return
+  if (!await ask(`Delete "${rec.title}"? This cannot be undone.`, 'Delete it', 'danger')) return
+  // (played on, it ended a moment later in "This recording is no longer there")
+  const { item } = playerStore.get()
+  if (item?.kind === 'recording' && item.recording.id === rec.id) closeVideo()
   try { await backend.deleteRecording(rec.id) } catch (e) { toast(errMsg(e), 'error') }
 }
 
@@ -52,13 +64,13 @@ export function RecordingsView () {
   })
   const schedVersion = useDataVersion('schedules')
   const [waiting] = useAsync(
-    async () => (await backend.schedules()).filter((s) => s.status === 'pending' || s.status === 'active').length,
+    async () => (await backend.schedules()).filter((s) => s.status === 'pending').length,
     [schedVersion],
     0
   )
   return (
     <div className="page rec-page">
-      <div className="section-head">
+      <div className="section-head" data-nav-group="toolbar">
         <h1>Recordings</h1>
         <div className="seg" role="tablist" aria-label="Recordings">
           <button
@@ -97,7 +109,8 @@ export function RecordingsView () {
 }
 
 function RecordingList () {
-  const version = useDataVersion('recordings')
+  const mine = useMine()
+  const version = useDataVersion('recordings', 'progress')
   const now = useNow(5000)
   const active = usePlayer((s) => s.recording?.id)
   const playingId = usePlayer((s) => {
@@ -107,7 +120,7 @@ function RecordingList () {
   // While something is being recorded its size and length grow: refresh every few seconds. Otherwise
   // the list only changes when the server says so.
   const [growing, setGrowing] = useState(false)
-  const [got, asking] = useAsync(
+  const [got, , failed] = useAsync(
     () => backend.recordings() as Promise<Rec[]>,
     [version, active, growing ? Math.floor(now / 5000) : 0],
     undefined as Rec[] | undefined
@@ -116,7 +129,8 @@ function RecordingList () {
   useEffect(() => { setGrowing(recs.some((r) => r.active)) }, [recs])
   const schedVersion = useDataVersion('schedules')
   const [scheduled] = useAsync(
-    async () => (await backend.schedules()).filter((s) => s.status === 'pending' || s.status === 'active'),
+    // (one that is being recorded is in the list below: it isn't still to come)
+    async () => (await backend.schedules()).filter((s) => s.status === 'pending'),
     [schedVersion],
     [] as Schedule[]
   )
@@ -140,7 +154,8 @@ function RecordingList () {
           <button className="link-btn" onClick={() => recordingsTab.set('upcoming')}>See what's coming up</button>
         </div>
       )}
-      {!recs.length && (got || !asking) && (
+      {failed && !got && <Failed failed={failed} what="The recordings" />}
+      {!recs.length && got && (
         <div className="empty-card">
           <Icon name="record" size={36} />
           <p>
@@ -150,13 +165,26 @@ function RecordingList () {
         </div>
       )}
       <div className="rec-list">
-        {recs.map((r) => {
+        {recs.map((r, i) => {
           const isActive = !!r.active
           const dur = r.duration ?? ((r.ended ?? Date.now()) - r.started) / 1000
           const bytes = r.size ?? r.bytes
-          const canStop = isActive
+          const p = r.progress
+          const seen = isRecordingSeen(r, p)
+          const playing = r.id === playingId
+          const resume = !playing && canResume(p)
+          const toggle = () => void markSeen('recording', [r.id], !seen)
           return (
-            <div key={r.id} className="rec-item">
+            <div
+              key={r.id} className="rec-item"
+              // (a controller's X, or a remote's OK held down: seen or not, as with an episode)
+              onKeyDown={(e) => {
+                if (isActive || (e.key !== 'i' && e.key !== 'ContextMenu')) return
+                e.preventDefault()
+                e.stopPropagation()
+                toggle()
+              }}
+            >
               <div className="rec-main">
                 <div className="rec-title">
                   {isActive && <span className="rec-dot" />} {r.title}
@@ -179,10 +207,48 @@ function RecordingList () {
                     : ''}
                 </div>
                 {r.desc && <div className="muted small clamp2">{r.desc}</div>}
+                {p && !seen && p.position > 10 && (
+                  <div className="rec-left">
+                    <div className="bar"><div style={{ width: `${Math.min(100, (p.position / p.duration) * 100)}%` }} /></div>
+                    <small className="muted">{fmtDuration(Math.max(0, p.duration - p.position))} left</small>
+                  </div>
+                )}
               </div>
-              {isActive && canStop && (
+              <button
+                className="btn"
+                data-nav-default={playing || (i === 0 && !recs.some((x) => x.id === playingId)) || undefined}
+                title={playing ? 'It is playing now. Show the picture full screen.'
+                  : resume ? 'Carry on from where you stopped'
+                  : isActive ? 'Watch it while it is still recording'
+                  : 'Play this recording'}
+                onClick={() => playRecording(resume ? r : { ...r, progress: undefined })}
+              >
+                <Icon name={playing ? 'fullscreen' : 'play'} size={16} />
+                {playing ? 'Full screen' : resume ? `Resume (${fmtDuration(p.position)})` : 'Play'}
+              </button>
+              {resume && (
+                <button className="btn ghost" title="Play it from the beginning" onClick={() => playRecording(r, 0)}>
+                  From the beginning
+                </button>
+              )}
+              {canUseFiles && (
+                <button
+                  className="btn ghost"
+                  disabled={isActive}
+                  title={isActive
+                    ? 'It can be downloaded once it has finished recording'
+                    : 'Save the recording file to this device'}
+                  onClick={() => download(r)}
+                >
+                  <Icon name="download" size={16} />
+                  Download
+                </button>
+              )}
+              {!isActive && <SeenTick seen={seen} name={r.title} onToggle={toggle} />}
+              {/* (not beside Play: one press beside it ended a recording that can't be gone on with) */}
+              {isActive && mine(r) && (
                 <>
-                  {<button
+                  <button
                     className="btn ghost"
                     title="Keep recording 15 minutes longer than planned (a game running late)"
                     onClick={() =>
@@ -192,11 +258,14 @@ function RecordingList () {
                       )}
                   >
                     +15 min
-                  </button>}
+                  </button>
                   <button
-                    className="btn"
+                    className="btn ghost rec-stop"
                     title="Stop recording now. What was recorded so far is kept."
                     onClick={async () => {
+                      if (!await ask(`Stop recording "${r.title}"? What was recorded so far is kept.`, 'Stop recording', 'danger')) {
+                        return
+                      }
                       try {
                         await post(`/api/recordings/${r.id}/stop`)
                       } catch (e) { toast(errMsg(e), 'error') }
@@ -205,43 +274,16 @@ function RecordingList () {
                   ><Icon name="stop" size={16} />Stop</button>
                 </>
               )}
-              {true
-                ? <>
-                    <button
-                      className="btn"
-                      data-nav-default={r.id === playingId || undefined}
-                      title={r.id === playingId ? 'It is playing now. Show the picture full screen.'
-                        : isActive ? 'Watch it while it is still recording'
-                        : 'Play this recording'}
-                      onClick={() =>
-                        player.open({ kind: 'recording', recording: r }, { mode: isCouch() ? 'full' : 'mini' })}
-                    >
-                      <Icon name={r.id === playingId ? 'fullscreen' : 'play'} size={16} />
-                      {r.id === playingId ? 'Full screen' : 'Play'}
-                    </button>
-                    {canUseFiles && (
-                      <button
-                        className="btn ghost"
-                        disabled={isActive}
-                        title={isActive
-                          ? 'It can be downloaded once it has finished recording'
-                          : 'Save the recording file to this device'}
-                        onClick={() => download(r)}
-                      >
-                        <Icon name="download" size={16} />
-                        Download
-                      </button>
-                    )}
-                    <button
-                      title="Delete this recording from the server for good"
-                      className="ib"
-                      onClick={() => remove(r)}
-                      aria-label="Delete"
-                    >
-                      <Icon name="trash" />
-                    </button>
-                  </>
-                : null}
+              {mine(r) && (
+                <button
+                  title="Delete this recording from the server for good"
+                  className="ib"
+                  onClick={() => remove(r)}
+                  aria-label="Delete"
+                >
+                  <Icon name="trash" />
+                </button>
+              )}
             </div>
           )
         })}
@@ -253,8 +295,11 @@ function RecordingList () {
 // ---------------------------------------------------------------- series rules (server)
 
 function SeriesRules () {
+  const mine = useMine()
   const v = useDataVersion('rules', 'schedules')
-  const [got, asking] = useAsync(() => get<SeriesRule[]>('/api/rules'), [v], undefined as SeriesRule[] | undefined)
+  const [got, , failed] = useAsync(
+    () => get<SeriesRule[]>('/api/rules'), [v], undefined as SeriesRule[] | undefined
+  )
   const rules = got ?? []
   const [editing, setEditing] = useState<Partial<SeriesRule> | null>(null)
   return (
@@ -273,7 +318,8 @@ function SeriesRules () {
           New rule
         </button>
       </div>
-      {!rules.length && (got || !asking) && (
+      {failed && !got && <Failed failed={failed} what="The series rules" />}
+      {!rules.length && got && (
         <div className="empty-card">
           <Icon name="series" size={36} />
           <p>No series rules. In the guide, open a programme and pick <b>Record series</b>, or add one here.</p>
@@ -294,29 +340,33 @@ function SeriesRules () {
                       : 'keep all'} · {r.padBefore} min before, {r.padAfter} min after
               </div>
             </div>
-            <button
-              title="Change the channel, whether repeats are skipped, how many recordings are kept, and the extra time"
-              className="btn ghost"
-              onClick={() => setEditing(r)}
-            >
-              Edit
-            </button>
-            <button
-              className="ib"
-              onClick={async () => {
-                if (await ask(
-                  `Stop recording "${r.title}"? Upcoming recordings from this rule are cancelled; finished ones are kept.`,
-                  'Stop recording it'
-                )) {
-                  try { await del(`/api/rules/${r.id}`) } catch (e) { toast(errMsg(e), 'error') }
-                  bump(['rules', 'schedules'])
-                }
-              }}
-              aria-label="Delete rule"
-              title="Stop recording this series. Recordings already made are kept."
-            >
-              <Icon name="trash" />
-            </button>
+            {mine(r) && (
+              <>
+                <button
+                  title="Change the channel, whether repeats are skipped, how many recordings are kept, and the extra time"
+                  className="btn ghost"
+                  onClick={() => setEditing(r)}
+                >
+                  Edit
+                </button>
+                <button
+                  className="ib"
+                  onClick={async () => {
+                    if (await ask(
+                      `Stop recording "${r.title}"? Upcoming recordings from this rule are cancelled; finished ones are kept.`,
+                      'Stop recording it', 'danger'
+                    )) {
+                      try { await del(`/api/rules/${r.id}`) } catch (e) { toast(errMsg(e), 'error') }
+                      bump(['rules', 'schedules'])
+                    }
+                  }}
+                  aria-label="Delete rule"
+                  title="Stop recording this series. Recordings already made are kept."
+                >
+                  <Icon name="trash" />
+                </button>
+              </>
+            )}
           </div>
         ))}
       </div>

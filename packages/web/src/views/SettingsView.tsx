@@ -1,7 +1,7 @@
 // Settings: the list of sections, and the one that is open. Each section is a file in settings/.
 
 import { useEffect, useRef } from 'react'
-import { useIsAdmin, appStore } from '../app/state'
+import { useApp, useIsAdmin, appStore } from '../app/state'
 import { Icon } from '../ui/Icon'
 import { useNav, useSettingsSection, settingsSection, openSection, type SettingsSection } from '../app/nav'
 import { useMediaQuery } from '../lib/hooks'
@@ -16,6 +16,7 @@ import { ServerPanel } from './settings/ServerPanel'
 import { LibraryPanel } from './settings/LibraryPanel'
 import { UsersPanel, ProfilePanel } from './settings/UsersPanel'
 import { DevicesPanel } from './settings/DevicesPanel'
+import { RemotePanel } from './settings/RemotePanel'
 import { ParentalPanel } from './settings/ParentalPanel'
 import { UpdatePanel, useUpdate } from './settings/UpdatePanel'
 import { NotifyPanel } from './settings/NotifyPanel'
@@ -40,6 +41,8 @@ interface SectionDef {
   blurb: string
   admin?: boolean
   server?: boolean
+  /** Nothing for a child: other apps' logins (they are given what the profile may watch, whatever is shown here) */
+  grown?: boolean
   /** Who its settings are for, said in its heading. None: it mixes them, and says so group by group. */
   scope?: Scope
 }
@@ -181,11 +184,21 @@ const GROUPS: SectionGroup[] = [
         scope: 'all',
       },
       {
+        id: 'remote',
+        label: 'Remote access',
+        icon: 'network',
+        blurb: 'Watching away from home, and what is allowed from out there',
+        admin: true,
+        server: true,
+        scope: 'all',
+      },
+      {
         id: 'devices',
         label: 'Devices & apps',
         icon: 'devices',
         blurb: 'IPTV apps, Plex/Jellyfin, playlists',
         server: true,
+        grown: true,
       },
     ],
   },
@@ -195,12 +208,13 @@ export function SettingsView () {
   const section = useSettingsSection()
   const dialog = useNav((s) => s.dialog)
   const admin = useIsAdmin()
+  const kids = useApp((s) => !!s.user?.kids)
   const update = useUpdate(admin)
   const news = (x: SectionDef): SectionDef =>
     x.id === 'updates' && update?.isNew ? { ...x, blurb: `Version ${update.latest!.version} is out` } : x
   const groups = GROUPS.map((g) => ({
     ...g,
-    sections: g.sections.filter((x) => !x.admin || admin).map(news),
+    sections: g.sections.filter((x) => (!x.admin || admin) && !(x.grown && kids)).map(news),
   })).filter((g) => g.sections.length)
   const all = groups.flatMap((g) => g.sections)
   const current = all.find((x) => x.id === section) ?? all[0]
@@ -255,7 +269,7 @@ export function SettingsView () {
           </section>
         ))}
         <p className="muted small sh-version">
-          {<>Broadcastr {appStore.get().server?.version} · web build {__BUILD_ID__}</>}
+          {<>broadcastr {appStore.get().server?.version} · web build {__BUILD_ID__}</>}
         </p>
         {dialog?.kind === 'source' && <SourceDialog id={dialog.id} />}
         {dialog?.kind === 'filter' && <FilterDialog id={dialog.id} />}
@@ -314,8 +328,9 @@ export function SettingsView () {
           {current.id === 'backups' && <BackupPanel />}
           {current.id === 'users' && <UsersPanel />}
           {current.id === 'parental' && <ParentalPanel />}
+          {current.id === 'remote' && <RemotePanel />}
           {current.id === 'devices' && <DevicesPanel />}
-          <p className="muted small">{<>Broadcastr {appStore.get().server?.version} · web build {__BUILD_ID__}</>}</p>
+          <p className="muted small">{<>broadcastr {appStore.get().server?.version} · web build {__BUILD_ID__}</>}</p>
         </div>
       </div>
       {dialog?.kind === 'source' && <SourceDialog id={dialog.id} />}

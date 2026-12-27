@@ -2,7 +2,8 @@
 
 import type { ItemKind } from '@broadcastr/core/types'
 import { createStore, useStore } from '../lib/store'
-import type { View } from './state'
+import { appStore, type View } from './state'
+import { Steps, type Step } from './steps'
 import { leaveFull } from '../player/controller'
 import { leaveScreen } from '../player/pictureScreen'
 import { playerStore } from '../player/state'
@@ -41,16 +42,32 @@ const initialView = MOVED_VIEWS[savedView] ?? savedView
 export const navStore = createStore<NavState>({ view: initialView, detail: null, dialog: null })
 export const useNav = <S>(sel: (s: NavState) => S) => useStore(navStore, sel)
 
-let depth = 0
-/** How many steps into the app's own history the page on screen is: Back to a page finds it at the same number */
-export const stepsIn = () => depth
+const isFull = () => { const p = playerStore.get(); return !!p.item && p.mode === 'full' }
+/** Out of the full-screen picture, and of the browser's full screen if that was for the picture */
+const outOfFull = () => { leaveFull(); leaveScreen() }
 
-function push (state: NavState) {
-  navStore.set(state)
-  localStorage.setItem('broadcastr.view', state.view)
-  depth++
-  history.pushState({ broadcastr: state, depth }, '')
-}
+const steps = new Steps<NavState>({
+  history,
+  show: (state) => {
+    // (the store merges: anything the state doesn't have is cleared, not kept)
+    navStore.set({ section: false, shelf: null, ...state })
+    localStorage.setItem('broadcastr.view', state.view)
+  },
+  full: isFull,
+  leaveFull: outOfFull,
+  who: () => appStore.get().user?.id,
+  bare: (state) => ({ view: state.view, detail: null, dialog: null }),
+  closed: (state) => ({ ...state, dialog: null }),
+  same: (a, b) => a.view === b.view && a.detail?.id === b.detail?.id && !!a.section === !!b.section
+    && a.shelf?.key === b.shelf?.key && !a.dialog && !b.dialog,
+  load: Math.random().toString(36).slice(2),
+  steps: !shell?.tv,
+  later: (fn, ms) => setTimeout(fn, ms),
+}, navStore.get())
+/** How many steps into the app's own history the page on screen is: Back to a page finds it at the same number */
+export const stepsIn = () => steps.depth
+
+const push = (state: NavState) => steps.push(state)
 
 export const navigate = (asked: View) => {
   if (asked === 'reminders') recordingsTab.set('upcoming')
@@ -61,10 +78,7 @@ export const navigate = (asked: View) => {
 }
 /** In place of a page that has been turned off: Back must not lead to it again */
 export function replaceView (view: View) {
-  const state: NavState = { view, detail: null, dialog: null, section: false, shelf: null }
-  navStore.set(state)
-  localStorage.setItem('broadcastr.view', view)
-  history.replaceState({ broadcastr: state, depth }, '')
+  steps.replace({ view, detail: null, dialog: null, section: false, shelf: null })
 }
 /**
  * Where a title's page was opened from: the copies of it that are in that category (others show
@@ -92,7 +106,8 @@ export const openDialog = (dialog: NavState['dialog']) => push({ ...navStore.get
 
 /** Settings is split into sections; this is the one on screen. */
 export type SettingsSection = 'general' | 'profile' | 'playback' | 'controls' | 'sports'
-  | 'iptv' | 'library' | 'art' | 'users' | 'parental' | 'server' | 'backups' | 'devices' | 'notify' | 'updates'
+  | 'iptv' | 'library' | 'art' | 'users' | 'parental' | 'server' | 'backups' | 'remote' | 'devices' | 'notify'
+  | 'updates'
 /** Sections from before Settings was regrouped, and where they went */
 const MOVED: Record<string, SettingsSection> = {
   sources: 'iptv',
@@ -102,10 +117,18 @@ const MOVED: Record<string, SettingsSection> = {
   guide: 'general',
   device: 'general',
 }
-const sectionStore = createStore<{ section: SettingsSection }>({ section: 'profile' })
+/** (kept for as long as the page's tab is there: loaded anew, it is on the section it was on) */
+const SECTION = 'bcr.settings.section'
+const savedSection = (() => {
+  try { return sessionStorage.getItem(SECTION) as SettingsSection | null } catch { return null }
+})()
+const sectionStore = createStore<{ section: SettingsSection }>({ section: savedSection || 'profile' })
 export const settingsSection = {
-  set: (section: SettingsSection | keyof typeof MOVED) =>
-    sectionStore.set({ section: MOVED[section] ?? section as SettingsSection }),
+  set: (asked: SettingsSection | keyof typeof MOVED) => {
+    const section = MOVED[asked] ?? asked as SettingsSection
+    sectionStore.set({ section })
+    try { sessionStorage.setItem(SECTION, section) } catch { /* storage off */ }
+  },
 }
 export const useSettingsSection = () => useStore(sectionStore, (s) => s.section)
 /** Recordings has three tabs: what's recorded, what's coming up (scheduled recordings and reminders), series rules */
@@ -139,34 +162,38 @@ export const openSettings = (section: SettingsSection = 'general') => {
 /** Back: out of the full-screen player, a dialog, a title's page. False when there was nothing to leave. */
 export function goBack (): boolean {
   // Leave full-screen player first
-  const p = playerStore.get()
-  if (p.item && p.mode === 'full') {
-    leaveFull()
-    // (out of the browser's full screen too, if that was for the picture: a window that had it keeps it)
-    leaveScreen()
-    return true
-  }
+  if (isFull()) { outOfFull(); return true }
+  if (steps.back()) return true
   const s = navStore.get()
-  if (depth > 0) { history.back(); return true }
   if (s.dialog) { navStore.set({ dialog: null }); return true }
   if (s.detail) { navStore.set({ detail: null }); return true }
   return false
 }
 
 export function closeDialog () {
-  if (depth > 0 && navStore.get().dialog) history.back()
-  else navStore.set({ dialog: null })
+  // (closed already, and only not off the screen yet: a second click must not take the page as well)
+  if (!navStore.get().dialog || steps.leaving) return
+  if (!steps.back()) navStore.set({ dialog: null })
 }
 
 export function installHistory () {
-  history.replaceState({ broadcastr: navStore.get(), depth: 0 }, '')
-  window.addEventListener('popstate', (e) => {
-    const st = e.state?.broadcastr as NavState | undefined
-    depth = e.state?.depth ?? 0
-    if (st) {
-      // (the store merges: anything the saved state doesn't have is cleared, not kept)
-      navStore.set({ section: false, shelf: null, ...st })
-      localStorage.setItem('broadcastr.view', st.view)
-    }
+  // Loaded anew (F5, or by itself after an update), the page is where it was. A TV app starts on Home.
+  steps.start(!shell?.tv)
+  window.addEventListener('popstate', (e) => steps.popped(e.state as Step<NavState> | null))
+  playerStore.subscribe(followFull)
+  // Not for somebody else, though: another profile was picked, and what the last one had open is not theirs
+  const stop = appStore.subscribe(() => {
+    const me = appStore.get().user?.id
+    if (!me) return
+    stop()
+    steps.signedIn(me)
   })
+}
+
+let wasFull = false
+function followFull () {
+  const now = isFull()
+  if (now === wasFull) return
+  wasFull = now
+  steps.changed()
 }

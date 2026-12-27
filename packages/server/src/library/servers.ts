@@ -10,7 +10,7 @@ import { uid } from '@broadcastr/core/lib/util'
 import type { Skip } from '@broadcastr/core/lib/skips'
 import type { App } from '../app'
 import { HttpError } from '../http/router'
-import { upstream, UpstreamError } from '../net/fetch'
+import { onlyPublic, upstream, UpstreamError } from '../net/fetch'
 import { MOVIE_COLS, SERIES_COLS, EPISODE_COLS, movieParams, seriesParams, episodeParams } from '../db/rows'
 import { media } from '../stream/urls'
 import { PAGE, base, json, type Item, type Client } from './client'
@@ -63,6 +63,12 @@ export class MediaServers {
       : jellyfin(s, 'broadcastr-' + this.app.serverId)
   }
 
+  /** Asks a server for something. One chosen from outside the home doesn't lead to the home's other devices. */
+  private ask<T> (s: MediaServer, fn: (c: Client) => Promise<T>): Promise<T> {
+    const c = this.client(s)
+    return s.publicOnly ? onlyPublic.run(true, () => fn(c)) : fn(c)
+  }
+
   /**
    * Intros and credits of a movie or episode that came from one of the servers (its id here ends in the
    * server's own)
@@ -70,7 +76,7 @@ export class MediaServers {
   async skips (itemId: string, duration?: number): Promise<Skip[]> {
     const parts = itemId.split(':')
     const s = this.get(parts[1])
-    return s?.enabled ? this.client(s).skips(parts[parts.length - 1], duration) : []
+    return s?.enabled ? this.ask(s, (c) => c.skips(parts[parts.length - 1], duration)) : []
   }
 
   /** A media server as a message calls it, by the source its films are under. Undefined: there is none. */
@@ -151,6 +157,7 @@ export class MediaServers {
       enabled: input.enabled !== false,
       lastSync: prev?.lastSync,
       counts: prev?.counts,
+      publicOnly: input.publicOnly || undefined,
     }
     try {
       if (s.type !== 'plex') {
@@ -246,10 +253,10 @@ export class MediaServers {
     this.checkImage(id, p, sig)
     const s = this.get(id)
     if (!s) throw new HttpError(404, 'Image missing')
-    const res = await upstream(this.client(s).sign(Buffer.from(p, 'base64url').toString()), {
+    const res = await this.ask(s, (c) => upstream(c.sign(Buffer.from(p, 'base64url').toString()), {
       timeout: 15_000,
       headers: { accept: 'image/*,*/*;q=0.5' },
-    })
+    }))
     if (!res.ok) { res.body?.cancel().catch(() => undefined); throw new HttpError(404, 'Image missing') }
     return res
   }
@@ -271,6 +278,11 @@ export class MediaServers {
   async sync (id: string) {
     const s = this.get(id)
     if (!s) throw new HttpError(404, 'No such media server')
+    return this.ask(s, (c) => this.read(s, c))
+  }
+
+  private async read (s: MediaServer, c: Client) {
+    const { id } = s
     if (this.syncing.has(id)) return
     this.anew.delete(id)
     const sid = sidOf(id)
@@ -281,7 +293,6 @@ export class MediaServers {
     }
     progress('Connecting')
     try {
-      const c = this.client(s)
       const all = await c.sections()
       if (!all.length && this.db.get('SELECT 1 FROM groups WHERE source_id = ? LIMIT 1', sid)) {
         throw new Error('It says it has no libraries. What was there before is kept.')
@@ -301,7 +312,9 @@ export class MediaServers {
       /** The media server's own details, where TMDB has not already filled them in */
       const art = (itemId: string, it: Item) => {
         const row = getArt.get(itemId) as { data: string } | undefined
-        const cur = row ? JSON.parse(row.data) as Record<string, unknown> : { id: itemId }
+        let cur = row ? JSON.parse(row.data) as Record<string, unknown> : { id: itemId }
+        // Its match was put right over there: nothing of the other title stays. (One chosen by hand here does)
+        if (it.tmdbId && cur.tmdbId && cur.tmdbId !== it.tmdbId && cur.manual === undefined) cur = { id: itemId }
         const next = {
           ...cur,
           tmdbId: cur.tmdbId ?? it.tmdbId,
@@ -396,6 +409,7 @@ export class MediaServers {
               seriesKey: seriesId,
               season: it.season ?? 1,
               episode: it.episode ?? 0,
+              last: it.last,
               title: it.name,
               plot: it.plot,
               duration: it.duration,

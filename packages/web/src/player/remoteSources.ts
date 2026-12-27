@@ -11,8 +11,8 @@ const TS = 188
 
 export class TunerGoneError extends Error {}
 
-/** A channel is open once the server has this much of it (bytes): until then it is asked more often */
-export const OPENED = 96_000
+/** A channel is open once the server has this much of it (bytes): until then it is asked more often how it is */
+const OPENED = 96_000
 
 export class RemoteTunerSource extends EventEmitter implements ByteSource {
   readonly live = true
@@ -27,6 +27,7 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
   private ahead = -Infinity
   private serverNow () { return Date.now() + (Number.isFinite(this.ahead) ? this.ahead : 0) }
   startTimeAt = 0
+  get timed () { return this.index.length > 0 }
   readonly discontinuities: number[] = []
   status: TunerStatus['status'] = 'connecting'
   error?: string
@@ -56,11 +57,11 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
     this.askAgain()
   }
 
-  /** Every second; a channel that is only just being opened more often, as its picture waits for the answer */
+  /** Every second; a channel that is only just being opened more often, as it may be refused, or have to wait */
   private askAgain () {
     const opening = this.status !== 'error' && !this.waiting && this.total < OPENED && Date.now() - this.made < 10_000
     this.poll = setTimeout(() => void this.refresh().finally(() => { if (!this.closed) this.askAgain() }),
-      opening ? 150 : 1000)
+      opening ? 400 : 1000)
   }
 
   private apply (st: TunerStatus & { recordings?: RemoteTunerSource['recordings'] }, full = false) {
@@ -211,6 +212,9 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
           return
         }
         s.pending = r.value
+        // The first of a channel only just opened. What is in it, and what time it is from, is asked before anybody
+        // looks at it: a picture this browser can't show is converted, not tried.
+        if (!this.timed) { await this.polling; if (!this.timed) await this.refresh() }
       } finally { signal.removeEventListener('abort', onAbort) }
     }
     this.total = Math.max(this.total, s.pos + s.pending!.length)
@@ -219,7 +223,7 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
 
   timeAt (offset: number) {
     const idx = this.index
-    if (!idx.length) return Date.now()
+    if (!idx.length) return this.serverNow()
     if (offset <= idx[0][1]) return idx[0][0] - (idx[0][1] - offset) / this.rate() * 1000
     let lo = 0, hi = idx.length - 1
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (idx[mid][1] <= offset) lo = mid; else hi = mid - 1 }
@@ -253,7 +257,6 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
   }
 
   get startTime () { return this.startTimeAt || this.timeAt(this.start) }
-  get isClosed () { return this.closed }
 
   async close () {
     if (this.closed) return

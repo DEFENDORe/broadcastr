@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
+import { episodeLabel, numberOf, numbersIn } from '@broadcastr/core/lib/episodeNumbers'
 import { carryOnWith, inOrder, isFinished, seasonsOf } from '@broadcastr/core/lib/episodes'
 import { errMsg } from '@broadcastr/core/lib/util'
 import type { Series, Episode, Progress } from '@broadcastr/core/types'
@@ -52,7 +53,8 @@ export function SeriesDetail ({ id }: { id: string }) {
         cached = await backend.episodes(series.id)
         if (!cancelled) setEpisodes(cached)
       } catch (e) {
-        if (!cancelled) setError(errMsg(e))
+        // (the episodes that were listed are those of the copy before this one)
+        if (!cancelled) { setError(errMsg(e)); setEpisodes(null) }
         return
       }
       // (the page was left, or shows another copy: the provider isn't asked for a list nobody waits for)
@@ -151,14 +153,14 @@ export function SeriesDetail ({ id }: { id: string }) {
       <div className="row">
         {(playing || continueEp) && (
           <MainButton
-            playing={playing ? `Full screen · S${playing.season}E${playing.episode}` : null}
+            playing={playing ? `Full screen · ${episodeLabel(playing)}` : null}
             play={() => { if (continueEp) play(continueEp) }}
             title={started
               ? 'Carry on with the episode you were on, or the one after the last you finished'
               : 'Start the show from its first episode'}
           >
             {/* (while one plays, the list it would pick from may still be on its way) */}
-            {started && continueEp ? `Continue S${continueEp.season}E${continueEp.episode}` : 'Play first episode'}
+            {started && continueEp ? `Continue ${episodeLabel(continueEp)}` : 'Play first episode'}
           </MainButton>
         )}
         {(d?.videos[0]?.key ?? art?.trailer) && (
@@ -181,22 +183,24 @@ export function SeriesDetail ({ id }: { id: string }) {
         <MatchButton kind="series" item={lead} copies={versions} matched={!!(art?.tmdbId || d)} />
       </div>
       <Versions kind="series" item={series} list={versions} onPick={(v) => { setPick(v); setSeason(null) }} />
-      <Facts art={art} d={d} />
-      <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />
       {error && <p className="error-text">{error}</p>}
       {episodes === null && !error && <div className="spinner inline" />}
-      {seasons.length > 1 && (
-        <div className="tabs" role="tablist">
-          {seasons.map((s) => (
-            <button key={s} className={s === activeSeason ? 'on' : ''} onClick={() => setSeason(s)}>
-              {s ? `Season ${s}` : 'Specials'}
-              {freshSeasons.has(s) && <span className="badge ep-new">NEW</span>}
-            </button>
-          ))}
-        </div>
-      )}
+      {/* (one line: with the seasons and this under each other, an episode was two presses further down) */}
       {list.length > 0 && (
-        <div className="row ep-tools">
+        <div className="ep-head">
+          {seasons.length > 1 && (
+            <div className="tabs" role="tablist">
+              {seasons.map((s) => (
+                <button
+                  key={s} role="tab" aria-selected={s === activeSeason}
+                  className={s === activeSeason ? 'on' : ''} onClick={() => setSeason(s)}
+                >
+                  {s ? `Season ${s}` : 'Specials'}
+                  {freshSeasons.has(s) && <span className="badge ep-new">NEW</span>}
+                </button>
+              ))}
+            </div>
+          )}
           <SeenButton
             seen={allSeen}
             what={seasons.length > 1 ? 'the season' : 'all episodes'}
@@ -210,7 +214,9 @@ export function SeriesDetail ({ id }: { id: string }) {
           const info = epInfo[ep.episode]
           const still = ep.image || info?.still
           const on = marked?.kind === 'episode' && marked.id === ep.id ? marked : null
-          const name = /^(episode|ep\.?)\s*\d+$|^S\d+E\d+/i.test(ep.title) && info?.name ? info.name : ep.title
+          // (a file with two has both their names)
+          const named = numbersIn(ep).map((n) => epInfo[n]?.name).filter(Boolean).join(' / ')
+          const name = /^(episode|ep\.?)\s*\d+(-\d+)?$|^S\d+E\d+/i.test(ep.title) && named ? named : ep.title
           const toggle = () => void markSeen('episode', [ep.id], !seen(ep))
           return (
             <div key={ep.id} className="ep-line">
@@ -236,10 +242,10 @@ export function SeriesDetail ({ id }: { id: string }) {
                       referrerPolicy="no-referrer"
                       onError={(e) => { (e.currentTarget.parentElement as HTMLElement).classList.add('broken') }}
                     />
-                    <span className="ep-num">{ep.episode}</span>
+                    <span className="ep-num">{numberOf(ep)}</span>
                   </span>
                 )
-                : <span className="ep-num">{ep.episode}</span>}
+                : <span className="ep-num">{numberOf(ep)}</span>}
               <div className="ep-body">
                 <div className="ep-title">
                   {on && <PlayingMark device={on.device} />}
@@ -270,12 +276,15 @@ export function SeriesDetail ({ id }: { id: string }) {
               </div>
               {ep.duration ? <span className="muted">{Math.round(ep.duration / 60)} min</span> : null}
             </button>
-            <SeenTick seen={seen(ep)} name={`Episode ${ep.episode}, ${name}`} onToggle={toggle} />
+            <SeenTick seen={seen(ep)} name={`Episode ${numberOf(ep)}, ${name}`} onToggle={toggle} />
             </div>
           )
         })}
         {episodes && !episodes.length && !error && <p className="muted">No episodes found.</p>}
       </div>
+      {/* (what somebody comes here for is the episodes: who is in it comes after them) */}
+      <Facts art={art} d={d} />
+      <CastRow cast={d?.cast ?? []} onPerson={setPersonId} />
       <Videos d={d} onPlay={setVideo} />
       <Reviews reviews={d?.reviews ?? []} />
       <RecRow title="More like this" recs={d?.recs ?? []} />

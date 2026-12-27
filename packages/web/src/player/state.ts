@@ -1,5 +1,6 @@
 // What the player is doing, for everything that shows it. Only the controller changes it.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { Channel, Movie, Episode, Series, Recording, Programme } from '@broadcastr/core/types'
 import type { AudioTrackInfo, SubtitleInfo } from '@broadcastr/core/play'
@@ -51,6 +52,8 @@ export interface PlayerState {
   reconnecting: number
   /** The provider says all its streams are in use; the server goes on asking */
   waiting: boolean
+  /** Its first picture is on the screen, though it may not move yet */
+  pictured?: boolean
   width: number
   height: number
   bitrate: number
@@ -145,7 +148,7 @@ export function itemTitle (item: PlayItem) {
   if (item.kind === 'live') return item.channel.name
   if (item.kind === 'movie') return displayTitle(item.movie.name)
   if (item.kind === 'episode') {
-    return `${displayTitle(item.series.name)} · S${item.episode.season}E${item.episode.episode}`
+    return `${displayTitle(item.series.name)} · S${item.episode.season}E${numberOf(item.episode)}`
   }
   if (item.kind === 'catchup') return `${item.programme.title} · ${item.channel.name}`
   return item.recording.title

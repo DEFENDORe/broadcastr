@@ -37,6 +37,7 @@ export class Picks {
 
   private async ask (kind: Kind) {
     const lists: Record<string, Rec[]> = {}
+    const before = this.meta.cacheGet<Partial<Kept>>('picks:' + kind)?.lists
     const names = [...LISTS, ...SERVICES.map(([id]) => `on:${id}`), ...GENRES[kind].map(([id]) => `genre:${id}`)]
     for (const name of names) {
       const { path, params } = listPath(kind, name, region())
@@ -56,8 +57,8 @@ export class Picks {
         if ((r.results?.length ?? 0) < PAGE) break
       }
       lists[name] = recs
-      // (the first rows are there while the genres are still asked for, which takes a minute)
-      if (name === 'popular') this.keep(kind, lists, 0)
+      // (the first rows are there while the genres are still asked for, which takes a minute: those of yesterday stay)
+      if (name === 'popular') this.keep(kind, { ...before, ...lists }, 0)
     }
     this.keep(kind, lists, Date.now())
   }

@@ -206,6 +206,8 @@ export const jobOutput = (id: number) => outputs.get(id)
 
 /** Running ffmpeg processes (Activity + transcode limit) */
 export const running = new Map<number, FfJob>()
+/** Their processes */
+const procs = new Set<FfProc>()
 /** Those told to stop, which take a moment */
 const ending = new Set<number>()
 /** The last finished jobs, newest first (Activity → "Recent ffmpeg jobs", for debugging) */
@@ -302,6 +304,7 @@ export function spawnFfmpeg (args: string[], meta: { label: string, kind: FfKind
     pid: p.pid,
   }
   running.set(id, job)
+  procs.add(p)
   const out: string[] = []
   outputs.set(id, out)
   // stderr carries both ffmpeg's errors and its -progress key=value blocks (once a second)
@@ -361,6 +364,7 @@ export function spawnFfmpeg (args: string[], meta: { label: string, kind: FfKind
   })
   p.on('exit', (code, sig) => {
     running.delete(id)
+    procs.delete(p)
     ending.delete(id)
     job.ended = Date.now()
     job.exitCode = code
@@ -403,4 +407,9 @@ export function kill (p: FfProc | null | undefined) {
   try { p.kill('SIGTERM') } catch { /* ignore */ }
   const t = setTimeout(() => { try { if (p.exitCode === null) p.kill('SIGKILL') } catch { /* ignore */ } }, 3000)
   t.unref?.()
+}
+
+/** The server stops: every one of them ends now. Those that write to files would go on without it. */
+export function killAll () {
+  for (const p of procs) try { p.kill('SIGKILL') } catch { /* it has ended */ }
 }

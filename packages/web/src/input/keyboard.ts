@@ -80,7 +80,9 @@ export function openKeyboard (box: HTMLInputElement | HTMLTextAreaElement) {
 
   let text = box.value
   // One capital letter, or all of them until ⇧ is pressed again
-  let shift: false | 'once' | 'lock' = !secret && !digits && !address && !text ? 'once' : false
+  // (a box may say that it wants none: a provider's username is not a name, and "Demo" is not "demo" to it)
+  const plainly = box.getAttribute('autocapitalize') === 'none'
+  let shift: false | 'once' | 'lock' = !secret && !digits && !address && !plainly && !text ? 'once' : false
   let shiftAt = 0
   let symbols = false
 

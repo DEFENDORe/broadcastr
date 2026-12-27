@@ -8,7 +8,7 @@ Open an issue and include:
 
 - what you did, what you expected, and what happened instead;
 - the device and browser or app you watched on, and how you run the server (Docker, desktop app, Node.js) and its version (**Settings → Updates**);
-- for playback problems, what **Activity** says about the stream, and the relevant lines of the server log (**Activity → Right now**, or `logs/server.log` in the data folder).
+- for playback problems, what **Activity** says about the stream, and the relevant lines of the server log (**Activity → Logs**, or `logs/server.log` in the data folder).
 
 Please leave out your provider's address, usernames, passwords and anything else private, and check log lines for them before you paste. Security problems go to [SECURITY.md](SECURITY.md), not to an issue.
 

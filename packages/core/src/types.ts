@@ -31,6 +31,8 @@ export interface Source {
   lastSync?: number
   /** A list didn't come at the last import (the provider was busy): it is asked for again before long */
   incomplete?: boolean
+  /** Its address was chosen outside the home: it is never read from a home address (until it is saved at home) */
+  publicOnly?: boolean
   lastEpgSync?: number
   /** How long the last import took (ms) */
   lastImportMs?: number
@@ -160,7 +162,7 @@ export interface Series {
   seriesId?: number // Xtream
   added?: number
   /** Not stored: episodes new to this person, and the latest of them (favourites only) */
-  fresh?: { count: number, season: number, episode: number }
+  fresh?: { count: number, season: number, episode: number, last?: number }
   /** Not stored: other copies of this show (this one first) when merged */
   versions?: Series[]
 }
@@ -170,6 +172,8 @@ export interface Episode {
   seriesKey: string // Series.id
   season: number
   episode: number
+  /** Several in one file ("S01E02-E03"): the number of the last of them */
+  last?: number
   title: string
   url?: string // M3U
   streamId?: number // Xtream episode id
@@ -203,6 +207,8 @@ export interface EpgSource {
   fileName?: string
   /** Guide that comes with a playlist source (Xtream xmltv.php or the M3U's url-tvg) */
   ownerSourceId?: string
+  /** Its address was chosen outside the home: it is never read from a home address (until it is saved at home) */
+  publicOnly?: boolean
   lastSync?: number
   lastImportMs?: number
   status?: string
@@ -360,7 +366,7 @@ export interface RecordingCheck {
 
 export interface Progress {
   itemId: string
-  kind: 'movie' | 'episode'
+  kind: 'movie' | 'episode' | 'recording'
   position: number
   duration: number
   updated: number
@@ -400,6 +406,8 @@ export interface Recording {
   archive?: boolean
   /** Seconds of the booked programme that aren't in it, when that is more than a minute */
   missing?: number
+  /** In a list of them: how far whoever asked for it has got */
+  progress?: Progress
 }
 
 /** "Record every episode of …" */
@@ -485,6 +493,8 @@ export interface MediaServer {
   type: 'plex' | 'jellyfin' | 'emby'
   /** Address of the server, e.g. http://192.168.1.20:32400 */
   url: string
+  /** Chosen by an admin outside the home: asked on the internet only, never on the home network */
+  publicOnly?: boolean
   /** Kept on the broadcastr server only; clients see `hasToken` */
   token?: string
   hasToken?: boolean
@@ -538,6 +548,11 @@ export interface Device {
   screen?: string
   can?: string[]
   ip?: string
+  /** It last asked from outside the home, and when it last did */
+  outside?: boolean
+  outsideAt?: number
+  /** Outside, though its address is one of the home's: a device at home that used the outside address, most likely */
+  homeIp?: boolean
   userName?: string
   userColor?: string
   first: number
@@ -555,6 +570,42 @@ export interface Device {
   problems: number
   lastProblems: { at: number, title: string, what: string }[]
   recent: { title: string, sub?: string, started: number, seconds: number }[]
+}
+
+/** Why a sign-in was turned down */
+export type SignInWhy =
+  /** A wrong password, or a name nobody has */
+  | 'wrong'
+  /** The address had too many wrong ones, and waits */
+  | 'locked'
+  /** The profile is closed to new browsers for a while: many addresses were guessing at it */
+  | 'closed'
+  /** A profile without a password, from where it only opens with one */
+  | 'no_password'
+  | 'wrong_pin'
+  /** An app (an IPTV player) with a username and password that aren't a profile's */
+  | 'app'
+
+/** A sign-in or a try at one (Activity → Sign-ins) */
+export interface SignIn {
+  id: number
+  /** The first of them, the last, and how many: the same again within minutes is one line */
+  at: number
+  last: number
+  times: number
+  ok: boolean
+  why?: SignInWhy
+  /** The profile's name; none: a name nobody has */
+  profile?: string
+  color?: string
+  ip: string
+  outside: boolean
+  /** Outside, though the address is one of the home's: a device at home that used the outside address, most likely */
+  homeIp?: boolean
+  /** "Firefox on Mac" */
+  agent?: string
+  /** Somebody had signed in from that browser before */
+  known: boolean
 }
 
 export interface Play {

@@ -47,7 +47,7 @@ export function ParentalPanel () {
             <b>
               Locked channels and categories
             </b> ask for the PIN before they play. A right PIN unlocks them on that device for an hour. Apps
-            that connect to Broadcastr (TiviMate, Plex and so on) aren't offered locked things at all.
+            that connect to broadcastr (TiviMate, Plex and so on) aren't offered locked things at all.
           </li>
           <li>
             <b>
@@ -105,8 +105,7 @@ export function ParentalPanel () {
       >
         {!kids.length && (
           <p className="muted small">
-            No kids profiles yet. In Profiles, edit or add a profile and tick <b>Kids profile</b>
-            .
+            No kids profiles yet. In Profiles, edit or add a profile and turn on <b>Kids profile</b>.
           </p>
         )}
         <div className="parental-list">
@@ -336,7 +335,9 @@ function CategoryLocks ({ locked, onDone }: {
       <div className="row">
         <div className="seg small">
           {(['live', 'movie', 'series'] as const).map((k) => (
-            <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{KIND_NAMES[k]}</button>
+            <button key={k} aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
+              {KIND_NAMES[k]}
+            </button>
           ))}
         </div>
         <SearchField className="grow" value={q} onChange={setQ} placeholder={`Find a ${KIND_NAMES[kind]} category…`} />

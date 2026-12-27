@@ -43,10 +43,13 @@ export function setNudge (ms: number) {
   togetherStore.set({ nudge })
 }
 
-/** What this device's sound was before it went silent for keeping in step; undefined: it didn't */
+/**
+ * What this device's sound was before it went silent for keeping in step; undefined: it didn't. (Muted because the
+ * browser wanted a click first isn't muted by anybody.)
+ */
 let wasMuted: boolean | undefined
 export const hush = (on: boolean) => {
-  if (on && wasMuted === undefined) { wasMuted = player.video.muted; player.silence(true) }
+  if (on && wasMuted === undefined) { wasMuted = player.video.muted && !player.refusedSound; player.silence(true) }
   if (!on && wasMuted !== undefined) { player.silence(false, wasMuted); wasMuted = undefined }
 }
 export function setQuiet (quiet: boolean) {

@@ -1,6 +1,7 @@
 // The docked player used across the app (Movies, Series, Recordings): video on the left, what's playing on the right.
 // Live TV and Sports have their own info panels but share the same layout.
 
+import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { isWeakPoster, fallbackPoster } from '../data/art'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { ReactNode } from 'react'
@@ -66,7 +67,7 @@ function NowPlayingInfo () {
       break
     case 'episode':
       title = displayTitle(item.series.name); poster = item.series.poster
-      sub = `S${item.episode.season}E${item.episode.episode} · ${item.episode.title}`
+      sub = `${episodeLabel(item.episode)} · ${item.episode.title}`
       desc = item.episode.plot || item.series.plot || ''
       break
     case 'live': case 'catchup':

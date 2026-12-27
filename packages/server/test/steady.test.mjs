@@ -355,6 +355,8 @@ test('who is on a channel: one that moves on within it stays, one that lost its 
       input: { describe: '', start () {}, stop () {} }, bufferDir: dir, bufferBytes: 1, audioFix: 'off',
       onClose: () => { closed = true },
     })
+    // (second by second: all at once is what a computer that slept looks like)
+    const pass = (seconds) => { for (let i = 0; i < seconds; i++) mock.timers.tick(1000) }
     const alive = (seconds) => { for (let i = 0; i < seconds; i++) { t.polled('tv', {}); mock.timers.tick(1000) } }
     // It rewinds: the next connection is there before the last one has gone, or a moment after it
     t.polled('tv', {})
@@ -368,21 +370,21 @@ test('who is on a channel: one that moves on within it stays, one that lost its 
     alive(60)
     assert.equal(t.viewerCount, 1)
     // The power goes: its connection stays open for ever, but it no longer asks how things are
-    mock.timers.tick(60_000)
+    pass(60)
     assert.equal(t.viewerCount, 1, 'it may have been asleep for a moment')
-    mock.timers.tick(25_000)
+    pass(25)
     assert.equal(t.viewerCount, 0)
-    mock.timers.tick(30_000)
+    pass(30)
     assert.ok(closed, 'the provider gets its stream back')
     // Another player (VLC), which never asks: it is there as long as its connection is
-    mock.timers.tick(5000)
+    pass(5)
   } finally { mock.timers.reset() }
 })
 
 test('a full disk makes a channel keep less, not stop', async () => {
   const stand = join(dir, 'fs.mjs')
   writeFileSync(stand, `import fs from 'fs'
-export const { closeSync, openSync, readSync, rmSync, ftruncateSync } = fs
+export const { closeSync, openSync, readSync, rmSync, ftruncateSync, statfsSync, statSync } = fs
 export const writeSync = (fd, data, from, n, at) => {
   const room = globalThis.diskHolds - at
   if (room <= 0) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })

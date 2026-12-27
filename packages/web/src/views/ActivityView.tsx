@@ -3,6 +3,7 @@
 //             running ffmpeg jobs, and the computer's vitals at a glance)
 //   Devices   what people watch on, and how much each device is used
 //   Server    (admins) live charts of the computer: processor, memory, network, graphics, storage
+//   Sign-ins  (admins) who is connected from outside the home, and who signed in or tried to
 //   History   continue watching, and watch-time analytics
 //   Logs      (admins) the server log and the ffmpeg jobs that finished lately
 
@@ -18,6 +19,7 @@ import { goToNowPlaying } from '../app/nowPlaying'
 import { ContinueRow } from '../ui/ContinueRow'
 import { DockHero } from '../ui/DockHero'
 import { Logo, Poster } from '../ui/Logo'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { useShoulders } from '../input/gamepad'
 import { fmtTime } from '@broadcastr/core/lib/util'
@@ -27,11 +29,12 @@ import { LogViewer } from './activity/LogViewer'
 import { PlaysTable } from './activity/PlaysTable'
 import { ServerTab, Vitals } from './activity/ServerTab'
 import { DevicesTab } from './activity/DevicesTab'
+import { SignInsTab } from './activity/SignInsTab'
 
 const KIND_COLORS = { live: '#4a90e2', movie: '#b05cff', series: '#2fbf71', other: '#8a93a6' } as const
 const KIND_NAMES = { live: 'Live TV', movie: 'Movies', series: 'Series', other: 'Recordings' } as const
 
-type Tab = 'now' | 'devices' | 'server' | 'history' | 'logs'
+type Tab = 'now' | 'devices' | 'signins' | 'server' | 'history' | 'logs'
 const TABS: { id: Tab, label: string, icon: string, admin?: boolean, tip?: string }[] = [
   { id: 'now', label: 'Now', icon: 'live2', tip: 'What is playing and recording on the server right now' },
   {
@@ -39,6 +42,13 @@ const TABS: { id: Tab, label: string, icon: string, admin?: boolean, tip?: strin
     label: 'Devices',
     icon: 'devices',
     tip: 'What people watch on, how much each device is used, and how well it plays there',
+  },
+  {
+    id: 'signins',
+    label: 'Sign-ins',
+    icon: 'lock',
+    admin: true,
+    tip: 'Who is connected from outside your home, and who signed in or tried to',
   },
   {
     id: 'server',
@@ -110,6 +120,7 @@ export function ActivityView () {
         </div>
         {shown === 'now' && <NowPanel vitals={admin ? <Vitals onOpen={() => setTab('server')} /> : undefined} />}
         {shown === 'devices' && <DevicesTab />}
+        {shown === 'signins' && <SignInsTab />}
         {shown === 'server' && <ServerTab />}
         {shown === 'history' && <History />}
         {shown === 'logs' && <><PlaysTable /><LogViewer /><RecentJobs /></>}
@@ -143,7 +154,7 @@ function History () {
     const t = setInterval(() => setTick((n) => n + 1), 60_000)
     return () => clearInterval(t)
   }, [everyone])
-  const [a] = useAsync(
+  const [a, , failed] = useAsync(
     () => analytics(everyone ? 'everyone' : 'me', only),
     [v, everyone, only, tick],
     null as Analytics | null
@@ -160,6 +171,7 @@ function History () {
             <div className="seg small">
               <button
                 title="Only what this profile watched"
+                aria-pressed={!everyone}
                 className={!everyone ? 'on' : ''}
                 onClick={() => setScope('me')}
               >
@@ -167,6 +179,7 @@ function History () {
               </button>
               <button
                 title="Every profile on this server (admins only)"
+                aria-pressed={everyone}
                 className={everyone ? 'on' : ''}
                 onClick={() => setScope('everyone')}
               >
@@ -182,6 +195,7 @@ function History () {
           </div>
         )}
         {everyone && a && a.byUser.length > 0 && <WhoList list={a.byUser} only={only} setOnly={setOnly} />}
+        {failed && !a && <Failed failed={failed} what="The history" />}
         {a && a.all.plays === 0 && (
           <div className="empty-card">
             <Icon name="chart" size={36} />

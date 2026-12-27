@@ -45,7 +45,7 @@ test('back in the app after the phone cut the connection: called at once, and no
   assert.equal(online(), true)
   tick(1000)
   calls[1].up()
-  tick(60_000)
+  tick(30_000)
   assert.equal(online(), true)
   assert.deepEqual(said, ['first', 'again'])
   assert.equal(calls.length, 2)
@@ -93,4 +93,18 @@ test('a browser that gives up, or is stuck calling, is helped', (t) => {
   calls[4].up()
   tick(20_000)
   assert.equal(calls.length, 5)
+})
+
+test('a line that dies without a word while the page stays on the screen is made anew, and people are told', (t) => {
+  const { calls, said, online, tick } = rig(t)
+  for (let i = 0; i < 10; i++) { tick(25_000); calls[0].onmessage({ data: '{}' }) }
+  assert.equal(calls.length, 1, 'the server says something every 25 s: that is alive')
+  tick(56_000)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].readyState, 2)
+  tick(4000)
+  assert.equal(online(), false)
+  calls[1].up()
+  assert.equal(online(), true)
+  assert.deepEqual(said, ['first', 'again'])
 })

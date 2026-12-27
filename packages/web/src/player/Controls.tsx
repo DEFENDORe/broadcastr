@@ -1,5 +1,7 @@
 // The controls over the picture, docked and full screen.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
+import { useRef } from 'react'
 import { canCatchup } from '@broadcastr/core/lib/catchup'
 import { fmtTime, clamp } from '@broadcastr/core/lib/util'
 import { useNow, useEpgVersion } from '../lib/hooks'
@@ -7,6 +9,8 @@ import { findAt, findNext, epg } from '../guide/epg'
 import { useInk } from '../ui/Logo'
 import { useCouch } from '../input/couch'
 import { useKeyboard, useRemote } from '../input/mode'
+import { ask } from '../ui/ask'
+import { toast } from '../app/state'
 import { openRemote, RemoteButton } from '../ui/Remote'
 import { Icon, SkipIcon } from '../ui/Icon'
 import { imageUrl } from '../ui/imageUrl'
@@ -44,8 +48,8 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
   sideways?: boolean
   panel: Panel | null
   setPanel: (p: Panel | null) => void
-  /** The highlight is on one of the buttons, not on the picture */
-  onBar: boolean
+  /** The highlight is on one of the buttons or on the seek bar, not on the picture */
+  onBar: 'buttons' | 'seek' | null
 }) {
   const s = usePlayer((p) => ({
     item: p.item,
@@ -87,18 +91,26 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
   // The provider's archive has the beginning of it: the bar goes back to there
   const fromStart = item.kind === 'live' && !!programme && canCatchup(item.channel, programme.start, now)
   const canRecord = isLive && s.timeshift
+  // (one press too many ended it for good)
+  const stopRecording = async () => {
+    if (!await ask('Stop recording? What was recorded so far is kept.', 'Stop recording', 'danger')) return
+    void player.stopRecording()
+  }
   const logo = item.kind === 'live' ? item.channel.logo : undefined
   const [ink, inked] = useInk(logo)
 
   const subtitle = item.kind === 'live'
     ? (programme ? `${programme.title} · ${fmtTime(programme.start)}–${fmtTime(programme.stop)}` : item.channel.name)
-    : item.kind === 'episode' ? `S${item.episode.season} · E${item.episode.episode}  ${item.episode.title}`
+    : item.kind === 'episode' ? `S${item.episode.season} · E${numberOf(item.episode)}  ${item.episode.title}`
       : item.kind === 'catchup' ? `Catch-up · ${new Date(item.programme.start).toLocaleDateString([], { weekday: 'short' })} ${fmtTime(item.programme.start)}–${fmtTime(item.programme.stop)}`
       : ''
   const progPct = programme && isLive
     ? clamp((showTime - programme.start) / (programme.stop - programme.start), 0, 1) * 100
     : null
 
+  // A mouse click on the big picture pauses, a finger only brings the controls: that is its one way to see what is on
+  // and how far it is, and every such look paused it
+  const byFinger = useRef(false)
   const toggle = (p: Panel) => setPanel(panel === p ? null : p)
   const fs = useFullscreen()
   // Phone held sideways: it's full screen for as long as it's held that way, so there's nothing to
@@ -135,7 +147,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
 
   // A game's numbers and what TMDB knows of what plays. In the TV layout right after Play, where the highlight
   // starts: they were at the far end of the bar, a dozen presses away while a game was on.
-  const sideButtons = (
+  const gameButton = (
     <>
       {game && !(tvLayout && variant === 'dock') && (
         <button
@@ -147,6 +159,10 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           <Icon name="trophy" />
         </button>
       )}
+    </>
+  )
+  const aboutButton = (
+    <>
       {about && !(tvLayout && variant === 'dock') && (
         <button
           className={'pbtn' + (panel === 'about' ? ' on' : '')}
@@ -159,14 +175,44 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
       )}
     </>
   )
+  // (next to Play in the TV layout: turning them on in the middle of a film is a few presses, not a dozen)
+  const subsButton = s.subtitles > 0 && (
+    <button
+      className={'pbtn hide-xs' + (s.subtitle >= 0 ? ' on' : '')}
+      onClick={() => toggle('subs')}
+      aria-label="Subtitles"
+      title="Subtitles: choose a language or turn them off"
+    >
+      <Icon name="cc" />
+    </button>
+  )
+  const nextButton = item.kind === 'episode' && (
+    <button
+      className={variant === 'full' ? 'pbtn' : 'pbtn hide-sm'}
+      onClick={(e) => {
+        // (back to the picture: left on this button, OK for "Skip intro" went on to yet another episode)
+        if (couch) e.currentTarget.closest<HTMLElement>('.player-frame')?.focus({ preventScroll: true })
+        void player.episodeStep(1).then((found) => { if (!found) toast('That was the last episode there is.') })
+      }}
+      aria-label="Next episode"
+      title="Next episode"
+    >
+      <Icon name="next" />
+    </button>
+  )
+  // What the arrows and OK do where the highlight is: on a list or the seek bar they are not the picture's
+  const listOpen = !!panel && !isSide(panel) && panel !== 'channels'
   return (
     <div className="pc">
       <div
         className="player-click"
+        onPointerDown={(e) => { byFinger.current = e.pointerType === 'touch' }}
         onClick={() => {
+          const finger = byFinger.current
+          byFinger.current = false
           // (the game's numbers aren't over the picture: they stay)
           if (panel && !isSide(panel)) { setPanel(null); return }
-          if (variant === 'dock') player.setMode('full'); else player.togglePlay()
+          if (variant === 'dock') player.setMode('full'); else if (!finger) player.togglePlay()
         }}
       />
       <div className="pc-scrim" />
@@ -329,7 +375,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
         </div>
       )}
 
-      {s.error && <ErrorCard item={item} message={s.error} busy={s.busy} />}
+      {s.error && <ErrorCard item={item} message={s.error} busy={s.busy} full={variant === 'full'} />}
 
       {/* bottom: timeline + control bar */}
       <div className="pc-bottom">
@@ -343,8 +389,11 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           >
             <Icon name={playing ? 'pause' : 'play'} size={24} />
           </button>
-          {couch && sideButtons}
-          {canSeek && (
+          {couch && gameButton}
+          {couch && subsButton}
+          {couch && nextButton}
+          {couch && aboutButton}
+          {canSeek && !couch && (
             <button
               className="pbtn hide-xs"
               onClick={() => player.skip(-10)}
@@ -354,7 +403,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               <SkipIcon dir="back" seconds={10} />
             </button>
           )}
-          {canSeek && (
+          {canSeek && !couch && (
             <button
               className="pbtn hide-xs"
               onClick={() => player.skip(30)}
@@ -364,6 +413,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               <SkipIcon dir="forward" seconds={30} />
             </button>
           )}
+          {!couch && nextButton}
           {!couch && <Volume muted={s.muted} volume={s.volume} />}
           {couch && tv && channelButtons}
           {s.live && s.timeshift && (
@@ -402,20 +452,41 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           <span className="grow" />
           {couch && s.error && (
             <span className="pad-hints in-player" aria-hidden="true">
+              {isLive && !s.busy.length && (
+                <span className="pad-hint"><kbd className="pad-btn">▴ ▾</kbd>Channel</span>
+              )}
               <span className="pad-hint"><PadKey button="A" />Select</span>
               <span className="pad-hint"><PadKey button="B" />Close</span>
             </span>
           )}
-          {couch && !s.error && onBar && (
+          {couch && !s.error && listOpen && (
+            <span className="pad-hints in-player" aria-hidden="true">
+              <span className="pad-hint"><PadKey button="A" />Choose</span>
+              <span className="pad-hint"><PadKey button="B" />Close</span>
+            </span>
+          )}
+          {couch && !s.error && !listOpen && onBar === 'seek' && (
+            <span className="pad-hints in-player" aria-hidden="true">
+              <span className="pad-hint"><kbd className="pad-btn">◂ ▸</kbd>Move</span>
+              <span className="pad-hint"><kbd className="pad-btn">▾</kbd>Controls</span>
+              <span className="pad-hint"><PadKey button="B" />Hide</span>
+            </span>
+          )}
+          {couch && !s.error && !listOpen && onBar === 'buttons' && (
             <span className="pad-hints in-player" aria-hidden="true">
               <span className="pad-hint"><PadKey button="A" />Select</span>
               {tv && <span className="pad-hint"><kbd className="pad-btn">▾</kbd>Channels</span>}
               <span className="pad-hint"><PadKey button="B" />Hide</span>
             </span>
           )}
-          {couch && !s.error && !onBar && (
+          {couch && !s.error && !listOpen && !onBar && (
             <span className="pad-hints in-player" aria-hidden="true">
-              {canSeek && <span className="pad-hint"><kbd className="pad-btn">◂ ▸</kbd>Skip</span>}
+              {isLive && s.atLive && canSeek && (
+                <span className="pad-hint"><kbd className="pad-btn">◂</kbd>Back 10 s</span>
+              )}
+              {isLive && s.atLive
+                ? <span className="pad-hint"><kbd className="pad-btn">▸</kbd>Channels</span>
+                : canSeek && <span className="pad-hint"><kbd className="pad-btn">◂ ▸</kbd>Skip</span>}
               {isLive && <span className="pad-hint"><kbd className="pad-btn">▴ ▾</kbd>Channel</span>}
               {remote
                 ? <span className="pad-hint"><PadKey button="A" />Controls</span>
@@ -424,7 +495,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
                     <PadKey button={keyboard ? 'Space' : 'Y'} />{playing ? 'Pause' : 'Play'}
                   </span>
                 )}
-              <span className="pad-hint"><PadKey button="X" />Info</span>
+              <span className="pad-hint"><PadKey button="X" />{tv ? 'Options' : 'Info'}</span>
               <span className="pad-hint">
                 <PadKey button="B" />
                 {smallMode(item) === 'dock' ? 'Guide' : 'Mini player'}
@@ -458,7 +529,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               ? (
                 <button
                   className="pbtn rec on hide-xs"
-                  onClick={() => player.stopRecording()}
+                  onClick={() => void stopRecording()}
                   aria-label="Stop recording"
                   title="Stop recording. What was recorded so far is kept under Recordings."
                 >
@@ -476,7 +547,8 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
                 </button>
               )
           )}
-          {!couch && sideButtons}
+          {!couch && gameButton}
+          {!couch && aboutButton}
           {streams.length > 0 && (
             <button
               className={'pbtn' + (panel === 'version' ? ' on' : '')}
@@ -487,16 +559,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
               <Icon name="streams" />
             </button>
           )}
-          {s.subtitles > 0 && (
-            <button
-              className={'pbtn hide-xs' + (s.subtitle >= 0 ? ' on' : '')}
-              onClick={() => toggle('subs')}
-              aria-label="Subtitles"
-              title="Subtitles: choose a language or turn them off"
-            >
-              <Icon name="cc" />
-            </button>
-          )}
+          {!couch && subsButton}
           <button
             className={'pbtn' + (panel && !isSide(panel) && panel !== 'version' ? ' on' : '')}
             onClick={() => toggle('settings')}

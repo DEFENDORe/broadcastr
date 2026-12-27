@@ -33,6 +33,7 @@ export function connectEvents (backend: Backend) {
       void backend.refreshSources().catch(missed)
       void backend.refreshEpgSources().catch(missed)
       void backend.refreshTmdb().catch(missed)
+      void backend.refreshMe().catch(missed)
       // (unless the server has said how the imports stand meanwhile: that is newer than this answer)
       const had = appStore.get().imports
       void get('/api/imports').then((imports) => {
@@ -41,7 +42,8 @@ export function connectEvents (backend: Backend) {
       bump([
         'channels', 'movies', 'series', 'groups', 'programmes', 'epg', 'sources', 'schedules', 'recordings',
         'favorites', 'progress', 'chanPrefs', 'mygroups', 'rules', 'pins', 'parental', 'libraries', 'picks', 'plays',
-        'users', 'matches', 'serverSettings', 'tuners', 'devices', 'update', 'backups', 'shifts',
+        'users', 'matches', 'serverSettings', 'tuners', 'devices', 'update', 'backups', 'shifts', 'remote',
+        'signIns',
       ])
     },
     message: (data) => hear(backend, data),
@@ -63,7 +65,10 @@ function hear (backend: Backend, data: string) {
       if (t.includes('epg')) void backend.refreshEpgSources()
       if (t.includes('serverSettings')) {
         void backend.refreshTmdb()
-        void backend.refreshLineup().catch(() => undefined)
+      }
+      // (whose settings, whose role and what it may see, and how the server makes its lists: one answer has them all)
+      if (['prefs', 'users', 'serverSettings'].some((x) => t.includes(x))) {
+        void backend.refreshMe().catch(() => undefined)
       }
       bump(t)
       break

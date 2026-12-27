@@ -180,6 +180,17 @@ test('a new login in a playlist: everything is still the same channel, film and 
   assert.deepEqual((await api('GET', '/api/channels?group=fav')).map((c) => c.name), ['First News'])
 })
 
+test('a source with another address or login counts as never read, so a refresh that is cut short comes again', async () => {
+  const was = await source(list.id)
+  assert.ok(was.lastSync)
+  await api('POST', '/api/sources', { ...was, name: 'Another name' })
+  assert.equal((await source(list.id)).lastSync, was.lastSync, 'its name says nothing about what was read')
+  await api('POST', '/api/sources', { ...was, url: was.url + '?password=other' })
+  assert.equal((await source(list.id)).lastSync, undefined)
+  await api('POST', '/api/sources', was)
+  await read(list.id)
+})
+
 test('a channel under another number is the same, one by another name is not', async () => {
   const was = await channels(list.id)
   const [first, second, ...rest] = listFor('one.test', 'me/old-password')

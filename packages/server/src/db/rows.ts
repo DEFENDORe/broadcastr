@@ -180,6 +180,7 @@ export function episodeParams (e: Episode & { path?: string }) {
   const extra: Record<string, unknown> = {}
   if (e.media) extra.media = e.media
   if (e.airDate) extra.airDate = e.airDate
+  if (e.last) extra.last = e.last
   if (e.path) extra.path = e.path
   return [
     e.id,

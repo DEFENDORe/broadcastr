@@ -10,7 +10,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, forwardRef, useImperativeHandle,
   startTransition,
 } from 'react'
-import type { Channel } from '@broadcastr/core/types'
+import type { Channel, Programme } from '@broadcastr/core/types'
 import { epg } from './epg'
 import { useEpgVersion, useNow, useElementSize, useMediaQuery } from '../lib/hooks'
 import { HOUR, MINUTE, fmtTime, clamp } from '@broadcastr/core/lib/util'
@@ -35,6 +35,9 @@ const PAST_HOURS = 12
 const FUTURE_HOURS = 72
 /** How long a finger rests on something before that is a hold and no tap */
 const HOLD_MS = 450
+
+/** The programmes of a channel without a guide */
+const NOTHING: Programme[] = []
 
 /** The half hour a moment is in, by the clock on the wall */
 function halfOf (t: number) {
@@ -82,6 +85,15 @@ interface Props {
    * hidden, the lineup was re-imported): the guide stays where it is.
    */
   listKey?: string
+}
+
+/** A channel and one of its programmes, to be read out */
+function inWords (ch: Channel, block: Block | null) {
+  const now = Date.now()
+  if (!block?.p) return `${ch.name}. No programme information`
+  const { p } = block
+  const when = p.start <= now && p.stop > now ? 'on now' : p.stop <= now ? 'over' : 'coming up'
+  return `${ch.name}. ${p.title}, ${when}, ${fmtTime(p.start)} to ${fmtTime(p.stop)}`
 }
 
 export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
@@ -209,31 +221,19 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     onScroll()
   }, [rangeStart, pxPerHour, xOf, onScroll]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Blocks per channel, cached per EPG version
-  const blockCache = useRef(new Map<string, {
-    v: number
-    from: number
-    key?: string
-    blocks: Block[]
-  }>())
+  // Blocks per channel, kept for as long as its programmes are the same: a cell is only drawn again when its block
+  // is another, and with each batch of programmes that comes in while scrolling every cell on the screen was
+  const blockCache = useRef(new Map<string, { from: number, list: Programme[] | undefined, blocks: Block[] }>())
   const blocksFor = useCallback((ch: Channel): Block[] => {
-    const key = ch.epgKey
+    const list = ch.epgKey ? epg.get(ch.epgKey) : NOTHING
     const cached = blockCache.current.get(ch.id)
-    if (
-      cached
-      && cached.v === epgVersion
-      && cached.from === rangeStart
-      && cached.key === key
-    ) {
-      return cached.blocks
-    }
-    const list = key ? epg.get(key) : []
+    if (cached && cached.list === list && cached.from === rangeStart) return cached.blocks
     const blocks = buildBlocks(list, rangeStart, rangeEnd)
-    // Don't cache while still loading, so the real data replaces the filler
-    if (list !== undefined) {
-      blockCache.current.set(ch.id, { v: epgVersion, from: rangeStart, key, blocks })
-    }
+    // (those out of sight go now and then, or the programmes would be kept by them)
+    if (blockCache.current.size > 300) blockCache.current.clear()
+    blockCache.current.set(ch.id, { from: rangeStart, list, blocks })
     return blocks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epgVersion, rangeStart, rangeEnd])
 
   // ---- Focus model
@@ -258,6 +258,19 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedChannel?.id, focusedChannel?.epgKey, focusedBlock?.start, focusedBlock?.p?.title])
 
+  // What the highlight is on, for a screen reader: the focus itself stays on the guide. Written once it has come to
+  // rest, straight into its element, so that nothing is drawn or measured for it and a held arrow costs nothing.
+  const spoken = useRef<HTMLDivElement>(null)
+  const saying = kbd && focusedChannel
+    ? [focusedChannel.id, focusedBlock?.start, focusedBlock?.p?.title].join('|') : ''
+  useEffect(() => {
+    if (!saying || !focusedChannel) return
+    const t = setTimeout(() => {
+      if (spoken.current) spoken.current.textContent = inWords(focusedChannel, focusedBlock)
+    }, 350)
+    return () => clearTimeout(t)
+  }, [saying]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Start at "now", on the playing channel if it's in the list
   const didInit = useRef(false)
   useLayoutEffect(() => {
@@ -277,7 +290,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   // stay put, with the highlight on the channel it was on (its row may have moved).
   const listKey = givenKey ?? channels.length + ':' + (channels[0]?.id ?? '')
   const shown = useRef({ key: listKey, channels, focusId: undefined as string | undefined })
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = shown.current
     shown.current = { key: listKey, channels, focusId: was.focusId }
     if (was.key !== listKey) {
@@ -288,12 +301,21 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       setFocus((f) => ({ row: 0, t: f.t }))
     } else if (was.channels !== channels && was.focusId) {
       const row = channels.findIndex((c) => c.id === was.focusId)
-      if (row >= 0) setFocus((f) => (f.row === row ? f : { row, t: f.t }))
+      const from = was.channels.findIndex((c) => c.id === was.focusId)
+      if (row < 0 || row === from) return
+      setFocus((f) => ({ row, t: f.t }))
+      // The guide goes along with the highlight, which was off the screen otherwise. (With the mouse there is none:
+      // then it stays where it is.)
+      if (kbd && scroller.current) {
+        const { top } = headingTo(scroller.current)
+        sp.scrollTop = Math.max(0, top + (row - from) * rowHeight)
+        reveal(row, null)
+      }
     }
   }, [listKey, channels]) // eslint-disable-line react-hooks/exhaustive-deps
   // (declared after the effect above on purpose: that one needs the channel the highlight was on before the
   // list changed)
-  useEffect(() => {
+  useLayoutEffect(() => {
     shown.current.focusId = channels[clamp(focus.row, 0, Math.max(0, channels.length - 1))]?.id
   }, [focus.row, channels])
 
@@ -637,6 +659,8 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       }
       case 'End': move(channels.length - 1, anchorT, true); break
       case 'Enter': case ' ':
+        // (held a little long, it played the channel and was full screen at once)
+        if (e.repeat) break
         if (fb?.p && !fbLive && onOpen) onOpen(channels[focusRow], fb, focusRow)
         else onPlay(channels[focusRow], focusRow)
         break
@@ -916,8 +940,10 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
         if (hold.current.timer) endHold()
         if (hold.current.fired) { e.preventDefault(); e.stopPropagation() }
       }}
-      role="grid" aria-label="TV guide" data-nav-container="guide"
+      // (it has the arrows to itself, and what the highlight is on is said by `spoken`)
+      role="application" aria-label="TV guide" data-nav-container="guide"
       style={{ '--hw': headerW + 'px', '--rh': rowHeight + 'px' } as React.CSSProperties}>
+      <div className="sr-only" aria-live="polite" ref={spoken} />
       {digits && <div className="g-digits" aria-live="polite">{digits}</div>}
       {!channels.length && <div className="guide-empty">{emptyText || 'No channels.'}</div>}
       <div

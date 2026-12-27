@@ -1,5 +1,6 @@
 // What is known about a movie or episode before it plays: its container, what players call that, languages in words.
 
+import type { MediaProbe } from '@broadcastr/core/types'
 import type { Ctx } from '../http/router'
 
 export const MIME: Record<string, string> = {
@@ -36,6 +37,16 @@ export const plainColours = (codec: string, pixFmt: string | undefined, can: str
   const deep = /1[0-6](le|be)?$|^p01/.test(pixFmt)
   return !deep || codec === 'av1' || codec === 'vp9' || can.includes(codec + '-10')
 }
+
+/** What probe.ts adds to a picture's details: see there */
+export interface Dolby { dolby5?: boolean }
+type Picture = MediaProbe['video'] & Dolby
+/** Dolby Vision with no ordinary picture underneath: what plays it like any other shows it green and purple */
+export const isDolby5 = (video: MediaProbe['video']) => !!(video as Picture)?.dolby5
+/** May it be that, and nobody has looked? (Its pictures have 10 bits.) */
+export const mayBeDolby5 = (video: MediaProbe['video']) =>
+  normVideo(video?.codec) === 'hevc' && /10/.test(video?.pixFmt ?? '') && (video as Picture)?.dolby5 === undefined
+
 export const containerOf = (fmt?: string, ext?: string) => {
   const f = fmt ?? ''
   if (/mp4|mov/.test(f)) return 'mp4'
@@ -125,7 +136,22 @@ const LANGS: Record<string, string> = {
   tur: 'Turkish',
   und: '',
 }
-export const langName = (l?: string) => (l ? LANGS[l.toLowerCase()] ?? l.toUpperCase() : '')
+const NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
+/** The language of a code of two or three letters, as the computer knows it. Undefined: there is none. */
+const nameOf = (code: string) => { try { return NAMES.of(code) } catch { return undefined /* no code at all */ } }
+export const langName = (l?: string) => (l ? LANGS[l.toLowerCase()] ?? nameOf(l) ?? l.toUpperCase() : '')
+
+const BY_NAME = new Map(Object.entries(LANGS).map(([code, name]) => [name.toLowerCase(), code]))
+/**
+ * The language a word in a file's name stands for, by its two letters: "swe", "sv" and "swedish" are all "sv". Only
+ * the languages with a code of two letters: of the others, too many are the ordinary words "new" and "mad".
+ */
+export function langCode (word: string): string | undefined {
+  const code = BY_NAME.get(word) ?? word
+  if (!/^[a-z]{2,3}$/.test(code)) return undefined
+  const short = new Intl.Locale(code).language
+  return short.length === 2 && nameOf(short) ? short : undefined
+}
 
 /** A short name for what's playing: "Chrome", "desktop app", "TiviMate", "VLC" … */
 export const clientName = (ctx: Ctx) => {

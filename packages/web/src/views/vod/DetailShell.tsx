@@ -133,6 +133,7 @@ export function FavButton ({ id, ids, kind }: { id: string, ids: string[], kind:
   useEffect(() => {
     let live = true
     Promise.all(all.map((x) => backend.isFavorite(x))).then((r) => { if (live) setFavs(all.filter((_, i) => r[i])) })
+      .catch(() => undefined)
     return () => { live = false }
   }, [key, v]) // eslint-disable-line react-hooks/exhaustive-deps
   const fav = favs.length > 0

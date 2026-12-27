@@ -24,6 +24,7 @@ interface JfItem {
   SeriesId?: string
   ParentIndexNumber?: number
   IndexNumber?: number
+  IndexNumberEnd?: number
   CollectionType?: string
   MediaSources?: {
     Container?: string
@@ -111,6 +112,7 @@ export function jellyfin (s: MediaServer, deviceId: string): Client {
       seriesId: m.SeriesId,
       season: m.ParentIndexNumber,
       episode: m.IndexNumber,
+      last: (m.IndexNumberEnd ?? 0) > (m.IndexNumber ?? 0) ? m.IndexNumberEnd : undefined,
     }
   }
   return {

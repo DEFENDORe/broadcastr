@@ -4,6 +4,9 @@
 //   - no line of code is longer than 120 characters, unless it is a long text that can't be broken
 //   - no files that import each other in a circle (types may)
 //   - nothing is exported that no other file uses
+//   - no pattern looks back, (?<= or (?<!, in what a browser runs: Safari before 16.4 stops at one, wherever it is
+//   - the web client asks and tells in dialogs and notes of its own, never in the browser's: over a full-screen video
+//     those end the full screen or don't show
 //
 // It needs nothing but the TypeScript the project is built with.
 
@@ -29,6 +32,8 @@ const sources = PACKAGES.flatMap((p) => filesIn(join(ROOT, 'packages', p, 'src')
 for (const s of sources) {
   if (!/^(#!.*\n)?(\/\/|\/\*)/.test(s.text)) problem(s.file, 1, 'starts without a comment saying what it is for')
   findLongLines(s)
+  if (/packages\/(core|web)\//.test(relative(ROOT, s.file).replaceAll('\\', '/'))) findLookingBack(s)
+  if (relative(ROOT, s.file).replaceAll('\\', '/').startsWith('packages/web/')) findBrowserBoxes(s)
 }
 const imports = new Map(sources.map((s) => [s.file, importsOf(s)]))
 findCircles()
@@ -61,6 +66,34 @@ function findLongLines ({ file, text, ast }) {
   }
   visit(ast)
   for (const l of long) problem(file, l + 1, `${lines[l].length} characters long (${MAX} at most)`)
+}
+
+/** alert(), confirm(), prompt(), new Notification(), and the bubble a form shows at a box that is `required` */
+function findBrowserBoxes ({ file, ast }) {
+  const BOXES = /^((window|globalThis|self)\.)?(alert|confirm|prompt|Notification)$/
+  const visit = (node) => {
+    const called = (ts.isCallExpression(node) || ts.isNewExpression(node)) && BOXES.test(node.expression.getText(ast))
+    if (called || (ts.isJsxAttribute(node) && node.name.getText(ast) === 'required')) {
+      const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1
+      problem(file, line, "a box of the browser's own: use ask() (ui/ask.ts), askWhich() or toast()")
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
+}
+
+/** (in a pattern or in a text, as one made at run time is what the build can't warn about) */
+function findLookingBack ({ file, ast }) {
+  const visit = (node) => {
+    const text = node.kind === Kind.RegularExpressionLiteral || ts.isStringLiteralLike(node)
+      || [Kind.TemplateHead, Kind.TemplateMiddle, Kind.TemplateTail].includes(node.kind)
+    if (text && /\(\?<[=!]/.test(node.getText(ast))) {
+      const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1
+      problem(file, line, 'a pattern that looks back, which Safari before 16.4 stops at')
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
 }
 
 /** What a file takes from the others: which file, which names, and whether anything but types */

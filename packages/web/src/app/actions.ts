@@ -4,27 +4,24 @@ import { errMsg } from '@broadcastr/core/lib/util'
 import type { Source, EpgSource } from '@broadcastr/core/types'
 import { backend } from '../backend'
 import { followLeagues } from '../sports/store'
-import { settingsStore, toast, bump, appStore, type Settings } from './state'
+import { settingsStore, toast, bump, listsOf, appStore, type Settings } from './state'
 
-/** Settings that change which channels lists contain */
-const CHANNEL_LIST_SETTINGS: (keyof Settings)[] = [
-  'combineVariants', 'qualityPref', 'hideNoGuide', 'showHidden', 'hideAdult',
-]
 const SPORTS_SETTINGS: (keyof Settings)[] = ['sportsLeagues', 'sportsScores', 'sportsEnabled']
-const VOD_LIST_SETTINGS: (keyof Settings)[] = ['combineVariants', 'qualityPref', 'lang', 'showPicks']
 
 export async function updateSettings (patch: Partial<Settings>) {
   const before = settingsStore.get()
   settingsStore.set(patch)
   try {
-    await backend.savePrefs(patch)
+    await backend.savePrefs(patch, before)
   } catch (e) {
     toast('Could not save the setting: ' + errMsg(e), 'error')
   }
   // (the server goes by what is saved: asked any sooner, it answered for the leagues there were before)
   if (SPORTS_SETTINGS.some((k) => k in patch && patch[k] !== before[k])) followLeagues()
-  if (CHANNEL_LIST_SETTINGS.some((k) => k in patch && patch[k] !== before[k])) bump(['channels'])
-  if (VOD_LIST_SETTINGS.some((k) => k in patch && patch[k] !== before[k])) bump(['movies', 'series'])
+  const lists = listsOf(Object.fromEntries(
+    Object.entries(patch).filter(([k, v]) => v !== before[k as keyof Settings])
+  ))
+  if (lists.length) bump(lists)
 }
 
 export async function saveSource (source: Source, opts?: { refresh?: boolean, file?: Blob }) {

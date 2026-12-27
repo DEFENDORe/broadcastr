@@ -3,6 +3,7 @@
 // Whatever the layout, it is one scrolling box that only holds the rows on screen, so a category
 // of thousands of titles costs the same as one of fifty.
 
+import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Movie, Series } from '@broadcastr/core/types'
@@ -200,7 +201,7 @@ const versionsTip = (n: number) =>
 export function freshLabel (item: Movie | Series) {
   const fresh = 'fresh' in item ? item.fresh : undefined
   if (!fresh) return ''
-  return fresh.count === 1 ? `New: S${fresh.season}E${fresh.episode}` : `${fresh.count} new episodes`
+  return fresh.count === 1 ? `New: ${episodeLabel(fresh)}` : `${fresh.count} new episodes`
 }
 const stars = (item: Movie | Series) => item.rating ? '★ ' + (+item.rating).toFixed(1) : ''
 

@@ -1,17 +1,20 @@
 // What belongs to a profile: favourites, channel order, progress, continue watching, watch history, backup and restore.
 
-import type { ItemKind, Source, EpgSource, Progress, Play, ManagedFilter } from '@broadcastr/core/types'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import type { ItemKind, Library, Source, EpgSource, Progress, Play, ManagedFilter } from '@broadcastr/core/types'
 import { VERSION } from '../../app'
 import { HttpError } from '../../http/router'
 import { clientName } from '../../stream/vodInfo'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
 const FILTERS: ManagedFilter[] = ['hidden', 'guide', 'version', 'joined', 'look']
 
-export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
+export function userDataRoutes ({ r, app, s, me, isAdmin, viewer, maySet, mayRead, readsPublic }: Api) {
   r.get('/api/favorites', (ctx) => ctx.json(s.userdata.favorites(me(ctx).id)))
   r.post('/api/favorites/toggle', async (ctx) => {
-    const b = await ctx.body<{ itemId: string, kind: ItemKind }>()
+    const b = shaped(await ctx.body<{ itemId: string, kind: ItemKind }>(), { itemId: 'text', kind: 'text' })
     const on = s.userdata.toggleFavorite(me(ctx).id, b.itemId, b.kind)
     // (what it has now is what later episodes are new against)
     if (on && b.kind === 'series') s.newEpisodes.soon()
@@ -24,6 +27,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   r.get('/api/chanprefs', (ctx) => ctx.json(s.queries.chanPrefs()))
   r.post('/api/chanprefs/move', async (ctx) => {
     const b = await ctx.body<{ ids: string[], id: string, dir: -1 | 1 }>()
+    shaped(b, { ids: 'texts', id: 'text', dir: 'number' })
     s.userdata.moveInOrder(me(ctx).id, b.ids, b.id, b.dir)
     return ctx.json({ ok: true })
   })
@@ -52,11 +56,11 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   }, 'admin')
   // Every group of a kind as the IPTV Manager lists them: under the names their provider gave them, and those
   // left out too, marked
-  r.get('/api/manage/groups', (ctx) => {
-    const kind = ctx.query.get('kind')
-    return ctx.json(s.queries.groupsFor(
-      viewer(ctx), kind === 'movie' || kind === 'series' ? kind : 'live', true, true
-    ))
+  r.get('/api/manage/groups', async (ctx) => {
+    const asked = ctx.query.get('kind')
+    const kind = asked === 'movie' || asked === 'series' ? asked : 'live'
+    await s.queries.countFirst(viewer(ctx), kind)
+    return ctx.json(s.queries.groupsFor(viewer(ctx), kind, true, true))
   }, 'admin')
   // Settings → Channels: every channel, with what was chosen for it by hand, and choosing it there
   r.get('/api/manage/channels', async (ctx) => {
@@ -131,7 +135,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
       // (and every channel whose guide was moved in time is on time again)
       s.shifts.clear()
       s.queries.clearPins()
-      s.scheduler.rules.guideChanged(ids)
+      await s.scheduler.rules.guideChanged(ids)
     } else if (what === 'joined') {
       s.joins.clear()
     } else if (what === 'hidden' || what === 'order' || what === 'version' || what === 'groups') {
@@ -143,24 +147,30 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   r.get('/api/progress', (ctx) =>
     ctx.json(s.userdata.progressFor(me(ctx).id, (ctx.query.get('ids') ?? '').split(',').filter(Boolean))))
   r.post('/api/progress/lookup', async (ctx) =>
-    ctx.json(s.userdata.progressFor(me(ctx).id, ((await ctx.body<{ ids?: string[] }>()).ids ?? []).slice(0, 20_000))))
+    ctx.json(s.userdata.progressFor(
+      me(ctx).id, (shaped(await ctx.body<{ ids?: string[] }>(), { ids: 'texts?' }).ids ?? []).slice(0, 20_000)
+    )))
   r.post('/api/progress', async (ctx) => {
     const b = await ctx.body<Progress & { notify?: boolean, seen?: unknown }>()
+    shaped(b, { itemId: 'text', kind: 'text', position: 'number', duration: 'number', title: 'text?' })
     s.userdata.saveProgress(me(ctx).id, b)
     // (a provider's film: the parts that have played, of which the server can make pictures while it keeps them)
-    if (b.seen) try { s.vod.played(s.vod.item(b.kind, b.itemId), b.seen) } catch { /* no such film any more */ }
+    if (b.seen && b.kind !== 'recording') {
+      try { s.vod.played(s.vod.item(b.kind, b.itemId), b.seen) } catch { /* no such film any more */ }
+    }
     if (b.notify) s.userdata.progressChanged(me(ctx).id)
     return ctx.json({ ok: true })
   })
-  // Seen to the end, or not at all, said by hand (an episode, a season of them, a film and its copies)
+  // Seen to the end, or not at all, said by hand (an episode, a season of them, a film and its copies,
+  // a recording)
   r.post('/api/progress/mark', async (ctx) => {
     const b = await ctx.body<{ kind?: string, ids?: unknown, watched?: boolean }>()
     const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 2000) : []
-    s.userdata.mark(me(ctx).id, b.kind === 'episode' ? 'episode' : 'movie', ids, !!b.watched)
+    s.userdata.mark(me(ctx).id, b.kind === 'episode' || b.kind === 'recording' ? b.kind : 'movie', ids, !!b.watched)
     return ctx.json({ ok: true })
   })
   r.post('/api/progress/delete', async (ctx) => {
-    const ids = (await ctx.body<{ ids: string[] }>()).ids ?? []
+    const ids = shaped(await ctx.body<{ ids?: string[] }>(), { ids: 'texts?' }).ids ?? []
     for (const id of ids) app.db.run('DELETE FROM progress WHERE user_id = ? AND item_id = ?', me(ctx).id, id)
     return ctx.json({ ok: true })
   })
@@ -179,17 +189,24 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
   r.get('/api/continue', (ctx) =>
     ctx.json(s.userdata.continueItems(
       me(ctx).id,
-      (ctx.query.get('kinds') || 'movie,episode').split(',') as ('movie' | 'episode')[],
+      // (a page from before recordings were among them asks for these two, and says nothing of it)
+      (ctx.query.get('kinds') || 'movie,episode').split(',') as Progress['kind'][],
       Number(ctx.query.get('limit')) || 24
     )))
   r.post('/api/continue/hide', async (ctx) => {
-    const b = await ctx.body<{ kind: 'movie' | 'episode', id: string }>()
+    const b = await ctx.body<{ kind: Progress['kind'], id: string }>()
+    shaped(b, { kind: 'text', id: 'text' })
     s.userdata.hideContinue(me(ctx).id, b.kind, b.id)
     return ctx.json({ ok: true })
   })
   r.get('/api/plays', (ctx) => ctx.json(s.userdata.plays(me(ctx).id)))
   r.post('/api/plays', async (ctx) => {
     const b = await ctx.body<{ play: Play, final?: boolean }>()
+    shaped(b, { play: 'thing' })
+    shaped(b.play, {
+      id: 'text', kind: 'text', itemId: 'text', groupId: 'text', title: 'text', sub: 'text?', image: 'text?',
+      started: 'number', updated: 'number', seconds: 'number',
+    })
     s.userdata.savePlay(me(ctx).id, { ...b.play, client: clientName(ctx) }, !!b.final, ctx.device)
     return ctx.json({ ok: true })
   })
@@ -215,25 +232,61 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer }: Api) {
     )
     return ctx.json(data)
   })
+  /**
+   * The libraries in a backup file, with those of their folders that are here: on another computer, or with a drive
+   * that isn't plugged in, there may be none of them
+   */
+  const bringBack = (list: unknown, count: { back: number, foldersMissing: number }) => {
+    for (const lib of (Array.isArray(list) ? list : []) as Library[]) {
+      if (!Array.isArray(lib?.paths) || (lib.kind !== 'movies' && lib.kind !== 'tv')) continue
+      const all = lib.paths.filter((p) => typeof p === 'string' && !!p.trim()).map((p) => resolve(p.trim()))
+      const paths = all.filter((p) => existsSync(p))
+      count.foldersMissing += all.length - paths.length
+      const id = /^[\w-]{1,80}$/.test(lib.id) ? lib.id : undefined
+      // (set up again by hand since: the same folder in two libraries has every film twice)
+      const there = s.library.list().some((x) => x.id !== id && paths.some((p) => x.paths.includes(p)))
+      if (!paths.length || there) continue
+      s.library.save({ ...lib, id, name: String(lib.name ?? ''), paths })
+      count.back++
+    }
+  }
   r.post('/api/restore', async (ctx) => {
     const b = await ctx.body<any>()
     const user = b.user ?? {}
+    if (isAdmin(ctx)) {
+      // (asked before anything is put back: refused half way, half of it would be there)
+      maySet(ctx, b.serverSettings)
+      for (const src of (b.sources ?? []) as Source[]) {
+        const had = src.id ? app.source(src.id) : undefined
+        mayRead(ctx, src.url, had?.url)
+        mayRead(ctx, src.epgUrl, had?.epgUrl)
+      }
+      for (const e of (b.epg ?? b.epgSources ?? []) as EpgSource[]) {
+        mayRead(ctx, e.url, e.id ? s.catalog.epg(e.id)?.url : undefined)
+      }
+    }
     s.userdata.importUser(me(ctx).id, user)
     let sources = 0
+    const libraries = { back: 0, foldersMissing: 0 }
     if (isAdmin(ctx)) {
+      // (which folders are a library is chosen at home; from outside the rest is put back without them)
+      if (!ctx.outside || app.settings.adminOutside) bringBack(b.libraries, libraries)
       for (const src of (b.sources ?? []) as Source[]) {
         if (src.type !== 'xtream' && src.type !== 'm3u') continue
         // (when it was last read says something about the server it comes from: here it is read now)
-        s.catalog.saveSource({ ...src, lastSync: undefined, status: undefined })
+        const publicOnly = readsPublic(ctx, src, src.id ? app.source(src.id) : undefined)
+        s.catalog.saveSource({ ...src, lastSync: undefined, status: undefined, publicOnly })
         sources++
       }
       for (const e of (b.epg ?? b.epgSources ?? []) as EpgSource[]) {
-        if (e.url) s.catalog.saveEpg({ ...e, lastSync: undefined, status: undefined })
+        if (!e.url) continue
+        const publicOnly = readsPublic(ctx, e, e.id ? s.catalog.epg(e.id) : undefined)
+        s.catalog.saveEpg({ ...e, lastSync: undefined, status: undefined, publicOnly })
       }
       if (b.serverSettings) app.updateSettings(b.serverSettings)
-      for (const rule of b.rules ?? []) s.scheduler.rules.save(rule)
+      for (const rule of b.rules ?? []) await s.scheduler.rules.save(rule)
       if (sources) setTimeout(() => s.catalog.autoRefresh(), 500)
     }
-    return ctx.json({ ok: true, sources })
+    return ctx.json({ ok: true, sources, libraries })
   })
 }

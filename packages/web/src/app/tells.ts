@@ -1,11 +1,13 @@
 // What this page tells the server's log by itself, to find out afterwards what went wrong on a TV nobody was looking
 // at: how each thing it played went (player/diary.ts), faults in the page, and that it had lost the server. It goes to
-// the broadcastr server it is on and nowhere else.
+// the broadcastr server it is on and nowhere else. What a press asked for and the server refused is also said on the
+// screen, where the page itself didn't (untold.ts).
 
 import { post } from '../backend/http'
 import { Diary, type Told } from '../player/diary'
 import { itemId, playerStore } from '../player/state'
-import { appStore } from './state'
+import { appStore, toast } from './state'
+import { untold } from './untold'
 
 /** So many faults of a page are told: one that comes back with every frame says nothing new */
 const MOST = 12
@@ -37,7 +39,18 @@ export function installTells () {
   window.addEventListener('error', (e) => {
     if (e.error || e.message) fault('hit an error', said(e.error ?? e.message))
   })
-  window.addEventListener('unhandledrejection', (e) => fault('hit an error', said(e.reason)))
+  // (a controller's and a remote's buttons arrive as keys and clicks too)
+  let pressed = -Infinity
+  for (const on of ['pointerdown', 'keydown', 'click', 'change']) {
+    window.addEventListener(on, () => { pressed = performance.now() }, true)
+  }
+  window.addEventListener('unhandledrejection', (e) => {
+    fault('hit an error', said(e.reason))
+    const words = untold({
+      reason: e.reason, since: performance.now() - pressed, shown: appStore.get().toast?.text,
+    })
+    if (words) toast(words, 'error')
+  })
 
   const diary = new Diary()
   // (what it says of itself has gone from the player by the time that something has ended)

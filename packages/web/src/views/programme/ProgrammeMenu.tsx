@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import type { Channel } from '@broadcastr/core/types'
 import { createStore, useStore } from '../../lib/store'
 import type { Block } from '../../guide/blocks'
+import { isTopScope } from '../../input/spatial'
 import { ProgrammeCard, usePlace } from './ProgrammeCard'
 import { openProgramme } from './store'
 
@@ -38,8 +39,13 @@ function Popup ({ ch, block, at, lineup, favIds }: Menu) {
     top: at.y + height + 8 > window.innerHeight ? at.y - height : at.y,
   }))
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu() } }
-    const away = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) closeMenu() }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isTopScope(ref.current)) { e.stopPropagation(); closeMenu() }
+    }
+    // (a question that this menu led to lies over it, and is answered without closing it)
+    const away = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node) && isTopScope(ref.current)) closeMenu()
+    }
     window.addEventListener('keydown', key, true)
     window.addEventListener('pointerdown', away, true)
     window.addEventListener('resize', closeMenu)

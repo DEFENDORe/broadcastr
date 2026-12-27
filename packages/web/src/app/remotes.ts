@@ -184,10 +184,12 @@ export async function bringHere () {
   if (!there || !state?.item) return
   const at = Math.floor(placeOf(s, there) / (state.timeshift ? 1000 : 1))
   const ref = state.item.kind === 'catchup' ? { ...state.item, from: state.item.start! + at * 1000 } : state.item
-  const { findItem } = await import('./driven')
+  const { findItem, lineup } = await import('./driven')
   const item = await findItem(ref).catch(() => undefined)
   if (!item) { toast('That is no longer in the library or the channel list.', 'error'); return }
   if (!await tell({ do: 'player', what: 'stop' })) return
   stopDriving()
   void player.play(item, { mode: 'dock', at: state.live || ref.kind === 'catchup' ? undefined : at, here: true })
+  // (or channel up and down went through whatever list was used here last)
+  if (item.kind === 'live') void lineup(item)
 }

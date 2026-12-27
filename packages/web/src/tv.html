@@ -37,7 +37,11 @@
     const frame = document.getElementById('client')
     function times () {
       if (window.broadcastrHost) return 0
-      try { return TIMES[JSON.parse(localStorage.getItem('bcr.web.size'))] || 0 } catch { return 0 }
+      try {
+        const size = JSON.parse(localStorage.getItem('bcr.web.size')) || (localStorage.getItem('bcr.web.couched') ? 'tv' : '')
+        // (as on a TV: 720 high, whatever the window is)
+        return size === 'tv' ? Math.max(1, window.innerHeight / HEIGHTS.auto) : TIMES[size] || 0
+      } catch { return 0 }
     }
     const web = times() > 0
 

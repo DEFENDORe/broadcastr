@@ -53,11 +53,17 @@ volumes:
 
 The image includes the ffmpeg build broadcastr is tested with. Changes in your media folders show up within seconds; on network drives, and with Docker Desktop on Windows or macOS (which don't pass file changes into the container), within 15 minutes.
 
+**Not as root.** The server runs as root inside the container unless you say otherwise. For a new installation, add `--user 1000:1000` (your own numbers: `id -u` and `id -g`; in Compose, `user: "1000:1000"`). The recordings folder has to be writable for that user. Data from a container that ran as root belongs to root, and has to be handed over first.
+
+**On the default Docker network** devices can't find the server by themselves: type its address into the TV apps, and into Plex for the HDHomeRun tuner. With `--network host` (Linux; it replaces the `-p` options) they find it. [Watching away from home](remote-access.md#docker) says what remote access needs.
+
+Docker shows the container as unhealthy when the server no longer answers.
+
 To convert video on an Intel or AMD graphics chip on Linux, pass the device through: `--device /dev/dri:/dev/dri`. See [Hardware encoding and decoding](#hardware-encoding-and-decoding).
 
 ## Desktop app
 
-The desktop app is the server, with an icon in the system tray (the menu bar on a Mac). It has no window of its own: **Open Broadcastr** in the icon's menu opens the web app in your browser, as on any other device, and starting the app does the same. The server keeps running in the tray so recordings still happen; **Quit** stops it. The menu also has **Start When I Log In**, the recordings and data folders, the server log, **Check for Updates…** and a link to the project on GitHub.
+The desktop app is the server, with an icon in the system tray (the menu bar on a Mac). It has no window of its own: **Open Broadcastr** in the icon's menu opens the web app in your browser, as on any other device, and starting the app does the same. The server keeps running in the tray so recordings still happen, and the computer doesn't go to sleep by itself while something is recorded or watched; **Quit** stops it. The menu also has **Start When I Log In**, the recordings and data folders, the server log, **Check for Updates…** and a link to the project on GitHub.
 
 Download the installer for your system from [the website](https://defendore.github.io/broadcastr/#download) or the [releases page](https://github.com/DEFENDORe/broadcastr/releases), which also has the checksums:
 
@@ -150,14 +156,14 @@ The one choice covers both directions: the chip encodes the new video, and also 
 
 You can change the setting while something is playing. Live TV carries on by itself, at most with a short gap in the sound; a film or episode that is being converted loads again for a moment and goes on from where it was.
 
-The same page sets how many conversions may run at once (**Conversions at once**). **Activity → Right now** shows each conversion's speed: anything below 1× can't keep up.
+The same page sets how many conversions may run at once (**Conversions at once**). **Activity → Now** shows each conversion's speed: anything below 1× can't keep up.
 
 ## Updating
 
-**Settings → Updates** tells an admin when a new version has been published. broadcastr never updates without asking, as it may be recording.
+**Settings → Updates** tells an admin when a new version has been published. broadcastr never updates without asking, as it may be recording. Coming from 0.2.0, read [Updating from 0.2.0](upgrading.md) first: what works differently, and how to go back.
 
 - **Docker:** `git pull`, build the image again and recreate the container. The `/data` volume keeps everything.
-- **Desktop app:** choose **Check for Updates…** in the menu of its tray icon. On Windows, and with the AppImage on Linux, the app downloads the new version and restarts into it. On a Mac, and with the `.deb`, it opens the download page: install the new version over the old one.
+- **Desktop app:** choose **Check for Updates…** in the menu of its tray icon. On Windows, and with the AppImage on Linux (in a folder you may write to), the app downloads the new version and restarts into it. On a Mac, and with the `.deb`, it opens the download page: install the new version over the old one.
 - **Node.js:** `git pull`, then `npm install`, `npm run ffmpeg`, `npm run build`, and restart.
 
 A page left open on a TV reloads by itself after an update, once nobody is using it.

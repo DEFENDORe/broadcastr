@@ -13,6 +13,11 @@ const READ_CHUNK = 256 * 1024
 const MAX_AHEAD_SEC = 20
 /** A network that is gone is asked again for this long (ms) before playback is given up */
 const PATIENCE = 45_000
+/** With this much in hand (s) small pieces are gathered for a moment (ms): each handed on costs a weak device time */
+const COMFORTABLE = 1
+const GATHER_MS = 120
+/** A piece smaller than this (bytes) was all there was: a fast channel is never held up by that */
+const SMALL = 48 * 1024
 /** The browser's number for "I can't play that" (a DOMException's), as the library passes it on */
 export const NOT_SUPPORTED = 9
 
@@ -37,9 +42,8 @@ export function inHand (v: HTMLVideoElement) {
 export class TsPlayback {
   private player: MpegtsLib.Player | null = null
   private ctrl = new AbortController()
-  /** Offset playback started at, and the wall time it maps to */
+  /** Offset playback started at */
   readonly startOffset: number
-  readonly startTime: number
   /** video.currentTime at the moment the first frame played */
   private baseCurrentTime: number | null = null
   delivered = 0
@@ -55,7 +59,6 @@ export class TsPlayback {
     nextBoundary: (pos: number) => number | undefined = () => undefined
   ) {
     this.startOffset = startOffset
-    this.startTime = source.timeAt(startOffset)
     const self = this
     const signal = this.ctrl.signal
 
@@ -66,7 +69,7 @@ export class TsPlayback {
       private aborted = false
       constructor (_seekHandler: unknown, _config: unknown) {
         super('broadcastr-buffer-loader')
-        this._needStash = true
+        this._needStash = false
       }
       static isSupported () { return true }
       async open (_dataSource: unknown, range: { from: number }) {
@@ -120,6 +123,7 @@ export class TsPlayback {
               received += data.byteLength
               this.pos += data.byteLength
               self.delivered = this.pos
+              if (data.byteLength < SMALL && self.started && self.bufferedAhead() > COMFORTABLE) await sleep(GATHER_MS)
             }
           } catch (e) {
             if (this.aborted || signal.aborted) return
@@ -150,8 +154,9 @@ export class TsPlayback {
       {
         customLoader: BufferLoader as any,
         enableWorker: false,
-        enableStashBuffer: true,
-        stashInitialSize: 256 * 1024,
+        // (the library would gather a quarter of a megabyte before it looks at any of it: at the pace of a live
+        // channel, that is most of a second in which the first picture is here and nobody sees it)
+        enableStashBuffer: false,
         lazyLoad: false,
         liveBufferLatencyChasing: false,
         autoCleanupSourceBuffer: true,
@@ -196,6 +201,15 @@ export class TsPlayback {
       return false
     }
     return now - this.lastTime.at > 1500
+  }
+
+  private began: number | undefined
+  /** The wall time of where it began. The server says so once it has something, which may be after this did begin. */
+  private get startTime () {
+    if (this.began !== undefined) return this.began
+    const at = this.source.timeAt(this.startOffset)
+    if (this.source.timed !== false) this.began = at
+    return at
   }
 
   /** Has it shown a picture yet? */

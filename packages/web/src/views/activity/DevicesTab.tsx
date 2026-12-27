@@ -10,8 +10,10 @@ import { toast, bump, useIsAdmin } from '../../app/state'
 import { fmtWatch } from '../../data/stats'
 import { Icon } from '../../ui/Icon'
 import { ask } from '../../ui/ask'
+import { Failed } from '../../ui/Failed'
 import { openRemote } from '../../ui/Remote'
 import { DEVICE_ICONS as ICONS } from '../../ui/remoteParts'
+import { BY_OUTSIDE, BY_OUTSIDE_TIP } from '../../ui/tips'
 import { drive, useRemotes } from '../../app/remotes'
 import { useCouch } from '../../input/couch'
 import { errMsg, fmtBytes, fmtTime } from '@broadcastr/core/lib/util'
@@ -57,13 +59,14 @@ export function DevicesTab () {
   const version = useDataVersion('devices', 'plays')
   // (what they do changes by the second, how much they did by the minute)
   const tick = useNow(5000)
-  const [list, loading] = useAsync(() => get<Device[]>('/api/devices'), [version, tick], [] as Device[])
+  const [list, loading, failed] = useAsync(() => get<Device[]>('/api/devices'), [version, tick], [] as Device[])
   const [openId, setOpen] = useState<string | null>(null)
   const open = list.find((d) => d.id === openId)
   const used = list.filter((d) => sum(d, 'seconds') > 0).sort((a, b) => sum(b, 'seconds') - sum(a, 'seconds'))
   const total = used.reduce((n, d) => n + sum(d, 'seconds'), 0)
   const active = list.filter((d) => d.now.length)
 
+  if (failed && !list.length) return <Failed failed={failed} what="The devices" />
   if (!list.length) return <div className="now-empty muted">{loading ? 'Looking…' : 'No devices yet.'}</div>
   return (
     <div data-nav-lines className="devices">
@@ -94,8 +97,7 @@ export function DevicesTab () {
         {list.map((d) => <DeviceCard key={d.id} d={d} now={tick} who={admin} onOpen={() => setOpen(d.id)} />)}
       </div>
       <p className="muted small">
-        Watch time and data are counted from when this page was
-        added. {admin ? 'You see everyone\'s devices.' : 'You see your own devices.'}
+        Watch time and data are of the last 30 days. {admin ? 'You see everyone\'s devices.' : 'You see your own devices.'}
       </p>
       {open && <DeviceDialog d={open} now={tick} onClose={() => setOpen(null)} />}
     </div>
@@ -158,6 +160,7 @@ function DeviceCard ({ d, now, who, onOpen }: { d: Device, now: number, who: boo
           <small>
             {[
               d.current && 'This device',
+              d.outside && d.online && (d.homeIp ? BY_OUTSIDE : 'Away from home'),
               d.named || d.model ? whatItIs(d) : d.screen,
               who && d.userName,
             ].filter(Boolean).join(' · ')}
@@ -221,7 +224,7 @@ function DeviceDialog ({ d, now, onClose }: { d: Device, now: number, onClose: (
   const couch = useCouch()
   const open = useRemotes((s) => s.devices.find((x) => x.id === d.id))
   const remove = async () => {
-    if (!await ask(`Sign ${d.name} out and forget it? What was watched on it stays in the history.`, 'Sign it out')) {
+    if (!await ask(`Sign ${d.name} out and forget it? What was watched on it stays in the history.`, 'Sign it out', 'danger')) {
       return
     }
     try {
@@ -300,7 +303,15 @@ function DeviceDialog ({ d, now, onClose }: { d: Device, now: number, onClose: (
           <Fact name="Data, 30 days">
             {fmtBytes(sum(d, 'bytes'))} <span className="muted">({fmtBytes(sum(d, 'bytes', 1))} today)</span>
           </Fact>
-          <Fact name="Address">{d.ip}</Fact>
+          <Fact name="Address">
+            {d.ip}{d.outside && !d.homeIp ? ' (outside your home)' : ''}
+            {d.homeIp && <span className="muted"> {BY_OUTSIDE}. {BY_OUTSIDE_TIP}</span>}
+          </Fact>
+          <Fact name="Last from outside">
+            {d.outsideAt && !d.outside
+              ? new Date(d.outsideAt).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })
+              : undefined}
+          </Fact>
           <Fact name="First seen">
             {new Date(d.first).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })}
           </Fact>

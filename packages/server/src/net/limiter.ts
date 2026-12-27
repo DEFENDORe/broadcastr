@@ -1,6 +1,10 @@
 // Provider connection slots. Most IPTV accounts allow one or two streams at once, answer an extra
 // one with HTTP 458, and keep counting a closed connection for a moment. Every connection the server
 // opens to a source goes through here, for every user, so broadcastr never races itself.
+//
+// Every "how long ago" in here goes by a clock that can't be set (net/passed.ts).
+
+import { passed, passedAt } from './passed'
 
 export interface Slot {
   release: () => void
@@ -32,6 +36,8 @@ export interface Slot {
   /** A stream address of the source, as this slot's login asks for it. Whatever opens the
    *  connection must pass the address through here, or it plays on a login that wasn't counted. */
   url: (address: string) => string
+  /** It is used for something else from now on, without having been given back in between */
+  rename: (label: string, kind: SlotKind) => void
   /** Something to do when it is given back, before anybody else gets it */
   onRelease: (fn: () => void) => void
 }
@@ -65,6 +71,7 @@ interface Waiter {
   timer: ReturnType<typeof setTimeout>
   since: number
 }
+/** `since`: by the computer's clock, as it is only shown */
 interface Held { label: string, kind: SlotKind, login: number, since: number }
 
 /** Providers count a closed connection a little longer; a freed slot is held back briefly.
@@ -129,7 +136,7 @@ export class ConnectionLimiter {
   /** Limits found out the hard way (the provider refused one more stream), kept for a few hours */
   private learned = new Map<string, { limit: number, at: number }>()
   learn (sourceId: string, limit: number) {
-    if (limit > 0 && !this.configured(sourceId)[0]) this.learned.set(sourceId, { limit, at: Date.now() })
+    if (limit > 0 && !this.configured(sourceId)[0]) this.learned.set(sourceId, { limit, at: passed() })
   }
 
   /** Streams each login allows: as configured, else (a source told not to limit) what was learned. [0] = no limit. */
@@ -138,7 +145,7 @@ export class ConnectionLimiter {
     if (set[0]) return set
     const l = this.learned.get(sourceId)
     if (!l) return [0]
-    if (Date.now() - l.at > 6 * 3600_000) { this.learned.delete(sourceId); return [0] }
+    if (passed() - l.at > 6 * 3600_000) { this.learned.delete(sourceId); return [0] }
     return [l.limit]
   }
 
@@ -165,7 +172,7 @@ export class ConnectionLimiter {
   private pauses = new Map<string, { ms: number, at: number }>()
   private pause (key: string, usual: number) {
     const p = this.pauses.get(key)
-    return p && Date.now() - p.at < PAUSES_KEPT_MS ? p.ms : usual
+    return p && passed() - p.at < PAUSES_KEPT_MS ? p.ms : usual
   }
 
   /** How long this source needs after a connection closes before the next one is opened */
@@ -186,7 +193,7 @@ export class ConnectionLimiter {
   private settleLeft (sourceId: string, login: number, soon = false) {
     const t = this.noticed(sourceId + '|' + login)
     const pause = soon ? this.restMs(sourceId) : this.settleMs(sourceId)
-    return t ? Math.max(0, pause - (Date.now() - t)) : 0
+    return t ? Math.max(0, pause - (passed() - t)) : 0
   }
 
   private full = new Map<string, { status: number, at: number }>()
@@ -200,7 +207,7 @@ export class ConnectionLimiter {
    */
   channelRefused (sourceId: string, login: number, status: number) {
     const key = sourceId + '|' + login
-    const now = Date.now()
+    const now = passed()
     const had = this.refusals.get(key)
     const r = had && now - had.at < WAS_FULL_MS ? had : { n: 0, first: now, at: now }
     r.n++
@@ -222,7 +229,7 @@ export class ConnectionLimiter {
     const r = this.refusals.get(key)
     const f = this.full.get(key)
     const at = Math.max(r?.at ?? 0, f?.at ?? 0)
-    const now = Date.now()
+    const now = passed()
     if (now - at >= WAS_FULL_MS) return 0
     const gap = CHANNEL_AGAIN[Math.min(Math.max(r?.n ?? 0, 1), CHANNEL_AGAIN.length) - 1]
     return Math.max(0, at + (picked ? Math.min(gap, PICKED_MS) : gap) - now)
@@ -238,7 +245,7 @@ export class ConnectionLimiter {
     if (!r) return
     this.refusals.delete(key)
     if (r.n < 2) return
-    const s = Math.round((Date.now() - r.first) / 1000)
+    const s = Math.round((passed() - r.first) / 1000)
     this.onNote(sourceId, `refused a stream ${r.n} times, as its streams were all in use, for ${s} s, then gave it`)
   }
 
@@ -248,14 +255,14 @@ export class ConnectionLimiter {
   /** Connections opened lately, per login. A provider may mind how many there are, not only how soon. */
   private opened = new Map<string, number[]>()
   private count (key: string) {
-    const now = Date.now()
+    const now = passed()
     this.opened.set(key, [...(this.opened.get(key) ?? []).filter((at) => now - at < 60_000), now])
   }
 
   /** How long the provider takes to notice that a connection is over (ms), per login, and by when it has */
   private lags = new Map<string, { lag: number, at: number, until: number }>()
   private hungUp (key: string, lag?: number) {
-    const now = Date.now()
+    const now = passed()
     const last = this.lags.get(key)
     if (lag === undefined && last && now - last.at < LAG_KEPT_MS) last.until = now + last.lag
     else this.lags.set(key, { lag: lag ?? 0, at: now, until: now + (lag ?? 0) })
@@ -263,13 +270,13 @@ export class ConnectionLimiter {
   }
   /** A connection has ended: the provider may go on counting it for a while */
   private freed (key: string) {
-    this.freedAt.set(key, Date.now())
+    this.freedAt.set(key, passed())
     this.ended.set(key, [...this.stillCounted(key), this.noticed(key)!])
   }
   private ended = new Map<string, number[]>()
   /** Those that ended so lately that the provider may still count them: when it will have noticed each */
   private stillCounted (key: string) {
-    return (this.ended.get(key) ?? []).filter((t) => Date.now() - t < SETTLE_MAX_MS)
+    return (this.ended.get(key) ?? []).filter((t) => passed() - t < SETTLE_MAX_MS)
   }
   private noticed (key: string) {
     const t = this.freedAt.get(key)
@@ -277,12 +284,15 @@ export class ConnectionLimiter {
   }
 
   private refused (
-    sourceId: string, login: number, times: number, status: number | undefined, first: number, at?: number
+    sourceId: string, login: number, times: number, status: number | undefined, firstAsked: number, given?: number
   ) {
     const key = sourceId + '|' + login
+    // (whoever asked noted those by the computer's clock)
+    const first = passedAt(firstAsked)
+    const at = given && passedAt(given)
     const closed = this.freedAt.get(key), noticed = this.noticed(key)
     const needed = at && closed ? at - closed : 0
-    if (!at && isLimitStatus(status)) this.full.set(key, { status: status!, at: Date.now() })
+    if (!at && isLimitStatus(status)) this.full.set(key, { status: status!, at: passed() })
     const rest = this.restMs(sourceId)
     // It was the pause that was too short, then: it did for this one, or the provider took the two for one stream too
     // many and stays full. (Any longer, and it was something else.)
@@ -291,7 +301,7 @@ export class ConnectionLimiter {
       : isLimitStatus(status) && !!noticed && first - noticed <= SETTLE_MAX_MS
     if (tooSoon) {
       const ms = Math.min(enough || SETTLE_MAX_MS, rest + REST_STEP_MS)
-      this.pauses.set(sourceId + '|film', { ms, at: Date.now() })
+      this.pauses.set(sourceId + '|film', { ms, at: passed() })
     }
     const how = `refused a film ${times} time${times > 1 ? 's' : ''} (${status ? `it answered ${status}` : 'no answer'})`
     const then = needed && needed < 600_000 ? `, until ${(needed / 1000).toFixed(1)} s after the last connection ended`
@@ -303,14 +313,14 @@ export class ConnectionLimiter {
   /** Did a connection on this login close in the last few seconds? */
   recentlyFreed (sourceId: string, login = 0) {
     const t = this.freedAt.get(sourceId + '|' + login)
-    return !!t && Date.now() - t < RECENT_MS
+    return !!t && passed() - t < RECENT_MS
   }
 
   /** How long ago a connection to this source last closed, on any login (Infinity: none has) */
   quietFor (sourceId: string) {
     let last = -Infinity
     for (const [key, at] of this.freedAt) if (key.slice(0, key.lastIndexOf('|')) === sourceId) last = Math.max(last, at)
-    return Date.now() - last
+    return passed() - last
   }
 
   /**
@@ -323,7 +333,7 @@ export class ConnectionLimiter {
   refusedSoonAfterClose (sourceId: string, login = 0) {
     if (!this.recentlyFreed(sourceId, login)) return false
     const now = this.settleMs(sourceId)
-    this.pauses.set(sourceId, { ms: Math.min(SETTLE_MAX_MS, now + 800), at: Date.now() })
+    this.pauses.set(sourceId, { ms: Math.min(SETTLE_MAX_MS, now + 800), at: passed() })
     return true
   }
 
@@ -370,8 +380,9 @@ export class ConnectionLimiter {
     let counted = false
     return {
       sourceId,
-      label,
+      get label () { return key.label },
       login,
+      rename: (to, what) => { key.label = to; key.kind = what },
       soon: this.recentlyFreed(sourceId, login),
       hungUp: (lag) => { this.hungUp(id, lag) },
       came: () => { counted = true; this.count(id); this.notFull(id, sourceId) },
@@ -383,9 +394,9 @@ export class ConnectionLimiter {
       },
       full: () => {
         const f = this.full.get(id)
-        return f && Date.now() - f.at < FULL_MS ? f.status : undefined
+        return f && passed() - f.at < FULL_MS ? f.status : undefined
       },
-      wasFull: () => Date.now() - (this.full.get(id)?.at ?? -Infinity) < WAS_FULL_MS,
+      wasFull: () => passed() - (this.full.get(id)?.at ?? -Infinity) < WAS_FULL_MS,
       url: (address) => this.address(sourceId, login, address),
       onRelease: (fn) => { if (released) fn(); else ends.push(fn) },
       release: () => {
@@ -412,7 +423,7 @@ export class ConnectionLimiter {
       if (login === undefined) { before.add(w.sourceId); continue }
       this.waiting.splice(i--, 1)
       clearTimeout(w.timer)
-      const waited = Date.now() - w.since
+      const waited = passed() - w.since
       if (waited > LONG_WAIT_MS) this.onNote(w.sourceId, `had no stream free for ${w.label} for ${(waited / 1000).toFixed(1)} s`)
       w.resolve(this.take(w.sourceId, login, w.label, w.kind))
     }
@@ -468,7 +479,7 @@ export class ConnectionLimiter {
         label,
         kind,
         soon,
-        since: Date.now(),
+        since: passed(),
         resolve,
         reject,
         timer: setTimeout(() => {
@@ -504,7 +515,7 @@ export class ConnectionLimiter {
    * just now. Never in the queue for one: whoever came next would have to wait until this is done.
    */
   async spare (sourceId: string, label: string, kind: SlotKind, signal: AbortSignal, ms = 6000) {
-    for (const until = Date.now() + ms; !signal.aborted && Date.now() < until;) {
+    for (const until = passed() + ms; !signal.aborted && passed() < until;) {
       const slot = this.takeSpare(sourceId, label, kind)
       if (slot) return slot
       await new Promise((r) => setTimeout(r, 150))

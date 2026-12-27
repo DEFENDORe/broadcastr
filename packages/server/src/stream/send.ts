@@ -5,8 +5,8 @@ import { stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import type { ServerResponse } from 'node:http'
 import { HttpError, parseRange, pipeFile, drained, type Ctx } from '../http/router'
-import { findSync, parsePmt, isAudioCodec, needsAudioFix, TS } from './ts'
-import { spawnFfmpeg, kill } from './ffmpeg'
+import { findSync, parsePmt, soundNeedsFix, TS } from './ts'
+import { ff, spawnFfmpeg, kill } from './ffmpeg'
 import { audioAacArgs, CHANNEL_IN } from './encode'
 
 export async function sendFile (ctx: Ctx, path: string, mime: string, counted?: (bytes: number) => void) {
@@ -34,8 +34,9 @@ export async function sendFile (ctx: Ctx, path: string, mime: string, counted?: 
     headers['content-length'] = size
     ctx.res.writeHead(200, headers)
   }
-  if (ctx.req.method === 'HEAD') { ctx.res.end(); return }
-  const rs = createReadStream(path, range ? { start: range.start, end: range.end } : undefined)
+  if (ctx.req.method === 'HEAD' || !size) { ctx.res.end(); return }
+  // (as much as was said and no more: a recording still being made grows meanwhile)
+  const rs = createReadStream(path, { start: range?.start ?? 0, end: range?.end ?? size - 1 })
   if (counted) rs.on('data', (c) => counted(c.length))
   pipeFile(rs, ctx.res)
 }
@@ -89,12 +90,8 @@ export async function pipeTsFixed (
     const joined = Buffer.concat(head)
     if (findSync(joined) >= 0) pmt = parsePmt(joined)
   }
-  const audio = (pmt ?? []).filter((s) => isAudioCodec(s.codec))
-  const fix = mode === 'always'
-    || (mode === 'auto'
-      && audio.length > 0
-      && !audio.some((a) => a.codec === 'aac')
-      && audio.some((a) => needsAudioFix(a.codec)))
+  // (without ffmpeg it is passed on as it is, as a channel is)
+  const fix = ff().ok && (mode === 'always' || (mode === 'auto' && soundNeedsFix(pmt ?? [])))
   const rest = new ReadableStream<Uint8Array>({
     start (c) { for (const h of head) c.enqueue(h) },
     async pull (c) { const { done, value } = await reader.read(); if (done) c.close(); else c.enqueue(value) },

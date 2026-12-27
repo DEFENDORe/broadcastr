@@ -123,13 +123,26 @@ after(async () => {
   await cleanUp(server, dataDir)
 })
 
+/** The cookies of a browser of its own, signed in as the same person */
+async function signedIn () {
+  const cookies = (r) => r.headers.getSetCookie().map((c) => c.split(';')[0])
+  const { user } = await (await fetch(base + '/api/me', { headers: { cookie } })).json()
+  const signIn = cookies(await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: user.id, password: 'pw' }),
+  }))
+  const own = cookies(await fetch(base + '/api/me', { headers: { cookie: signIn.join('; ') } }))
+  assert.ok(own.length, 'it is given a cookie of its own')
+  return [...signIn, ...own].join('; ')
+}
+
 /**
  * A browser of its own, signed in as the same person, with the page open (the server's events): a device, as the
  * server sees one. `as` is its cookie, `client` the page.
  */
 async function browser () {
-  const r = await fetch(base + '/api/me', { headers: { cookie } })
-  const as = [cookie, ...r.headers.getSetCookie().map((c) => c.split(';')[0])].join('; ')
+  const as = await signedIn()
   const stop = new AbortController()
   const events = await fetch(base + '/api/events', { headers: { cookie: as }, signal: stop.signal })
   let text = ''
@@ -234,14 +247,7 @@ test('someone else waiting for a channel still gets it when the first to ask giv
 
 test('the only stream is in use: only a device that isn\'t the one using it is told so', { skip }, async () => {
   await sleep(4500)
-  /** A browser of its own, signed in as the same person */
-  const browser = async () => {
-    const r = await fetch(base + '/api/me', { headers: { cookie } })
-    const own = r.headers.getSetCookie().map((c) => c.split(';')[0])
-    assert.ok(own.length, 'it is given a cookie of its own')
-    return [cookie, ...own].join('; ')
-  }
-  const [tv, phone] = [await browser(), await browser()]
+  const [tv, phone] = [await signedIn(), await signedIn()]
   const source = async (as) => (await (await fetch(base + '/api/now', { headers: { cookie: as } })).json()).sources[0]
   const play = (as) => fetch(base + '/api/play', {
     method: 'POST',

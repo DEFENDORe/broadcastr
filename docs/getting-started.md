@@ -55,4 +55,4 @@ On a phone, add broadcastr to your home screen from the browser's share menu for
 
 ### From outside your home
 
-broadcastr is built for your home network and does not provide HTTPS itself. To reach it from elsewhere, use a VPN into your home network (such as WireGuard or Tailscale), or put it behind a reverse proxy that provides HTTPS. broadcastr treats any request that comes through a proxy as coming from another device, so an admin profile without a password stays limited to the server's own computer.
+Turn on **Settings → Remote access**: the server opens a port on your router, gets a certificate and answers over https, by itself. Or use a VPN into your home network, or a reverse proxy. [Watching away from home](remote-access.md) has all of it, and what is different for anybody who isn't at home (a profile needs a password out there).

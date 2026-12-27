@@ -21,6 +21,12 @@ COPY --from=build /src/packages/server/dist ./
 # Beside the server, where it looks for it first
 COPY --from=build /src/vendor/ffmpeg ./ffmpeg
 ENV BROADCASTR_DATA=/data BROADCASTR_RECORDINGS=/recordings
+# Ready for whoever runs it as somebody else than root (--user 1000:1000, docs/install.md): a new volume takes over
+# whose these are. Not the default, as the volumes of those who have it already belong to root
+RUN mkdir -p /data /recordings && chown node:node /data /recordings
 VOLUME ["/data", "/recordings"]
-EXPOSE 7700
+# 7701 and 7702 are for remote access (https, and the certificate's proof): docs/remote-access.md
+EXPOSE 7700 7701 7702
+HEALTHCHECK --interval=1m --timeout=10s --start-period=1m CMD ["node", "-e", \
+  "fetch('http://127.0.0.1:7700/api/status').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "server.mjs", "--host", "0.0.0.0", "--port", "7700"]

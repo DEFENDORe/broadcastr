@@ -169,7 +169,8 @@ export const GameCard = memo(function GameCard ({ g, opts: rawOpts, hidden }: {
       {card && <FightList g={g} hidden={hidden} />}
       {g.broadcasts.length > 0 && <div className="muted small">TV: {g.broadcasts.join(', ')}</div>}
       {!alone && (
-        <div className="game-actions">
+        // (come to from another game, it is always Watch that has the highlight, not whichever button is above it)
+        <div className="game-actions" data-nav-group={'game-' + g.id} data-nav-entry="always">
           {opts.length === 0 ? (
             <>
               <span className="muted small game-streams">{
@@ -179,7 +180,7 @@ export const GameCard = memo(function GameCard ({ g, opts: rawOpts, hidden }: {
             </>
           ) : (
             <>
-              <button ref={buttons.watch} className="btn small game-play" onClick={() => open('watch')}
+              <button ref={buttons.watch} data-nav-chosen className="btn small game-play" onClick={() => open('watch')}
                 title={replay
                   ? `Watch the whole game from your provider's catch-up${where}`
                   : opts.length === 1 ? `Watch on ${opts[0].channel.name}`

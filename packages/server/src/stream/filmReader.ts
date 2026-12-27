@@ -6,7 +6,7 @@
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Slot } from '../net/limiter'
-import { AGAIN, askFilm, type Answer } from './askFilm'
+import { AGAIN, SILENT, askFilm, type Answer } from './askFilm'
 import { keepRead } from './filmKept'
 import { LONGEST_PIECE, forgetFilm, keepPiece, knownFilm, noteFilm, pieceFrom } from './filmPieces'
 
@@ -109,12 +109,14 @@ export class FilmReader {
   private story: string[] = []
   private connections = 0
   private timer?: ReturnType<typeof setTimeout>
+  private stillTimer?: ReturnType<typeof setTimeout>
 
   constructor (
     readonly film: string,
     /** Called when the provider is needed, and only then: the stream to read over. Giving it back is the caller's. */
     private connect: (signal: AbortSignal) => Promise<Slot>,
-    private patience: number[] = [],
+    /** How long a provider that says it is full is asked again (askFilm.ts) */
+    public patience: number[] = [],
   ) {}
 
   /** Closed: whoever still holds it has to find another */
@@ -145,6 +147,7 @@ export class FilmReader {
       this.slot?.note(`sent a film over ${n} connection${n > 1 ? 's' : ''}: ${this.story.join('; ')}`)
     }
     clearTimeout(this.timer)
+    clearTimeout(this.stillTimer)
     for (const t of this.takers) t.waits?.reject(this.over.signal.reason)
     this.stretches = []
     this.tell()
@@ -240,9 +243,28 @@ export class FilmReader {
       const news = this.news.came
       const to = this.goal()
       if (to !== undefined) await this.move(to)
-      else if (this.connection && !this.enough()) await Promise.race([this.read(this.connection), news])
+      else if (this.connection && !this.enough()) {
+        const c = this.connection
+        const more = this.read(c)
+        if (!this.fellSilent(c)) await Promise.race([more, news])
+      }
       else await news
     }
+  }
+
+  /**
+   * The provider holds the connection and sends nothing, while somebody waits for what it is to bring: that is as
+   * good as broken off, and it is asked for the rest. (Whoever asked again from the same place only waited along for
+   * the same connection, until Node gave up on it after five minutes.)
+   */
+  private fellSilent (c: Connection): boolean {
+    clearTimeout(this.stillTimer)
+    const waits = [...this.takers].filter((t) => t.waits && this.near(t.at)).map((t) => t.since)
+    if (!waits.length || !c.asked) return false
+    const left = Math.max(c.asked, Math.min(...waits)) + SILENT - Date.now()
+    if (left <= 0) { this.brokeOff(c); return true }
+    this.stillTimer = setTimeout(() => this.tell(), left)
+    return false
   }
 
   private tell () {
@@ -365,13 +387,18 @@ export class FilmReader {
       if (this.connection !== c) return
       this.waitedFor(c)
       if (r && !r.done) { this.add(c, r.value); return }
-      const size = this.known()?.size ?? 0
-      this.hangUp()
-      if (c.into.to >= size) { this.broke = 0; return }
-      // Broken off on the way: asked for from there on, as long as it gets any further
-      this.broke = c.into.to - c.began > NEXT_TO_NOTHING ? 1 : this.broke + 1
-      if (this.broke > BREAKS) this.fail(new Error('The provider keeps breaking off'))
+      this.brokeOff(c)
     })
+  }
+
+  /** Nothing more comes over this connection: the end of the film, or it is asked for from there on */
+  private brokeOff (c: Connection) {
+    const size = this.known()?.size ?? 0
+    this.hangUp()
+    if (c.into.to >= size) { this.broke = 0; return }
+    // (as long as it gets any further)
+    this.broke = c.into.to - c.began > NEXT_TO_NOTHING ? 1 : this.broke + 1
+    if (this.broke > BREAKS) this.fail(new Error('The provider keeps breaking off'))
   }
 
   private add (c: Connection, data: Uint8Array) {

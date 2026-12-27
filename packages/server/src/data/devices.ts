@@ -38,6 +38,11 @@ interface About {
   /** What it can show and play beyond what every browser can: "HEVC", "Dolby" */
   can?: string[]
   ip?: string
+  /** It last asked from outside the home, and when it last did */
+  outside?: boolean
+  outsideAt?: number
+  /** …though its address was one of the home's (http/whoAsks.ts) */
+  homeIp?: boolean
   /** Its browser and that one's version: an Android TV app's is as old as the TV's system */
   browser?: string
   cores?: number
@@ -92,6 +97,13 @@ function readAgent (ua: string): Pick<About, 'kind' | 'app' | 'os' | 'version'> 
   return { kind, app: browser, os }
 }
 
+/** "Firefox on Mac": what a request's own words say it is, for a list of sign-ins */
+export const agentName = (ua: string) => {
+  if (!ua) return ''
+  const a = readAgent(ua)
+  return a.app === 'Browser' && !a.os ? clean(ua.split(/[/ ]/)[0], 30) : nameOf(a)
+}
+
 /** What to call it until somebody gives it a name */
 const nameOf = (a: Pick<About, 'app' | 'os' | 'model' | 'kind'>) =>
   a.model || (a.kind === 'app' || a.kind === 'console' || !a.os ? a.app : `${a.app} on ${a.os}`)
@@ -105,7 +117,8 @@ export class Devices {
   private rates = new Map<string, number>()
   private since = new Map<string, number>()
   private lookedAt = Date.now()
-  private linked = new Set<string>()
+  /** Which device a sign-in is on, as it was last written down */
+  private linked = new Map<string, string>()
   private timers: ReturnType<typeof setInterval>[]
   /** What a device is watching right now (set by the server) */
   watching: () => { device?: string, title: string, how: string }[] = () => []
@@ -121,7 +134,7 @@ export class Devices {
   follow (ctx: Ctx) {
     if (!ctx.user) return
     const ua = String(ctx.req.headers['user-agent'] ?? '')
-    let id = this.fromCookie(ctx)
+    let id = this.fromCookie(ctx) ?? (ctx.token ? this.ofSession(ctx.token) : undefined)
     if (!id && !ctx.token) {
       // An outside app, or a link opened in one
       const app = clientName(ctx)
@@ -135,10 +148,9 @@ export class Devices {
     if (!id) return
     ctx.device = id
     if (ctx.token && ctx.url.pathname === '/api/me') {
-      const https = ctx.req.headers['x-forwarded-proto'] === 'https'
       ctx.res.appendHeader(
         'set-cookie',
-        `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${KEEP}${https ? '; Secure' : ''}`
+        `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${KEEP}${ctx.secure ? '; Secure' : ''}`
       )
       // A new version of the browser, or of our app around it
       const k = this.find(id)!
@@ -148,17 +160,34 @@ export class Devices {
         k.dirty = true
       }
     }
-    if (ctx.token && !this.linked.has(ctx.token)) {
-      this.linked.add(ctx.token)
+    if (ctx.token && this.linked.get(ctx.token) !== id) {
       if (this.linked.size > 5000) this.linked.clear()
+      this.linked.set(ctx.token, id)
       this.app.db.run('UPDATE sessions SET device = ? WHERE token = ?', id, ctx.token)
     }
     const k = this.find(id)!
     k.seen = Date.now()
     k.userId = ctx.user.id
     if (ctx.ip && ctx.ip !== k.about.ip) { k.about.ip = ctx.ip; k.dirty = true }
+    if (ctx.outside !== !!k.about.outside) { k.about.outside = ctx.outside; k.dirty = true }
+    if (ctx.homeIp !== !!k.about.homeIp) { k.about.homeIp = ctx.homeIp || undefined; k.dirty = true }
+    // (to the minute: it is written down when it changes. At home by the outside address isn't away from home)
+    const away = ctx.outside && !ctx.homeIp
+    if (away && k.seen - (k.about.outsideAt ?? 0) > 60_000) { k.about.outsideAt = k.seen; k.dirty = true }
     this.count(id, ctx)
   }
+
+  /** A program that keeps no cookies, only its sign-in: each request of it was another device */
+  private ofSession (token: string) {
+    const id = this.linked.get(token)
+      ?? this.app.db.get<{ device: string | null }>('SELECT device FROM sessions WHERE token = ?', token)?.device
+    return id && this.find(id) ? id : undefined
+  }
+
+  /** Has somebody signed in from this browser before? (Its cookie outlives the sign-in.) */
+  knows (ctx: Ctx) { return !!this.fromCookie(ctx) }
+  /** …and as which device */
+  knownAs (ctx: Ctx) { return this.fromCookie(ctx) }
 
   private fromCookie (ctx: Ctx) {
     const c = parseCookies(ctx.req.headers.cookie)[COOKIE]
@@ -369,6 +398,9 @@ export class Devices {
         screen: about.screen,
         can: about.can,
         ip: about.ip,
+        outside: about.outside || undefined,
+        outsideAt: about.outsideAt,
+        homeIp: about.homeIp,
         userName: r.user_name ?? undefined,
         userColor: r.user_color ?? undefined,
         first: r.created,

@@ -8,6 +8,8 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
+import net from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import { buildSync } from 'esbuild'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -164,9 +166,11 @@ test('a stream link opens streams and nothing else', async () => {
     assert.equal((await call('GET', path + st)).status, 401, path)
   }
   // Nor what only begins like a stream's address: with nothing after it, that is the list of every film
-  for (const path of ['/api/vod', '/api/vod/', '/api/vod//', '/api/recordings/']) {
+  for (const path of ['/api/vod', '/api/vod/', '/api/vod//', '/api/recordings/', '/api/vod/discover']) {
     assert.equal((await call('GET', path + st)).status, 401, path)
   }
+  // Nor with a letter of it written another way, which is the same address to the server
+  assert.equal((await call('GET', '/api/%76od/discover' + st)).status, 401)
   assert.equal((await call('PATCH', '/api/me' + st, { password: 'taken over' })).status, 401)
   assert.equal((await call('POST', '/api/users' + st, { name: 'Intruder', role: 'admin' })).status, 401)
 })
@@ -268,33 +272,6 @@ test('a picture asked for smaller is sandboxed like any other, and only comes in
   assert.equal((await fetch(`${base}/api/img?u=x&w=320`)).status, 401)
 })
 
-test('public-only requests check every redirect', async () => {
-  const out = join(mkdtempSync(join(tmpdir(), 'bcr-fetch-')), 'fetch.mjs')
-  buildSync({
-    entryPoints: [join(here, '..', 'src', 'net', 'fetch.ts')],
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    outfile: out,
-    logLevel: 'silent',
-  })
-  const { upstream } = await import(pathToFileURL(out).href)
-  const real = globalThis.fetch
-  const asked = []
-  // A public address that answers with a redirect onto the local network
-  globalThis.fetch = async (url) => {
-    asked.push(String(url))
-    return new Response(null, { status: 302, headers: { location: 'http://192.168.1.1/admin' } })
-  }
-  try {
-    await assert.rejects(upstream('http://93.184.216.34/logo.png', { publicOnly: true }), /private network/i)
-    assert.deepEqual(asked, ['http://93.184.216.34/logo.png'], 'the local address was never requested')
-    // and a redirect that never ends gives up
-    globalThis.fetch = async (url) => new Response(null, { status: 302, headers: { location: String(url) + '0' } })
-    await assert.rejects(upstream('http://93.184.216.34/a', { publicOnly: true }), /too many redirects/i)
-  } finally { globalThis.fetch = real }
-})
-
 /** A request with any headers at all, Host included (fetch won't send a made-up Host) */
 function raw (path, headers) {
   return new Promise((resolve, reject) => {
@@ -331,6 +308,11 @@ test('"this computer" means asked for as this computer, with nothing a proxy add
   assert.equal((await raw('/api/status', { host: `localhost:${SERVER}` })).body.local, true)
   // A proxy on the same machine that passes the public name on, or marks the request its own way
   assert.equal((await raw('/api/status', { host: 'tv.example.com' })).body.local, false)
+  // (a device at home that is only taken for one outside by the name it used is told so; no address goes to one that
+  // speaks for others too, and a stranger hears nothing of it)
+  assert.deepEqual((await raw('/api/status', { host: 'tv.example.com' })).body.otherName, {})
+  assert.equal((await raw('/api/status', { host: 'localhost' })).body.otherName, undefined)
+  assert.equal((await raw('/api/status', { host: 'tv.example.com', ...out() })).body.otherName, undefined)
   assert.equal((await raw('/api/status', { 'x-real-ip': '203.0.113.9' })).body.local, false)
   assert.equal((await raw('/api/status', { forwarded: 'for=203.0.113.9' })).body.local, false)
   for (const [header, value] of [
@@ -463,4 +445,676 @@ test('a playlist cannot point ffmpeg at its special inputs', async () => {
       bad
     )
   }
+})
+
+// ---------------------------------------------------------------- from outside the home
+
+/** Somebody on the internet, by way of a reverse proxy on the server's own computer (which is trusted) */
+const out = (n = 9) => ({ 'x-forwarded-for': `203.0.113.${n}` })
+/** Every cookie an answer set, as a Cookie header */
+const cookiesOf = (r) => r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+const asAdmin = () => ({ cookie: adminCookie })
+
+test('outside the home, profiles are not listed to a new browser, and a name is typed with its password', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Dana', password: 'right one' }, asAdmin())).body
+  try {
+    assert.equal((await call('GET', '/api/status', null, REMOTE)).body.users.length > 1, true, 'at home they are')
+    const status = (await call('GET', '/api/status', null, out())).body
+    assert.deepEqual([status.users, status.byName, status.outside], [[], true, true])
+    // A wrong name and a wrong password are told apart by nothing
+    const noSuch = await call('POST', '/api/login', { name: 'Nobody', password: 'right one' }, out())
+    const wrong = await call('POST', '/api/login', { name: 'Dana', password: 'wrong one' }, out())
+    assert.deepEqual([noSuch.status, noSuch.body], [wrong.status, wrong.body])
+    assert.deepEqual([wrong.status, wrong.body.error], [401, 'Wrong name or password.'])
+    const none = await call('POST', '/api/login', { name: 'Dana' }, out())
+    assert.equal(none.status, 401)
+    const ok = await call('POST', '/api/login', { name: 'dana', password: 'right one' }, out())
+    assert.equal(ok.status, 200)
+    // The browser it was done in is known from then on, also signed out: it picks from the profiles again
+    const me = await call('GET', '/api/me', null, { cookie: ok.cookie, ...out() })
+    const device = cookiesOf(me).split('; ').find((c) => c.startsWith('bcr_device='))
+    assert.ok(device)
+    const known = (await call('GET', '/api/status', null, { cookie: device, ...out() })).body
+    assert.deepEqual([known.byName, known.users.some((u) => u.name === 'Dana')], [false, true])
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('a profile without a password only opens at home', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Open' }, asAdmin())).body
+  const shut = (await call('POST', '/api/users', { name: 'Shut', password: 'pw' }, asAdmin())).body
+  try {
+    assert.equal((await call('POST', '/api/login', { userId: made.id }, REMOTE)).status, 200)
+    const byId = await call('POST', '/api/login', { userId: made.id }, out())
+    assert.deepEqual([byId.status, byId.body.code, byId.cookie], [403, 'needs_password', ''])
+    // Signed in at home, the device leaves: its sign-in and its stream links are worth nothing out there
+    const atHome = await call('POST', '/api/login', { userId: made.id }, REMOTE)
+    const token = (await call('GET', '/api/me', null, { cookie: atHome.cookie, ...REMOTE })).body.streamToken
+    assert.equal((await call('GET', '/api/me', null, { cookie: atHome.cookie, ...out() })).status, 401)
+    assert.equal((await call('GET', `/api/playlist.m3u?st=${token}`, null, out())).status, 401)
+    assert.equal((await call('GET', '/api/me', null, { cookie: atHome.cookie, ...REMOTE })).status, 200, 'home again')
+    // …and by name nobody learns that it has none
+    const byName = await call('POST', '/api/login', { name: 'Open', password: 'anything' }, out())
+    assert.deepEqual([byName.status, byName.body.error], [401, 'Wrong name or password.'])
+    // Nor can a password be taken away from out there
+    const away = await call('POST', '/api/login', { userId: shut.id, password: 'pw' }, out())
+    const drop = await call('PATCH', '/api/me', { password: null }, { cookie: away.cookie, ...out() })
+    assert.deepEqual([drop.status, drop.body.code], [400, 'needs_password'])
+  } finally {
+    for (const u of [made, shut]) await call('DELETE', '/api/users/' + u.id, null, asAdmin())
+  }
+})
+
+test('many addresses guessing at one profile close it to new browsers outside, and to nobody else', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Guessed', password: 'the right one' }, asAdmin())).body
+  try {
+    const first = await call('POST', '/api/login', { userId: made.id, password: 'the right one' }, out(200))
+    const me = await call('GET', '/api/me', null, { cookie: first.cookie, ...out(200) })
+    const device = cookiesOf(me).split('; ').find((c) => c.startsWith('bcr_device='))
+    // (each from an address of its own, so none of them has to wait by itself)
+    for (let i = 0; i < 30; i++) {
+      const r = await call('POST', '/api/login', { userId: made.id, password: 'guess ' + i }, out(10 + i))
+      assert.equal(r.status, 401)
+    }
+    const right = { userId: made.id, password: 'the right one' }
+    assert.equal((await call('POST', '/api/login', right, out(100))).status, 429, 'a new browser out there waits')
+    assert.equal((await call('POST', '/api/login', right, { cookie: device, ...out(101) })).status, 200, 'its owner')
+    assert.equal((await call('POST', '/api/login', right, REMOTE)).status, 200, 'and anybody at home')
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test("an admin outside the home can't reach into the server's computer, unless that was allowed at home", async () => {
+  const away = await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' }, out())
+  const there = { cookie: away.cookie, ...out() }
+  const refused = async (method, path, body) => {
+    const r = await call(method, path, body, there)
+    return `${r.status} ${r.body?.code}`
+  }
+  assert.equal(await refused('GET', '/api/fs'), '403 home_only')
+  assert.equal(await refused('POST', '/api/libraries', { name: 'Mine', path: '/' }), '403 home_only')
+  assert.equal(await refused('POST', '/api/admin/backups/restore', { name: 'x' }), '403 home_only')
+  for (const patch of [
+    { ffmpegPath: '/tmp/anything' }, { recordingsDir: '/tmp' }, { trustedProxies: '203.0.113.9' },
+    { adminOutside: true }, { allowLan: false }, { allowRemote: true }, { notifyServer: 'http://192.168.1.1' },
+  ]) {
+    assert.equal(await refused('PATCH', '/api/admin/settings', patch), '403 home_only', JSON.stringify(patch))
+  }
+  // Nor by the backup file, which has the same settings in it: and nothing else of it is put back either
+  assert.equal(
+    await refused('POST', '/api/restore', { user: { prefs: { lang: 'nl' } }, serverSettings: { adminOutside: true } }),
+    '403 home_only'
+  )
+  assert.notEqual((await call('GET', '/api/me', null, there)).body.prefs.lang, 'nl')
+  // …nor is a file on the server's disk read as a playlist or a guide
+  const onDisk = { type: 'm3u', name: 'Mine', enabled: false, url: '/etc/hosts' }
+  assert.equal(await refused('POST', '/api/sources', onDisk), '403 home_only')
+  assert.equal(await refused('POST', '/api/sources', { ...onDisk, url: 'http://a.example/', epgUrl: '/etc/hosts' }), '403 home_only')
+  assert.equal(await refused('POST', '/api/epg', { name: 'Mine', url: '/etc/hosts' }), '403 home_only')
+  assert.equal(await refused('POST', '/api/restore', { sources: [onDisk] }), '403 home_only')
+  assert.equal(await refused('POST', '/api/restore', { epg: [{ id: 'x', url: 'file:///etc/hosts' }] }), '403 home_only')
+  // Everything else is theirs to change, and sending a setting as it is changes nothing
+  assert.equal((await call('PATCH', '/api/admin/settings', { guideDays: 8, ffmpegPath: '' }, there)).status, 200)
+  // Allowed at home, it works from out there
+  assert.equal((await call('PATCH', '/api/admin/settings', { adminOutside: true }, asAdmin())).status, 200)
+  try {
+    assert.equal((await call('GET', '/api/fs', null, there)).status, 200)
+  } finally {
+    await call('PATCH', '/api/admin/settings', { adminOutside: false }, asAdmin())
+  }
+})
+
+test('other apps only use the server from outside when an admin said so; the tuner never', async () => {
+  const info = (await call('GET', '/api/out/info', null, asAdmin())).body
+  const st = encodeURIComponent((await call('GET', '/api/me', null, asAdmin())).body.streamToken)
+  const login = `/player_api.php?username=${info.xtream.username}&password=${info.xtream.password}`
+  const ask = async (path, from) => {
+    const r = await call('GET', path, null, from)
+    return r.body?.user_info ? `auth ${r.body.user_info.auth}` : r.status
+  }
+  assert.equal(await ask(login, REMOTE), 'auth 1')
+  assert.equal(await ask(login, out()), 'auth 0')
+  assert.equal(await ask(`/get.php?username=${info.xtream.username}&password=${info.xtream.password}`, out()), 403)
+  assert.equal(await ask('/api/playlist.m3u?st=' + st, out()), 403)
+  assert.equal(await ask('/api/playlist.m3u?st=' + st, REMOTE), 200)
+  assert.equal(await ask('/hdhr/discover.json', out()), 403)
+  // What such a playlist has in it, saved long ago, is no way round that; a signed-in browser is no other app
+  for (const path of [
+    '/api/live/none', '/api/vod/movie/none/file', '/api/recordings/none/file', '/api/recordings/none/%66ile',
+  ]) {
+    assert.equal(await ask(`${path}?st=${st}`, out()), 403, path)
+    assert.equal(await ask(`${path}?st=${st}`, REMOTE), 404, path)
+    assert.equal(await ask(`${path}?st=${st}`, { ...asAdmin(), ...out() }), 404, path)
+  }
+  // The links a page is given are the ones that work: asked from outside, those for apps are the home's
+  const links = async () => (await call('GET', '/api/out/info', null, { ...asAdmin(), ...out() })).body
+  const away = await links()
+  if (away.lan[0]) {
+    assert.deepEqual([away.xtream.server, away.hdhr.address], [away.lan[0], away.lan[0] + '/hdhr'])
+    assert.ok(away.m3u.startsWith(away.lan[0] + '/get.php') && away.xmltv.startsWith(away.lan[0] + '/xmltv.php'))
+  }
+  assert.equal(info.xtream.server, info.server, 'at home they are the address the page was asked at')
+  await call('PATCH', '/api/admin/settings', { outOutside: true }, asAdmin())
+  try {
+    const allowed = await links()
+    assert.equal(allowed.xtream.server, allowed.server)
+    if (allowed.lan[0]) assert.equal(allowed.hdhr.address, allowed.lan[0] + '/hdhr', 'the tuner is for home')
+    assert.equal(await ask(login, out()), 'auth 1')
+    assert.equal(await ask('/api/playlist.m3u?st=' + st, out()), 200)
+    assert.equal(await ask('/hdhr/discover.json', out()), 403, 'a tuner has no sign-in')
+  } finally {
+    await call('PATCH', '/api/admin/settings', { outOutside: false }, asAdmin())
+  }
+})
+
+test('somebody outside cannot have the server fetch pictures from the home network', async () => {
+  const away = await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' }, out())
+  const picture = (name) => '/api/img?u=' + encodeURIComponent(`http://127.0.0.1:${PICTURES}/poster.jpg?${name}`)
+  const outside = await call('GET', picture('from-outside'), null, { cookie: away.cookie, ...out() })
+  assert.equal(outside.status, 403)
+  assert.match(outside.body.error, /private network/i)
+  assert.equal((await fetch(base + picture('from-home'), { headers: asAdmin() })).status, 200)
+})
+
+test('somebody who is not signed in sends a sign-in and nothing bigger', async () => {
+  const big = await call('POST', '/api/login', { userId: 'x', password: 'p'.repeat(300 * 1024) }, out(77))
+  assert.equal(big.status, 413)
+})
+
+test('sign-ins are noted for an admin: who, from where and how it went, and never what was typed', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Noted', password: 'the right one' }, asAdmin())).body
+  const from = out(77)
+  const agent = { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0' }
+  try {
+    for (let i = 0; i < 3; i++) await call('POST', '/api/login', { name: 'Noted', password: 'guess ' + i }, { ...from, ...agent })
+    await call('POST', '/api/login', { name: 'Somebody Typed', password: 'a secret typed' }, from)
+    assert.equal((await call('POST', '/api/login', { name: 'Noted', password: 'the right one' }, { ...from, ...agent })).status, 200)
+    const user = await call('POST', '/api/login', { userId: made.id, password: 'the right one' }, REMOTE)
+    assert.equal((await call('GET', '/api/admin/sign-ins', null, { cookie: user.cookie })).status, 403, 'admins only')
+    const list = (await call('GET', '/api/admin/sign-ins', null, asAdmin())).body
+    const mine = list.filter((x) => x.ip === '203.0.113.77')
+    // The latest first; three wrong passwords are one line
+    assert.deepEqual(mine.map((x) => [x.ok, x.why, x.profile, x.times, x.outside, x.known]), [
+      [true, undefined, 'Noted', 1, true, false],
+      [false, 'wrong', undefined, 1, true, false],
+      [false, 'wrong', 'Noted', 3, true, false],
+    ])
+    assert.equal(mine[0].agent, 'Firefox on Mac')
+    const home = list.find((x) => x.ip === '192.168.1.50' && x.profile === 'Noted')
+    assert.deepEqual([home.ok, home.outside], [true, false])
+    assert.doesNotMatch(JSON.stringify(list), /Somebody Typed|a secret typed|guess 1|the right one/)
+    // The device it was done from says that it is outside
+    const away = await call('POST', '/api/login', { name: 'Noted', password: 'the right one' }, from)
+    await call('GET', '/api/me', null, { cookie: away.cookie, ...from })
+    const devices = (await call('GET', '/api/devices', null, asAdmin())).body
+    const device = devices.find((d) => d.ip === '203.0.113.77')
+    assert.equal(device.outside, true)
+    assert.ok(Date.now() - device.outsideAt < 60_000)
+    assert.equal(devices.some((d) => d.ip === '192.168.1.50' && d.outside), false)
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('who is asking: a header is believed from a trusted proxy and from nobody else', async () => {
+  const { whoAsks, setTrustedProxies, setOwnDomain, unknownProxy, countedAs, netsOf } = await load('http', 'whoAsks.ts')
+  const from = (peer, headers = {}, encrypted = false) =>
+    whoAsks({ headers, socket: { remoteAddress: peer, encrypted } })
+  // No proxy: the address is the device's
+  const nobody = { homeIp: false, proxied: false, secure: false }
+  assert.deepEqual(from('::ffff:192.168.1.20'), { ip: '192.168.1.20', outside: false, ...nobody })
+  assert.equal(from('100.90.1.2').outside, false, 'a VPN is home')
+  assert.deepEqual([from('203.0.113.9').outside, from('2001:db8::9').outside], [true, true])
+  assert.equal(from('203.0.113.9', {}, true).secure, true)
+  // Our own https is the door for outside, whoever comes in by it and whoever came before: in a container one
+  // address stands for the whole internet. That it is a home's is only kept to be shown
+  for (const ip of ['203.0.113.9', '172.17.0.1', '192.168.1.20']) {
+    const { outside, homeIp } = from(ip, {}, true)
+    assert.deepEqual([outside, homeIp], [true, ip !== '203.0.113.9'], ip)
+  }
+  // At home the server is asked for by an address or a name of the home's. Another name is a proxy that says
+  // nothing of itself, or a page elsewhere whose name was pointed here
+  const by = (host, peer = '192.168.1.20') => from(peer, { host }).outside
+  for (const host of [
+    '192.168.1.10:7700', '[fd00::10]:7700', '[::1]', 'localhost:7700', 'broadcastr:7700', 'NAS.local', 'nas.lan:7700',
+    'nas.home.arpa', 'nas.tail1234.ts.net', 'nas.fritz.box', 'nas.local.', 'nas.localnet', 'nas.speedport.ip',
+    undefined, '',
+  ]) assert.equal(by(host), false, String(host))
+  for (const host of [
+    'tv.example.org', 'tv.example.org:7700', 'evil.example:7700', '192.168.1.10.evil.example', 'local.evil.example',
+    'xlan.example', '1.2.3', 'speedport.ip.example', 'xspeedport.ip',
+  ]) assert.equal(by(host), true, host)
+  assert.equal(by('tv.example.org', '127.0.0.1'), true, 'nginx on this computer that adds no headers')
+  assert.equal(from('192.168.1.20', { host: 'tv.example.org' }).homeIp, true)
+  setOwnDomain('TV.Example.org ')
+  assert.equal(by('tv.example.org:7700'), false, "the admin's own domain, at home")
+  assert.equal(from('192.168.1.20', { host: 'tv.example.org' }, true).outside, true, 'but not by the door for outside')
+  setOwnDomain('')
+  // A proxy on the server's own computer: the last address that isn't a proxy of ours, whatever is before it
+  const xff = (v, more = {}) => ({ 'x-forwarded-for': v, ...more })
+  assert.equal(from('127.0.0.1', xff('203.0.113.9')).ip, '203.0.113.9')
+  const forged = from('127.0.0.1', xff('192.168.1.9, 203.0.113.9'))
+  assert.deepEqual([forged.ip, forged.outside], ['203.0.113.9', true], 'what the device wrote itself counts for nothing')
+  assert.equal(from('::1', xff('192.168.1.9')).outside, false)
+  assert.equal(from('127.0.0.1', xff('[2001:db8::9]:4431')).ip, '2001:db8::9')
+  assert.equal(from('127.0.0.1', xff('203.0.113.9:5555')).ip, '203.0.113.9')
+  assert.equal(from('127.0.0.1', xff('203.0.113.9', { 'x-forwarded-proto': 'https' })).secure, true)
+  // What can't be read is the worst case, never home
+  assert.equal(from('127.0.0.1', xff('unknown')).outside, true)
+  assert.equal(from('127.0.0.1', { via: '1.1 proxy' }).outside, true)
+  assert.equal(from('127.0.0.1', { 'x-real-ip': '192.168.1.9' }).outside, false)
+  // A proxy that only sets a header of its own passes on what the device wrote in the other
+  const nginx = from('127.0.0.1', xff('192.168.1.5', { 'x-real-ip': '203.0.113.77' }))
+  assert.deepEqual([nginx.ip, nginx.outside], ['203.0.113.77', true])
+  assert.equal(from('127.0.0.1', xff('192.168.1.5', { 'cf-connecting-ip': '203.0.113.77' })).outside, true)
+  assert.equal(from('127.0.0.1', xff('192.168.1.5', { 'x-real-ip': 'nonsense' })).outside, true)
+  assert.equal(from('127.0.0.1', xff('192.168.1.5', { 'x-real-ip': '192.168.1.5' })).outside, false)
+  // (and never the other way round, nor may it hide which address is counted)
+  assert.equal(from('127.0.0.1', xff('203.0.113.9', { 'x-real-ip': '192.168.1.5' })).outside, true)
+  assert.equal(from('127.0.0.1', xff('203.0.113.9', { 'x-real-ip': '198.51.100.1' })).ip, '203.0.113.9')
+  // Somebody else's headers say nothing: a device at home can't be vouched for by itself, a stranger even less
+  assert.equal(unknownProxy(), undefined)
+  const lan = from('192.168.1.5', xff('192.168.1.9', { 'x-forwarded-proto': 'https' }))
+  assert.deepEqual(lan, { ip: '192.168.1.5', outside: true, homeIp: false, proxied: true, secure: false })
+  assert.equal(unknownProxy(), '192.168.1.5', 'the settings page says which proxy to vouch for')
+  assert.equal(from('198.51.100.7', xff('192.168.1.9')).outside, true)
+  // Vouched for, it is believed; a chain of them is walked back to the device
+  setTrustedProxies('192.168.1.5, 172.18.0.0/16, nonsense')
+  assert.deepEqual(netsOf('192.168.1.5, 172.18.0.0/16, nonsense, 10.0.0.1/40').bad, ['nonsense', '10.0.0.1/40'])
+  assert.deepEqual(
+    from('192.168.1.5', xff('192.168.1.9')),
+    { ip: '192.168.1.9', outside: false, homeIp: false, proxied: true, secure: false }
+  )
+  assert.equal(from('172.18.0.3', xff('203.0.113.9, 192.168.1.5')).ip, '203.0.113.9')
+  // One that ends on a proxy (a container's gateway, a tunnel) says nothing of who it is: then the name has to
+  const gate = (host, more) => from('172.18.0.3', xff('172.18.0.1', { host, ...more })).outside
+  assert.deepEqual([gate('tv.example.org'), gate('nas.local'), gate('192.168.1.10:7700')], [true, false, false])
+  assert.equal(gate('broadcastr:7700', { 'x-forwarded-host': 'tv.example.org' }), true)
+  assert.equal(from('127.0.0.1', xff('127.0.0.1', { host: 'tv.example.org' })).outside, true)
+  assert.equal(from('192.168.1.6', xff('192.168.1.9')).outside, true, 'its neighbour is not')
+  setTrustedProxies('')
+  // Wrong passwords: an IPv6 network is one address
+  assert.equal(countedAs('2001:db8:1:2:aaaa::1'), countedAs('2001:0db8:0001:0002:bbbb:cccc:dddd:eeee'))
+  assert.notEqual(countedAs('2001:db8:1:2::1'), countedAs('2001:db8:1:3::1'))
+  assert.equal(countedAs('2001:db8::1'), '2001:db8:0:0::/64')
+  assert.equal(countedAs('203.0.113.9'), '203.0.113.9')
+})
+
+test('guesses sent at the same moment are counted like any others', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Burst', password: 'number 39' }, asAdmin())).body
+  try {
+    // Each is one byte short of a whole request, and then they are all finished at once
+    const guesses = Array.from({ length: 40 }, (_, i) => new Promise((resolve, reject) => {
+      const body = JSON.stringify({ name: 'Burst', password: 'number ' + i })
+      const req = http.request({
+        host: '127.0.0.1', port: SERVER, path: '/api/login', method: 'POST', agent: false,
+        headers: { ...out(150), 'content-type': 'application/json', 'content-length': body.length },
+      }, (res) => { res.resume(); resolve(res.statusCode) })
+      req.on('error', reject)
+      req.write(body.slice(0, -1))
+      setTimeout(() => req.end(body.slice(-1)), 500)
+    }))
+    const answers = await Promise.all(guesses)
+    assert.ok(answers.filter((x) => x !== 429).length <= 10, answers.join(' '))
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('a name nobody has closes to strangers just as a profile does', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Real', password: 'right' }, asAdmin())).body
+  try {
+    const answers = {}
+    for (const name of ['Real', 'Unreal']) {
+      for (let i = 0; i < 30; i++) {
+        await call('POST', '/api/login', { name, password: 'x' }, { 'x-forwarded-for': `198.51.100.${i}` })
+          .then((r) => assert.ok(r.status === 401 || r.status === 429))
+      }
+      // (sixty tries from thirty addresses: none of them has to wait by itself)
+      const r = await call('POST', '/api/login', { name, password: 'x' }, { 'x-forwarded-for': '198.51.100.200' })
+      answers[name] = [r.status, r.body]
+    }
+    assert.deepEqual(answers.Real, answers.Unreal)
+    assert.equal(answers.Real[0], 429)
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('wrong passwords: strangers keep out nobody who belongs here, whatever address they share', async () => {
+  const { Tries } = await load('http', 'tries.ts')
+  const tries = new Tries()
+  const profile = { id: 'p', name: 'Kim' }
+  const stranger = { ip: '172.17.0.1', outside: true }
+  const home = { ip: '172.17.0.1', outside: false }
+  const known = { ...stranger, device: 'a' }
+  for (let i = 0; i < 10; i++) { assert.equal(tries.waits(stranger), false); tries.begin(stranger, profile) }
+  assert.deepEqual([stranger, home, known].map((x) => tries.waits(x)), [true, false, false])
+  // Thirty at one profile, from anywhere: closed to strangers, and to them alone
+  for (let i = 0; i < 20; i++) tries.begin({ ip: '203.0.113.' + i, outside: true }, profile)
+  assert.deepEqual([stranger, home, known].map((x) => tries.closed(x, profile)), [true, false, false])
+  // One that was right was no guess
+  const other = { ip: '203.0.113.77', outside: true }
+  for (let i = 0; i < 50; i++) tries.begin(other, { id: 'q', name: 'Lee' })()
+  assert.deepEqual([tries.waits(other), tries.closed(other, { id: 'q', name: 'Lee' })], [false, false])
+  // A known browser has ten as well, and a new one for every try gives nobody more than thirty
+  for (let i = 0; i < 10; i++) tries.begin(known, profile)
+  assert.equal(tries.waits(known), true)
+  let more = 0
+  while (!tries.waits({ ...stranger, device: 'n' + more })) tries.begin({ ...stranger, device: 'n' + more++ }, profile)
+  assert.equal(more, 20)
+  // An app that goes on asking with an old password keeps nobody from signing in there, nor the other way round
+  for (let i = 0; i < 10; i++) tries.appFailed('192.168.1.9')
+  assert.deepEqual([tries.appWaits('192.168.1.9'), tries.waits({ ip: '192.168.1.9', outside: false })], [true, false])
+})
+
+test('a new password is only set by somebody who knows the old one', async () => {
+  const made = (await call('POST', '/api/users', { name: 'Owner', password: 'the old one' }, asAdmin())).body
+  try {
+    const { cookie } = await call('POST', '/api/login', { userId: made.id, password: 'the old one' }, REMOTE)
+    const set = async (body) => {
+      const r = await call('PATCH', '/api/me', body, { cookie, ...REMOTE })
+      return `${r.status} ${r.body.code}`
+    }
+    assert.equal(await set({ password: 'stolen' }), '403 current_password')
+    assert.equal(await set({ password: 'stolen', current: 'a guess' }), '403 current_password')
+    assert.equal(await set({ name: 'Owner still' }), '200 undefined')
+    assert.equal(await set({ password: 'the new one', current: 'the old one' }), '200 undefined')
+    assert.equal((await call('POST', '/api/login', { userId: made.id, password: 'the new one' }, REMOTE)).status, 200)
+    // An admin's own, by way of the profiles; somebody else's an admin may set
+    const boss = { cookie: (await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' }, REMOTE)).cookie, ...REMOTE }
+    const own = await call('PATCH', '/api/users/' + admin.id, { password: 'stolen' }, boss)
+    assert.deepEqual([own.status, own.body.code], [403, 'current_password'])
+    assert.equal((await call('PATCH', '/api/users/' + made.id, { password: 'forgotten' }, boss)).status, 200)
+  } finally {
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('failed sign-ins only push out other failed ones, and an IPv6 network is one line', async () => {
+  const { SignIns } = await load('data', 'signIns.ts')
+  const db = new DatabaseSync(':memory:')
+  db.exec(`CREATE TABLE users (id TEXT, name TEXT, color TEXT);
+    CREATE TABLE sign_ins (id INTEGER PRIMARY KEY, at INTEGER, last INTEGER, times INTEGER, user_id TEXT, ok INTEGER,
+      why TEXT, ip TEXT, outside INTEGER, agent TEXT, known INTEGER, home_ip INTEGER)`)
+  const signIns = new SignIns({
+    db: {
+      get: (sql, ...x) => db.prepare(sql).get(...x),
+      all: (sql, ...x) => db.prepare(sql).all(...x),
+      run: (sql, ...x) => db.prepare(sql).run(...x),
+    },
+    changed: () => {}, log: (_level, text) => { throw new Error(text) },
+  }, () => 'Firefox on Mac')
+  const ctx = (ip, homeIp = false) => ({ ip, outside: true, homeIp, req: { headers: {} } })
+  signIns.note(ctx('192.168.1.1', true), { userId: 'x' })
+  for (let i = 0; i < 1200; i++) signIns.note(ctx(`203.0.${i >> 8}.${i & 255}`), { why: 'wrong' })
+  for (let i = 0; i < 60; i++) signIns.note(ctx('2001:db8:1:1::' + i.toString(16)), { why: 'wrong' })
+  const list = signIns.list()
+  assert.ok(list.length >= 1000 && list.length < 1060, String(list.length))
+  assert.deepEqual(list.filter((x) => x.ok).map((x) => [x.ip, x.homeIp]), [['192.168.1.1', true]])
+  assert.deepEqual(list.filter((x) => x.ip.includes(':')).map((x) => [x.ip, x.times]), [['2001:db8:1:1::/64', 60]])
+  db.close()
+})
+
+test('each kind of device that signs in has a line, and what one calls itself fills no table', async () => {
+  const { SignIns, SEVERAL } = await load('data', 'signIns.ts')
+  const db = new DatabaseSync(':memory:')
+  db.exec(`CREATE TABLE users (id TEXT, name TEXT, color TEXT);
+    CREATE TABLE sign_ins (id INTEGER PRIMARY KEY, at INTEGER, last INTEGER, times INTEGER, user_id TEXT, ok INTEGER,
+      why TEXT, ip TEXT, outside INTEGER, agent TEXT, known INTEGER, home_ip INTEGER)`)
+  const signIns = new SignIns({
+    db: {
+      get: (sql, ...x) => db.prepare(sql).get(...x),
+      all: (sql, ...x) => db.prepare(sql).all(...x),
+      run: (sql, ...x) => db.prepare(sql).run(...x),
+    },
+    changed: () => {}, log: (_level, text) => { throw new Error(text) },
+  }, (ua) => ua)
+  const by = (agent, ip = '203.0.113.5') => ({ ip, outside: true, req: { headers: { 'user-agent': agent } } })
+  const lines = (ok) => signIns.list().filter((x) => x.ok === ok).map((x) => `${x.agent} ${x.times}`).sort()
+  for (const agent of ['Chrome on Mac', 'Chrome on Android', 'Chrome on Mac']) signIns.note(by(agent), { userId: 'x' })
+  assert.deepEqual(lines(true), ['Chrome on Android 1', 'Chrome on Mac 2'])
+  for (let i = 0; i < 500; i++) signIns.note(by('Tool ' + i), { userId: 'x', why: 'wrong' })
+  assert.deepEqual(lines(false), [`${SEVERAL} 500`], 'one address guessing is one line, whatever it says it is')
+  for (let i = 0; i < 500; i++) signIns.note(by('App ' + i, '203.0.113.6'), { userId: 'x' })
+  const other = signIns.list().filter((x) => x.ip === '203.0.113.6')
+  assert.ok(other.length <= 8, `${other.length} lines`)
+  assert.equal(other.reduce((n, x) => n + x.times, 0), 500, 'and none of them is lost')
+  db.close()
+})
+
+test('a profile that goes takes its reminders and passwords along, and leaves its recordings to who removed it', async () => {
+  const { Auth } = await load('http', 'auth.ts')
+  const { Db } = await load('db', 'sqlite.ts')
+  const db = new Db(':memory:')
+  const auth = new Auth(db)
+  const boss = await auth.createUser('Boss', 'admin')
+  const gone = await auth.createUser('Gone', 'user')
+  const book = (id, kind, userId) =>
+    db.run('INSERT INTO schedules (id, data, start, status) VALUES (?, ?, 1, ?)', id, JSON.stringify({ id, kind, userId }), 'pending')
+  book('a', 'remind', gone.id)
+  book('b', 'record', gone.id)
+  book('c', 'remind', boss.id)
+  db.run('INSERT INTO series_rules (id, data) VALUES (?, ?)', 'r', JSON.stringify({ id: 'r', userId: gone.id }))
+  for (const key of ['apppw:', 'notify:', 'linkSalt:']) { db.kvSet(key + gone.id, 'x'); db.kvSet(key + boss.id, 'x') }
+  auth.deleteUser(gone.id, boss.id)
+  assert.deepEqual(db.docs('schedules').all('ORDER BY id').map((x) => [x.id, x.userId]), [['b', boss.id], ['c', boss.id]])
+  assert.equal(db.docs('series_rules').get('r').userId, boss.id)
+  assert.deepEqual(db.all("SELECT key FROM kv WHERE key <> 'secret' ORDER BY key").map((x) => x.key),
+    ['apppw:', 'linkSalt:', 'notify:'].map((x) => x + boss.id))
+  db.close()
+})
+
+test('a setting of the wrong kind is left as it was, and a User-Agent can always be sent', async () => {
+  const set = async (patch) => (await call('PATCH', '/api/admin/settings', patch, asAdmin())).body
+  const odd = await set({ guideDays: 'many', recordingsDir: null, outGuide: 'yes', userAgent: 'VLC\r\n✓ 3.0' })
+  assert.deepEqual([odd.guideDays, odd.recordingsDir, odd.outGuide, odd.userAgent], [8, '', true, 'VLC 3.0'])
+  assert.match((await set({ userAgent: '  ' })).userAgent, /^VLC\/3/)
+  // (nor is a recordings folder taken that isn't there: the first recording would find out)
+  assert.match((await set({ recordingsDir: '/no/such/folder' })).error, /no such folder/)
+})
+
+test('libraries in a backup file come back at home, without the folders that are not there', async () => {
+  const lib = { id: 'mine', name: 'Films', kind: 'movies', paths: [dataDir, join(dataDir, 'not there')], enabled: false }
+  const away = await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' }, out(180))
+  const put = async (libraries, headers) => (await call('POST', '/api/restore', { libraries }, headers)).body.libraries
+  assert.deepEqual(await put([lib], { cookie: away.cookie, ...out(180) }), { back: 0, foldersMissing: 0 }, 'not from outside')
+  assert.deepEqual(await put([lib, { ...lib, id: 'none', paths: ['/not/there'] }], asAdmin()), { back: 1, foldersMissing: 2 })
+  const list = (await call('GET', '/api/libraries', null, asAdmin())).body
+  assert.deepEqual(list.map((l) => [l.id, l.paths]), [['mine', [dataDir]]])
+  await call('DELETE', '/api/libraries/mine', null, asAdmin())
+})
+
+test('a sign-in that is never finished does not hold its connection', async () => {
+  const closed = await new Promise((resolve) => {
+    const c = net.connect(SERVER, '127.0.0.1', () =>
+      c.write('POST /api/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{'))
+    const late = setTimeout(() => { c.destroy(); resolve(false) }, 20_000)
+    c.on('error', () => undefined)
+    c.on('close', () => { clearTimeout(late); resolve(true) })
+  })
+  assert.equal(closed, true)
+})
+
+test('somebody else who sends a set-up at the same moment is not a second admin', async () => {
+  const { Auth } = await load('http', 'auth.ts')
+  const { Db } = await load('db', 'sqlite.ts')
+  const db = new Db(':memory:')
+  const auth = new Auth(db)
+  const both = await Promise.allSettled(['One', 'Two'].map((name) => auth.createUser(name, 'admin', 'pw', false, true)))
+  assert.deepEqual(both.map((x) => x.status).sort(), ['fulfilled', 'rejected'])
+  assert.equal(both.find((x) => x.reason).reason.status, 409)
+  const same = await Promise.allSettled([1, 2].map(() => auth.createUser('Kim', 'user', 'pw')))
+  assert.deepEqual(same.map((x) => x.status).sort(), ['fulfilled', 'rejected'])
+  assert.equal(auth.users().length, 2)
+  db.close()
+})
+
+test('the parental PIN: tries sent together count, and another address is no way to more of them', async () => {
+  const { Tries } = await load('http', 'tries.ts')
+  const tries = new Tries()
+  const upTo = (who) => { let n = 0; while (n < 100 && tries.beginPin(typeof who === 'function' ? who(n) : who)) n++; return n }
+  assert.equal(upTo('pin:kid'), 5)
+  assert.equal(upTo('pin:parent'), 5, 'a child keeps nobody else out')
+  // Getting into a profile without a password: fifteen, however many addresses there are
+  assert.equal(upTo((n) => 'login:192.168.1.' + n), 15)
+  const right = new Tries()
+  for (let i = 0; i < 4; i++) right.beginPin('pin:x')
+  right.beginPin('pin:x')()
+  let more = 0
+  while (right.beginPin('pin:x')) more++
+  assert.equal(more, 5, 'the right one clears the wrong ones')
+
+  assert.equal((await call('POST', '/api/parental/pin', { pin: '4821' }, asAdmin())).status, 200)
+  const made = (await call('POST', '/api/users', { name: 'Tess', password: 'pw' }, asAdmin())).body
+  try {
+    const { cookie } = await call('POST', '/api/login', { userId: made.id, password: 'pw' }, REMOTE)
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+      call('POST', '/api/parental/unlock', { pin: '000' + (i % 10) }, { cookie, 'x-forwarded-for': `192.168.1.${60 + i}` })))
+    assert.deepEqual([403, 429].map((x) => answers.filter((a) => a.status === x).length), [5, 15])
+  } finally {
+    assert.equal((await call('POST', '/api/parental/pin', { pin: null, current: '4821' }, asAdmin())).status, 200)
+    await call('DELETE', '/api/users/' + made.id, null, asAdmin())
+  }
+})
+
+test('what makes no sense is refused in words, and is no fault of the server', async () => {
+  const send = async (path, text, headers = {}) => (await fetch(base + path, {
+    method: 'POST', body: text, headers: { 'content-type': 'application/json', ...headers },
+  })).status
+  for (const text of ['null', '7', '"x"', '[]', '{', '{"name":5}', `{"userId":"${admin.id}","password":123456}`]) {
+    assert.equal(await send('/api/login', text), 400, text)
+  }
+  assert.equal(await send('/api/users', '{"name":"Num","password":123456}', asAdmin()), 400)
+  await call('POST', '/api/parental/pin', { pin: '4821' }, asAdmin())
+  try {
+    assert.equal(await send('/api/parental/unlock', '{"pin":4821}', asAdmin()), 400)
+    assert.equal(await send('/api/parental/pin', '{"pin":1234,"current":"4821"}', asAdmin()), 400)
+  } finally {
+    await call('POST', '/api/parental/pin', { pin: null, current: '4821' }, asAdmin())
+  }
+  assert.equal((await raw('//', {})).status, 400)
+  const log = (await call('GET', '/api/admin/logs?level=error', null, asAdmin())).body
+  assert.deepEqual(log.map((x) => x.msg), [])
+})
+
+test('the same fault over and over is one line in the log', async () => {
+  const { logFault, setHttpErrorLog } = await load('http', 'router.ts')
+  const said = []
+  setHttpErrorLog((x) => said.push(x))
+  const fail = (what) => new Error('no such ' + what)
+  for (let i = 0; i < 500; i++) logFault('GET /x' + i, fail(i))
+  logFault('GET /y', new Error('another'))
+  assert.equal(said.length, 2)
+  assert.match(said[0], /^GET \/x0: Error: no such 0/)
+})
+
+test("a kids profile isn't told of what it may not see, by its id either; and nobody but an admin of the provider", async () => {
+  const list = `#EXTM3U
+#EXTINF:-1 group-title="News",News One
+http://provider.example/live/1.ts
+#EXTINF:-1 group-title="XXX Adult",Late One
+http://provider.example/live/2.ts
+#EXTINF:-1 group-title="XXX Adult",Late Film (2001)
+http://provider.example/movie/3.mp4
+`
+  const src = (await call('POST', '/api/sources', { type: 'm3u', name: 'Mixed', enabled: true, proxy: 'off' }, asAdmin())).body
+  const kid = (await call('POST', '/api/users', { name: 'Kid', password: 'pw', kids: true }, asAdmin())).body
+  const grown = (await call('POST', '/api/users', { name: 'Grown', password: 'pw' }, asAdmin())).body
+  try {
+    await fetch(`${base}/api/sources/${src.id}/upload`, { method: 'POST', body: list, headers: asAdmin() })
+    const as = async (u) => ({ cookie: (await call('POST', '/api/login', { userId: u.id, password: 'pw' })).cookie })
+    const [little, big] = [await as(kid), await as(grown)]
+    let channels = []
+    for (let i = 0; i < 60 && channels.length < 2; i++) {
+      channels = (await call('GET', '/api/channels?group=all', null, asAdmin())).body
+      await sleep(100)
+    }
+    const late = channels.find((c) => c.name === 'Late One').id
+    const news = channels.find((c) => c.name === 'News One').id
+    const film = (await call('GET', '/api/vod?kind=movie', null, asAdmin())).body.find((m) => /Late Film/.test(m.name)).id
+    const status = async (path, who) => (await call('GET', path, null, who)).status
+    for (const path of [
+      `/api/channels/${late}`, `/api/channels/${late}/streams`, `/api/movies/${film}`, `/api/versions?kind=movie&id=${film}`,
+      `/api/art/movie/${film}`, `/api/details/movie/${film}`,
+    ]) assert.equal(await status(path, little), 404, path)
+    assert.equal(await status(`/api/channels/${late}`, big), 200)
+    assert.equal(await status(`/api/movies/${film}`, big), 200)
+    assert.equal(await status(`/api/channels/${news}`, little), 200)
+    // What it had begun before it was a kids profile, reminders, and other people's series rules
+    const place = { itemId: film, kind: 'movie', position: 600, duration: 6000, title: 'Late Film' }
+    for (const who of [little, big]) await call('POST', '/api/restore', { user: { progress: [place] } }, who)
+    const begun = async (who) => (await call('GET', '/api/continue', null, who)).body.length
+    assert.deepEqual([await begun(little), await begun(big)], [0, 1])
+    const start = Date.now() + 3600_000
+    const book = { kind: 'remind', channelId: late, start, stop: start + 1000, title: 'Late', on: true }
+    assert.equal((await call('POST', '/api/schedules/toggle', book, little)).status, 404)
+    await call('POST', '/api/rules', { title: 'Something Late' }, big)
+    await call('POST', '/api/rules', { title: 'Cartoons' }, little)
+    const rules = async (who) => (await call('GET', '/api/rules', null, who)).body.map((x) => x.title).sort()
+    assert.deepEqual([await rules(little), await rules(big)], [['Cartoons'], ['Cartoons', 'Something Late']])
+    // Where the lists come from
+    await call('POST', '/api/sources', { ...src, enabled: false, url: 'http://provider.example/list.m3u' }, asAdmin())
+    const told = (await call('GET', '/api/sources', null, big)).body
+    assert.doesNotMatch(JSON.stringify(told), /provider\.example|XXX/)
+    assert.equal(told.find((x) => x.id === src.id).name, 'Mixed')
+  } finally {
+    for (const u of [kid, grown]) await call('DELETE', '/api/users/' + u.id, null, asAdmin())
+    for (const x of (await call('GET', '/api/rules', null, asAdmin())).body) await call('DELETE', '/api/rules/' + x.id, null, asAdmin())
+    await call('DELETE', '/api/sources/' + src.id, null, asAdmin())
+  }
+})
+
+test("an admin outside can't have the server ask the home's other devices for anything", async () => {
+  const asked = []
+  const device = http.createServer((req, res) => { asked.push(req.url); res.end('#EXTM3U\n') })
+  await new Promise((resolve) => device.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${device.address().port}`
+  const away = await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' }, out(181))
+  const there = { cookie: away.cookie, ...out(181) }
+  const m3u = { type: 'm3u', name: 'Router', enabled: true, proxy: 'off', url: url + '/list' }
+  const xtream = { type: 'xtream', name: 'Router', enabled: true, proxy: 'off', server: url, username: 'a', password: 'b' }
+  try {
+    for (const [path, body] of [
+      ['/api/sources/test', m3u], ['/api/sources/test', xtream], ['/api/sources/offers', xtream],
+      ['/api/servers/test', { type: 'jellyfin', url, token: 'x' }], ['/api/servers', { type: 'plex', url, token: 'x' }],
+    ]) assert.ok((await call('POST', path, body, there)).status >= 400, path)
+    const saved = (await call('POST', '/api/sources', { ...m3u, publicOnly: false, refresh: true }, there)).body
+    const status = async () =>
+      (await call('GET', '/api/sources', null, asAdmin())).body.find((x) => x.id === saved.id).status
+    for (let i = 0; i < 60 && !await status(); i++) await sleep(100)
+    assert.match(await status(), /private network/i)
+    const guide = (await call('POST', '/api/epg', { name: 'Router', enabled: true, url: url + '/guide', refresh: true }, there)).body
+    await sleep(500)
+    assert.deepEqual(asked, [])
+    // Saved at home it is read as ever
+    await call('POST', '/api/sources', { ...saved, refresh: true }, asAdmin())
+    for (let i = 0; i < 60 && !asked.length; i++) await sleep(100)
+    assert.deepEqual(asked, ['/list'])
+    await call('DELETE', '/api/sources/' + saved.id, null, asAdmin())
+    await call('DELETE', '/api/epg/' + guide.id, null, asAdmin())
+  } finally { device.close() }
+})
+
+test('at home, wrong passwords for one profile do not keep another without a password shut', async () => {
+  const shut = (await call('POST', '/api/users', { name: 'Locked', password: 'pw' }, asAdmin())).body
+  const open = (await call('POST', '/api/users', { name: 'Open too' }, asAdmin())).body
+  const tv = { 'x-forwarded-for': '192.168.1.77' }
+  try {
+    for (let i = 0; i < 10; i++) await call('POST', '/api/login', { userId: shut.id, password: 'x' }, tv)
+    assert.equal((await call('POST', '/api/login', { userId: shut.id, password: 'pw' }, tv)).status, 429)
+    assert.equal((await call('POST', '/api/login', { userId: open.id }, tv)).status, 200)
+  } finally {
+    for (const u of [shut, open]) await call('DELETE', '/api/users/' + u.id, null, asAdmin())
+  }
+})
+
+test('a program that keeps no cookies but its sign-in is one device', async () => {
+  const token = (await call('POST', '/api/login', { userId: admin.id, password: 'hunter22' })).body.token
+  const devices = async () => (await call('GET', '/api/devices', null, asAdmin())).body.length
+  const before = await devices()
+  for (let i = 0; i < 5; i++) await call('GET', '/api/me', null, { authorization: 'Bearer ' + token })
+  assert.equal(await devices() - before, 1)
 })

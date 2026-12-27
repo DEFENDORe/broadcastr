@@ -8,7 +8,8 @@
 import { app, dialog, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { accessSync, constants } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { APP_NAME } from './common'
 
 const PAGE = 'https://github.com/DEFENDORe/broadcastr/releases/latest'
@@ -21,6 +22,8 @@ interface Around {
   progress: (done: number | null) => void
   /** Stops the server */
   prepareToQuit: () => Promise<void>
+  /** It couldn't be installed after all, and the app goes on: the server has to as well */
+  stayed: () => void
 }
 
 let signed: boolean | undefined
@@ -36,7 +39,10 @@ function macSigned () {
 function canInstall () {
   if (!app.isPackaged) return false
   if (process.platform === 'darwin') return macSigned()
-  return process.platform === 'win32' || !!process.env.APPIMAGE
+  if (process.platform === 'win32') return true
+  // The AppImage takes its own file's place, which it can't in a folder that is somebody else's (/opt)
+  if (!process.env.APPIMAGE) return false
+  try { accessSync(dirname(process.env.APPIMAGE), constants.W_OK); return true } catch { return false }
 }
 
 let running = false
@@ -103,5 +109,14 @@ async function lookAndInstall (around: Around) {
   })
   if (second.response !== 0) return
   await around.prepareToQuit()
-  autoUpdater.quitAndInstall(true, true)
+  try {
+    // (the app ends here. Only when that fails does this end: the updater says so by an event and nothing else)
+    await new Promise<never>((_, reject) => {
+      autoUpdater.once('error', reject)
+      autoUpdater.quitAndInstall(true, true)
+    })
+  } catch (e) {
+    around.stayed()
+    throw e
+  }
 }

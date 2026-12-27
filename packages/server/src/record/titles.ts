@@ -28,6 +28,12 @@ export function sameThing (a: Showing, b: Showing) {
   return a.stop - a.start >= FILM && b.stop - b.start >= FILM
 }
 
+/** Do two showings share more than half of the shorter one's time? (One that follows another may overlap a little.) */
+export function mostlyTogether (a: Pick<Showing, 'start' | 'stop'>, b: Pick<Showing, 'start' | 'stop'>) {
+  const shared = Math.min(a.stop, b.stop) - Math.max(a.start, b.start)
+  return shared * 2 > Math.min(a.stop - a.start, b.stop - b.start)
+}
+
 /** The longest plain word of a title (the one fewest other titles share), for searching the guide */
 export function tellingWord (title: string) {
   const words = title.trim().split(/\s+/)

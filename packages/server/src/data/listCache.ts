@@ -9,7 +9,14 @@ const MOST_LISTS = 1000
 /** A bounded cache for built lists (rebuilt when data or the settings they depend on change). */
 export class ListCache {
   private map = new Map<string, { value: Promise<unknown[]>, n: number }>()
-  constructor (private maxItems: number) {}
+  /** The key each list is under now, by what it is a list of */
+  private newest = new Map<string, string>()
+
+  /**
+   * `whatOf`: what a key's list is of, whatever the data was when it was made. The data only ever goes on, so nobody
+   * asks for the last one again once there is a newer: it goes, or each import left another copy of every list.
+   */
+  constructor (private maxItems: number, private whatOf: (key: string) => string = (key) => key) {}
   get<T> (key: string, build: () => Promise<T[]> | T[]): Promise<T[]> {
     const hit = this.map.get(key)
     if (hit) {
@@ -18,6 +25,10 @@ export class ListCache {
       return hit.value as Promise<T[]>
     }
     const entry = { value: Promise.resolve().then(build) as Promise<unknown[]>, n: 1 }
+    const what = this.whatOf(key)
+    const before = this.newest.get(what)
+    if (before !== undefined && before !== key) this.map.delete(before)
+    this.newest.set(what, key)
     this.map.set(key, entry)
     entry.value.then((list) => {
       // (an empty one counts as one)
@@ -29,9 +40,15 @@ export class ListCache {
         const fits = total <= this.maxItems && this.map.size <= MOST_LISTS
         if (fits || this.map.size <= 1 || k === key) continue
         total -= this.map.get(k)!.n
-        this.map.delete(k)
+        this.drop(k)
       }
-    }, () => this.map.delete(key))
+    }, () => { if (this.map.get(key) === entry) this.drop(key) })
     return entry.value as Promise<T[]>
+  }
+
+  private drop (key: string) {
+    this.map.delete(key)
+    const what = this.whatOf(key)
+    if (this.newest.get(what) === key) this.newest.delete(what)
   }
 }

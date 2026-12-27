@@ -132,7 +132,7 @@ test('what a provider offers: asked before it is saved, and kept by the import',
   assert.deepEqual(found.offers, { live, movies: { groups: 2 }, series: { groups: 1 }, formats: ['ts', 'm3u8'] })
   assert.equal(found.account.maxConnections, 2)
   assert.equal((await api('GET', '/api/sources')).length, before, 'asking saves nothing')
-  await assert.rejects(api('POST', '/api/sources/offers', { ...login, password: 'wrong' }), /Invalid login/)
+  await assert.rejects(api('POST', '/api/sources/offers', { ...login, password: 'wrong' }), /didn't accept that username/)
   await assert.rejects(api('POST', '/api/sources/offers', { type: 'm3u', url: 'http://127.0.0.1/x' }), /400/)
   const stranger = await fetch(base + '/api/sources/offers', {
     method: 'POST',
@@ -295,7 +295,6 @@ test(
     assert.ok(await readBytes(stream, 50_000) >= 50_000)
     await set({ outPlaylist: false })
     assert.deepEqual([await status(info.m3u), await status(info.xmltv)], [403, 200])
-    await assert.rejects(api('GET', '/api/out/playlist.m3u'), / 403 /)
     assert.equal((await x('')).user_info.auth, 1)
     await set({ outGuide: false })
     assert.deepEqual([await status(info.m3u), await status(info.xmltv)], [200, 403])

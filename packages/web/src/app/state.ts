@@ -12,6 +12,15 @@ const DEFAULT_SETTINGS: Settings = { ...DEFAULT_PREFS }
 export const settingsStore = createStore<Settings>({ ...DEFAULT_SETTINGS })
 export const useSettings = <S>(sel: (s: Settings) => S) => useStore(settingsStore, sel)
 
+/**
+ * The lists that are others with these settings changed. (Those that are the server's, how streams are listed as one
+ * and such, are not here: it says itself which lists those change.)
+ */
+export const listsOf = (changed: Partial<Settings>): string[] => [
+  ...('hideAdult' in changed ? ['channels', 'groups', 'movies', 'series'] : []),
+  ...('lang' in changed || 'showPicks' in changed ? ['movies', 'series'] : []),
+]
+
 export type View = 'home' | 'live' | 'sports' | 'movies' | 'series' | 'search' | 'recordings' | 'reminders'
   | 'activity' | 'settings' | 'library'
 
@@ -29,9 +38,14 @@ export interface ServerStatus {
   version: string
   serverId: string
   setup: boolean
-  owner: boolean
   /** This device is the server's own computer (an admin profile without a password only opens there) */
   local?: boolean
+  /** This device isn't on the server's home network */
+  outside?: boolean
+  /** Profiles aren't shown to pick from here: a name and its password are typed (outside, in a new browser) */
+  byName?: boolean
+  /** At home, and taken for outside only for the name it asks by: the address to use instead, where one can be told */
+  otherName?: { address?: string }
   users: { id: string, name: string, color?: string, hasPassword?: boolean, role: string, kids?: boolean }[]
   me: { id: string, name: string } | null
   ffmpeg: boolean
@@ -53,8 +67,6 @@ export interface AppState {
   server: ServerStatus | null
   /** Lets media URLs work outside the app (VLC links) */
   streamToken: string
-  /** Desktop app window (may switch profiles without passwords) */
-  owner: boolean
   tmdb: boolean
   online: boolean
   bootError: string | null
@@ -71,7 +83,6 @@ export const appStore = createStore<AppState>({
   user: null,
   server: null,
   streamToken: '',
-  owner: false,
   tmdb: false,
   online: true,
   bootError: null,

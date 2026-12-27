@@ -12,6 +12,9 @@ import type { WorkerJob, WorkerMessage } from '../import/worker'
 import { HttpError } from '../http/router'
 import { forgetProgrammes } from '../import/forget'
 
+/** The thread somebody's questions are answered in is kept this long after the last one (ms) */
+const SPARE_FOR = 60_000
+
 export interface ImportState {
   sourceId: string
   kind: 'content' | 'epg'
@@ -23,25 +26,26 @@ export interface ImportState {
 /** How an import ended. `stopped`: given up, by somebody (`cancelled`) or for a newer one of the same (`replaced`) */
 interface Ran { ok: boolean, result?: any, error?: string, stopped?: 'cancelled' | 'replaced' }
 
-/** Fields the client may never see (logins stay on the server; admins see them in the editor) */
+/**
+ * A source for the page. Whoever isn't an admin is told what it is called and what it has: not its login or its
+ * address, nor what names its host (why it couldn't be read) or its groups, those for adults among them.
+ */
 export function publicSource (s: Source, admin: boolean): Source {
   if (admin) return s
-  const { username, password, url, server, epgUrl, logins, ...rest } = s
-  let host: string | undefined
-  try {
-    host = server ? new URL(server.includes('://') ? server : 'http://' + server).host
-      : url ? new URL(url).host
-      : undefined
-  } catch {
-    host = undefined
-  }
-  return { ...rest, server: host }
+  const {
+    username, password, url, server, epgUrl, logins, catalog, filter, status, publicOnly, ...rest
+  } = s
+  return rest
 }
 
 /** Ids name files in the uploads folder, so they are plain: letters, digits, - and _ (never a path) */
 function checkId (id: string) {
   if (!/^[\w-]{1,80}$/.test(id)) throw new HttpError(400, 'That id is not valid.')
 }
+
+/** Every source and guide has a name: lists go by it, and it is on every page that shows one */
+const named = (name: unknown, otherwise: string) =>
+  (typeof name === 'string' || typeof name === 'number' ? String(name).trim() : '') || otherwise
 
 const sameLogin = (a: SourceLogin, b: SourceLogin) => a.username === b.username && a.password === b.password
 
@@ -92,7 +96,9 @@ export class Catalog {
 
   /** Real playlists plus the virtual sources of libraries and media servers */
   all (): Source[] {
-    return [...this.app.sources(), ...this.virtual()].sort((a, b) => a.name.localeCompare(b.name))
+    // (one kept without a name, from a file made by hand, broke every list there is)
+    const name = (s: Source) => String(s.name ?? '')
+    return [...this.app.sources(), ...this.virtual()].sort((a, b) => name(a).localeCompare(name(b)))
   }
 
   enabledIds (): string[] { return this.all().filter((s) => s.enabled).map((s) => s.id) }
@@ -106,9 +112,18 @@ export class Catalog {
     const prev = this.app.source(src.id)
     // Keep fields the client doesn't send back (import results)
     const next: Source = { ...prev, ...src }
+    if (next.type !== 'xtream' && next.type !== 'm3u') {
+      throw new HttpError(400, 'A source is a playlist (M3U) or a provider with a username and password (Xtream).')
+    }
+    next.name = named(next.name, 'Playlist')
     // The stream limit is the one setting whose "not set" means something (follow the provider):
     // left out of what was sent, it is cleared rather than kept
     if (src.maxConnections == null) delete next.maxConnections
+    // Another address or login: what is here was read with the last one and may not play, so it counts as never read,
+    // and is read by itself also if the refresh that goes with this is cut short
+    const isOther = (['url', 'server', 'username', 'password'] as const)
+      .some((k) => (next[k] || '') !== (prev?.[k] || ''))
+    if (prev && isOther) delete next.lastSync
     next.logins = cleanLogins(src.logins ?? prev?.logins, prev?.logins)
     if (!next.logins) delete next.logins
     this.db.run('INSERT OR REPLACE INTO sources (id, data) VALUES (?, ?)', next.id, JSON.stringify(next))
@@ -167,6 +182,7 @@ export class Catalog {
     checkId(e.id)
     const prev = this.epg(e.id)
     const next: EpgSource = { ...prev, ...e }
+    next.name = named(next.name, 'Guide')
     if (next.order === undefined) next.order = this.epgs().length
     delete (next as { file?: unknown }).file
     this.db.run(
@@ -297,30 +313,71 @@ export class Catalog {
     })
   }
 
-  /** Providers being asked what they offer, at the moment */
+  /** Threads with a question of somebody's, at the moment (`aside`) */
   private looking = new Set<Worker>()
 
   /**
    * What a provider offers (import/xtream.ts, `lookAtProvider`). In a worker, as its channel list
    * may be tens of megabytes and reading that here would hold up whoever is watching. The source
-   * need not be saved. Ends early when `signal` says nobody is waiting for it any more.
+   * need not be saved.
    */
-  look (source: Source, signal: AbortSignal): Promise<Pick<Source, 'account' | 'offers'>> {
+  look (source: Source, signal: AbortSignal) {
+    return this.aside<Pick<Source, 'account' | 'offers'>>({ job: 'look', source }, signal)
+  }
+
+  /**
+   * One question in a thread of its own: the streams don't wait for it. The thread is kept for the next one for a
+   * while, as starting one takes longer than most answers and somebody who types asks again with every letter. It ends
+   * at once when `signal` says that nobody waits for the answer any more: a question can't be stopped otherwise.
+   */
+  async aside<T> (job: WorkerJob, signal: AbortSignal): Promise<T> {
+    if (signal.aborted || this.closed) throw new Error('Stopped')
+    // (a provider is asked in a new one, which knows the user agent as it is set now)
+    const spare = job.job === 'look' ? undefined : this.spare
+    if (spare) { clearTimeout(spare.timer); spare.worker.ref(); this.spare = undefined }
+    const worker = spare?.worker ?? this.newThread()
+    const given = new AbortController()
+    let answered = false
+    let letGo = () => {}
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        const stopped = () => reject(new Error('Stopped'))
+        const heard = (m: WorkerMessage) => {
+          answered = m.type === 'done' || m.type === 'error'
+          if (m.type === 'done') resolve(m.result as T)
+          else if (m.type === 'error') reject(new HttpError(502, m.message))
+        }
+        worker.on('message', heard).on('error', reject).on('exit', stopped)
+        letGo = () => { worker.off('message', heard).off('error', reject).off('exit', stopped) }
+        signal.addEventListener('abort', stopped, { once: true, signal: given.signal })
+        worker.postMessage(job)
+      })
+    } finally {
+      given.abort()
+      letGo()
+      if (answered && job.job !== 'look' && !signal.aborted && !this.closed && !this.spare) {
+        worker.unref()
+        this.spare = { worker, timer: setTimeout(() => void worker.terminate(), SPARE_FOR) }
+        this.spare.timer.unref?.()
+      } else await worker.terminate()
+    }
+  }
+
+  private spare?: { worker: Worker, timer: ReturnType<typeof setTimeout> }
+  private newThread () {
     const worker = new Worker(this.workerFile, {
       workerData: { dbPath: this.app.paths.db, userAgent: this.app.settings.userAgent },
     })
     this.looking.add(worker)
-    return new Promise<Pick<Source, 'account' | 'offers'>>((resolve, reject) => {
-      worker.on('message', (m: WorkerMessage) => {
-        if (m.type === 'done') resolve(m.result as Pick<Source, 'account' | 'offers'>)
-        else if (m.type === 'error') reject(new HttpError(502, m.message))
-      })
-      worker.on('error', (e) => reject(e))
-      worker.on('exit', () => reject(new Error('Stopped')))
-      if (signal.aborted) reject(new Error('Stopped'))
-      signal.addEventListener('abort', () => reject(new Error('Stopped')), { once: true })
-      worker.postMessage({ job: 'look', source } satisfies WorkerJob)
-    }).finally(() => { this.looking.delete(worker); void worker.terminate() })
+    // (one that breaks while nobody asks anything of it is no reason to stop the server)
+    worker.on('error', () => undefined)
+    worker.on('exit', () => {
+      this.looking.delete(worker)
+      if (this.spare?.worker !== worker) return
+      clearTimeout(this.spare.timer)
+      this.spare = undefined
+    })
+    return worker
   }
 
   /** Refreshes that failed, and how many times in a row (forgotten when the server restarts) */
@@ -336,6 +393,11 @@ export class Catalog {
   private gaveUp (key: string, r: Ran, stillThere: boolean) {
     if (r.stopped === 'cancelled' && stillThere) this.cancelled.set(key, Date.now())
     return !!r.stopped
+  }
+
+  /** Why something couldn't be read may have the provider's address in it, and only admins can do anything about it */
+  private tellAdmins (text: string) {
+    for (const u of this.app.auth.users()) if (u.role === 'admin') this.app.toast(text, 'error', u.id)
   }
 
   /** Notes how a refresh went. True when people should be told about a failure. */
@@ -379,11 +441,11 @@ export class Catalog {
     const tell = this.noteResult('src:' + id, r.ok && !incomplete, !!opts.auto)
     if (r.ok && incomplete && tell) {
       const why = this.app.source(id)?.status
-      if (why) this.app.toast(`${source.name}: ${why}`, 'error')
+      if (why) this.tellAdmins(`${source.name}: ${why}`)
     }
     if (!r.ok) {
       this.patchSource(id, { status: r.error })
-      if (tell) this.app.toast(`${source.name}: ${r.error}`, 'error')
+      if (tell) this.tellAdmins(`${source.name}: ${r.error}`)
       return
     }
     this.patchSource(id, { lastImportMs: Date.now() - started })
@@ -398,10 +460,13 @@ export class Catalog {
     if (!epg) throw new HttpError(404, 'No such guide')
     const started = Date.now()
     const filePath = !epg.url && existsSync(this.uploadPath('epg-' + id)) ? this.uploadPath('epg-' + id) : undefined
+    // (the guide that comes with a playlist is wherever the playlist says)
+    const { ownerSourceId: owner } = epg
+    const publicOnly = epg.publicOnly || (owner ? this.app.source(owner)?.publicOnly : undefined)
     const r = await this.run(
       'epg:' + id,
       'epg',
-      { job: 'epg', epg: { ...epg, filePath }, keepDays: this.app.settings.guideDays },
+      { job: 'epg', epg: { ...epg, filePath, publicOnly }, keepDays: this.app.settings.guideDays },
       (m) => {
         if (m.type === 'patchEpg') this.patchEpg(id, m.patch)
       }
@@ -410,7 +475,7 @@ export class Catalog {
     const tell = this.noteResult('epg:' + id, r.ok, auto)
     if (!r.ok) {
       this.patchEpg(id, { status: r.error })
-      if (tell) this.app.toast(`${epg.name}: ${r.error}`, 'error')
+      if (tell) this.tellAdmins(`${epg.name}: ${r.error}`)
       return
     }
     this.patchEpg(id, { lastImportMs: Date.now() - started })

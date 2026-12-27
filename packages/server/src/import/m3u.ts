@@ -11,8 +11,11 @@ import { openSource } from '../net/fetch'
 import { channelParams, movieParams, seriesParams, episodeParams } from '../db/rows'
 import type { Db } from '../db/sqlite'
 import { ItemIds } from './itemIds'
-import { upserts, GroupCollector, GroupFilter, activeFilter, BATCH, hasAny, prune, type Reporter } from './shared'
+import {
+  upserts, GroupCollector, GroupFilter, activeFilter, BATCH, hasAny, prune, type Reporter,
+} from './shared'
 import { importEvents } from './xmltv'
+import { letOthers } from '../db/turns'
 
 export async function importM3u (db: Db, source: Source, report: Reporter, filePath?: string) {
   const sid = source.id
@@ -26,12 +29,16 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
     movies: new ItemIds(db, 'movies', sid),
     episodes: new ItemIds(db, 'episodes', sid),
   }
+  // A playlist that is read for the first time shows up as it comes. One that is read again is only written once it
+  // is all here: which of its items had another address before can't be told sooner (itemIds.ts), and one that
+  // breaks off leaves everything as it was
+  const again = Object.values(ids).some((x) => x.any)
   const seenSeries = new Set<string>()
-  let channels: Channel[] = []
-  let movies: Movie[] = []
+  const channels: Channel[] = []
+  const movies: Movie[] = []
   const seriesMap = new Map<string, Series>()
-  let newSeries: Series[] = []
-  let episodes: Episode[] = []
+  const newSeries: Series[] = []
+  const episodes: Episode[] = []
   const epCount = new Map<string, number>()
   let num = 0
   let detectedEpg: string | undefined
@@ -39,9 +46,11 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
   let written = 0
   let lastGroupFlush = 0
 
-  const flush = (final = false) => {
-    const c = channels, m = movies, e = episodes, ns = newSeries
-    channels = []; movies = []; episodes = []; newSeries = []
+  const waiting = () => channels.length + movies.length + episodes.length + newSeries.length
+  /** Writes the next of what was read, in the order of the playlist: its lists are in that order too */
+  const flush = () => {
+    const c = channels.splice(0, BATCH), m = movies.splice(0, BATCH)
+    const e = episodes.splice(0, BATCH), ns = newSeries.splice(0, BATCH)
     const tables: string[] = []
     db.tx(() => {
       for (const x of c) st.channel.run(...channelParams(x))
@@ -54,9 +63,11 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
     if (ns.length) tables.push('series')
     if (e.length) tables.push('episodes')
     written += c.length + m.length + e.length
-    if (final || Date.now() - lastGroupFlush > 2000) {
+    // (of a list that is read again there is nothing to see yet: all of it is told at the end)
+    if (again) return
+    if (Date.now() - lastGroupFlush > 2000) {
       lastGroupFlush = Date.now()
-      groups.flush(db, final)
+      groups.flush(db)
       tables.push('groups')
     }
     if (tables.length) report.changed(tables)
@@ -65,10 +76,10 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
   await new Promise<void>((resolve, reject) => {
     const parser = new M3uParser(opened.stream, opened.size)
     parser.throttle = async () => {
-      if (channels.length + movies.length + episodes.length >= BATCH) {
+      while (!again && waiting() >= BATCH) {
         flush()
-        // Let the event loop breathe between batches (progress messages, cancellation)
-        await new Promise((r) => setImmediate(r))
+        // Let the event loop breathe between batches (progress messages, cancellation), and others write
+        await letOthers()
       }
     }
     // The guide a playlist names is fetched like any other address: web addresses only (a file
@@ -131,7 +142,7 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
           const id = ids.episodes.take(key, it.url)
           if (!id) continue
           episodes.push({
-            id, seriesKey: key, season: ep?.season ?? 1, episode: ep?.episode ?? n,
+            id, seriesKey: key, season: ep?.season ?? 1, episode: ep?.episode ?? n, last: ep?.last,
             title: ep?.rest || title, url: it.url, ext: fileExt(it.url) || undefined, image: it.tvgLogo || undefined,
           })
         }
@@ -141,19 +152,26 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
       report.progress({
         phase: 'Reading playlist',
         percent: Number.isFinite(p.percent) ? p.percent : undefined,
-        detail: `${total.toLocaleString()} read · ${written.toLocaleString()} saved${filter.skipped ? ` · ${filter.skipped.toLocaleString()} filtered out` : ''}`,
+        detail: `${total.toLocaleString()} read${
+          again ? '' : ` · ${written.toLocaleString()} saved`}${filter.skipped ? ` · ${filter.skipped.toLocaleString()} filtered out` : ''}`,
       })
     })
     parser.on('done', () => {
       const had = !total && (['channels', 'movies', 'series'] as const).some((t) => hasAny(db, t, sid))
       if (had) { reject(new Error('The playlist came with nothing in it. What was there before is kept.')); return }
-      try { flush(true); resolve() } catch (e) { reject(e) }
+      resolve()
     })
     parser.on('error', reject)
   })
 
+  if (again) report.progress({ phase: 'Saving playlist' })
+  ids.channels.carryOver(channels)
+  ids.movies.carryOver(movies)
+  ids.episodes.carryOver(episodes)
+  while (waiting()) { flush(); await letOthers() }
+  groups.flush(db, true)
+
   report.progress({ phase: 'Cleaning up' })
-  for (const x of Object.values(ids)) x.carryOver()
   // Episodes of these shows that weren't in this import
   const del = db.raw.prepare('DELETE FROM episodes WHERE id = ?')
   for (const key of seriesMap.keys()) {
@@ -163,20 +181,27 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
     ).filter((r) => !ids.episodes.seen.has(r.id))
     if (stale.length) db.tx(() => { for (const r of stale) del.run(r.id) })
   }
-  prune(db, 'channels', sid, ids.channels.seen)
-  prune(db, 'movies', sid, ids.movies.seen)
-  prune(db, 'series', sid, seenSeries)
+  await prune(db, 'channels', sid, ids.channels.seen)
+  await prune(db, 'movies', sid, ids.movies.seen)
+  await prune(db, 'series', sid, seenSeries)
   importEvents(db)
   report.changed(['channels', 'movies', 'series', 'groups', 'episodes', 'programmes', 'epg'])
 
+  // The guide the list names is asked of the list each time: kept with the source as it once was, it went before every
+  // later one, and after a new password the guide was asked for with the old one for good. What was kept so is taken
+  // out: it is the one the list names, but for the host and the login. Another one is somebody's own choice, and stays.
+  const own = source.epgUrl && detectedEpg && pathOf(source.epgUrl) === pathOf(detectedEpg) ? undefined : source.epgUrl
+  const epgUrl = own || detectedEpg
   const counts = { live: groups.count('live'), movie: groups.count('movie'), series: groups.count('series') }
   report.patchSource({
     lastSync: Date.now(),
     counts: { ...source.counts, ...counts },
     status: undefined,
-    epgUrl: source.epgUrl || detectedEpg,
+    epgUrl: own,
     catalog: filter.catalog(),
     skipped: filter.skipped,
   })
-  return { counts, epgUrl: source.epgUrl || detectedEpg }
+  return { counts, epgUrl }
 }
+
+const pathOf = (url: string) => { try { return new URL(url).pathname } catch { return url } }

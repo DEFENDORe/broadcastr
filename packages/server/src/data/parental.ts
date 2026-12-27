@@ -9,12 +9,22 @@
 // - The PIN also guards profiles: going into a grown-up profile that has no password of its own
 //   (or from the desktop app, which skips passwords) needs it, so a kids profile can't just switch out.
 
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
 import type { Channel, Movie, Series } from '@broadcastr/core/types'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import type { Joins } from './joins'
 import type { App } from '../app'
 import { HttpError } from '../http/router'
+
+const scryptAsync = promisify(scrypt) as (pin: string, salt: string, len: number) => Promise<Buffer>
+
+/**
+ * Whether a profile may hear of something at all: nothing that is in a category for adults reaches a kids profile,
+ * its title included. `x`: the channel, or whatever else was made from one and knows its group.
+ */
+export const fitFor = (who: { kids?: boolean } | undefined, x: { group?: string } | undefined) =>
+  !(who?.kids && ADULT.test(x?.group ?? ''))
 
 interface Locks { channels: string[], groups: string[] }
 interface PinRecord { salt: string, hash: string }
@@ -38,7 +48,6 @@ const UNLOCK_MS = 60 * 60_000
 export class Parental {
   /** sign-in → unlocked until */
   private unlocked = new Map<string, number>()
-  private fails = new Map<string, { n: number, at: number }>()
   private levelCache: { v: string, map: Map<string, number> } | null = null
 
   constructor (private app: App, private joins: Joins) {}
@@ -48,39 +57,40 @@ export class Parental {
 
   get pinSet () { return !!this.db.kvGet<PinRecord>('parental:pin') }
 
-  private hash (pin: string, salt: string) { return scryptSync(pin, salt, 32).toString('base64') }
+  /** (not at once: everything that plays would stand still for it) */
+  private async hash (pin: string, salt: string) { return (await scryptAsync(pin, salt, 32)).toString('base64') }
 
   /**
    * Checks a PIN, with a short lock-out after several wrong tries (a 4-digit PIN is easy to guess otherwise).
-   * `who`: whose tries are counted together. Not a sign-in: signing in again would be five more tries.
+   * `who`: whose tries are counted together (http/tries.ts). Not a sign-in, nor an address that somebody signed in
+   * asks from: having another of those would be five more tries.
    */
-  verify (pin: string | undefined, who: string): boolean {
+  async verify (pin: unknown, who: string): Promise<boolean> {
     const rec = this.db.kvGet<PinRecord>('parental:pin')
     if (!rec) return true
-    // (tries that no longer count are forgotten, or one would be kept for everybody who ever mistyped)
-    for (const [k, x] of this.fails) if (Date.now() - x.at >= 5 * 60_000) this.fails.delete(k)
-    const f = this.fails.get(who)
-    if (f && f.n >= 5) {
-      throw new HttpError(429, 'Too many wrong PINs. Wait a few minutes and try again.', 'pin_wait')
-    }
-    const ok = !!pin
-      && /^\d{4,8}$/.test(pin)
-      && timingSafeEqual(Buffer.from(this.hash(pin, rec.salt)), Buffer.from(rec.hash))
-    if (ok) this.fails.delete(who)
-    else this.fails.set(who, { n: (f?.n ?? 0) + 1, at: Date.now() })
+    if (pin && typeof pin !== 'string') throw new HttpError(400, 'The PIN must be 4 to 8 digits.')
+    const right = this.app.tries.beginPin(who)
+    if (!right) throw new HttpError(429, 'Too many wrong PINs. Wait a few minutes and try again.', 'pin_wait')
+    if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) return false
+    const ok = timingSafeEqual(Buffer.from(await this.hash(pin, rec.salt)), Buffer.from(rec.hash))
+    if (ok) right()
     return ok
   }
 
   /** Sets, changes or (with an empty new PIN) removes the PIN; changing or removing needs the current one */
-  setPin (next: string | null, current: string | undefined, who: string) {
-    if (this.pinSet && !this.verify(current, who)) throw new HttpError(403, 'The current PIN is wrong.', 'bad_pin')
+  async setPin (next: string | null, current: string | undefined, who: string) {
+    if (next && !(typeof next === 'string' && /^\d{4,8}$/.test(next))) {
+      throw new HttpError(400, 'The PIN must be 4 to 8 digits.')
+    }
+    if (this.pinSet && !await this.verify(current, who)) {
+      throw new HttpError(403, 'The current PIN is wrong.', 'bad_pin')
+    }
     if (!next) {
       this.db.run("DELETE FROM kv WHERE key IN ('parental:pin', 'parental:locks')")
       this.unlocked.clear()
     } else {
-      if (!/^\d{4,8}$/.test(next)) throw new HttpError(400, 'The PIN must be 4 to 8 digits.')
       const salt = randomBytes(16).toString('base64')
-      this.db.kvSet('parental:pin', { salt, hash: this.hash(next, salt) })
+      this.db.kvSet('parental:pin', { salt, hash: await this.hash(next, salt) })
     }
     this.app.changed(['parental', 'channels', 'groups', 'movies', 'series'])
   }
@@ -90,9 +100,9 @@ export class Parental {
    * an external player opens with the profile's stream link (no sign-in of their own) go by the profile.
    * `tries`: whose wrong PINs are counted together (see `verify`).
    */
-  unlock (pin: string, who: string, userId: string, tries: string) {
+  async unlock (pin: string, who: string, userId: string, tries: string) {
     if (!this.pinSet) return { until: 0 }
-    if (!this.verify(pin, tries)) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
+    if (!await this.verify(pin, tries)) throw new HttpError(403, 'Wrong PIN.', 'bad_pin')
     const until = Date.now() + UNLOCK_MS
     this.unlocked.set(who, until)
     this.unlocked.set(`user:${userId}`, until)

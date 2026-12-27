@@ -60,6 +60,8 @@ export function tunerRoutes (api: Api) {
       'x-fresh-start': t.discontinuities.includes(offset) ? '1' : '0',
       'access-control-expose-headers': 'x-start-offset, x-fresh-start',
     })
+    // (a channel only just opened has nothing yet: whoever asked, and any proxy between, hears that it is on its way)
+    if (t.total <= offset) ctx.res.flushHeaders()
     const ctrl = new AbortController()
     ctx.res.on('close', () => ctrl.abort())
     t.streamOpened(v, { userId: me(ctx).id, userName: me(ctx).name, device: ctx.device })
@@ -110,12 +112,12 @@ export function tunerRoutes (api: Api) {
     const ch = s.queries.channel(ctx.params.channelId.replace(/\.ts$/, ''))
     if (!ch) throw new HttpError(404, 'No such channel')
     checkParental(ctx, 'live', ch.id)
-    if (app.isBlocked(me(ctx).id, ch.id)) {
+    if (app.isBlocked(me(ctx).id, ch.id, ctx.device)) {
       throw new HttpError(403, 'An admin stopped this channel. Try again in a minute.', 'stopped')
     }
     const u = me(ctx)
-    const open = () =>
-      s.tuners.open(ch, ctx.query.get('q') || 'original', { label: `${u.name}: ${ch.name} (external player)` })
+    const open = (signal: AbortSignal) =>
+      s.tuners.open(ch, ctx.query.get('q') || 'original', { label: `${u.name}: ${ch.name} (external player)`, signal })
     await streamLive(ctx.res, open, { userId: u.id, userName: u.name, client: 'external player', device: ctx.device })
   })
 }

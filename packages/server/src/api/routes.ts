@@ -21,6 +21,7 @@ import { recordingRoutes } from './routes/recordings'
 import { libraryRoutes } from './routes/library'
 import { deviceRoutes } from './routes/devices'
 import { adminRoutes } from './routes/admin'
+import { remoteRoutes } from './routes/remote'
 
 export function routes (app: App, s: Services): Router {
   const api = makeApi(app, s)
@@ -39,5 +40,6 @@ export function routes (app: App, s: Services): Router {
   libraryRoutes(api)
   deviceRoutes(api)
   adminRoutes(api)
+  remoteRoutes(api)
   return api.r
 }

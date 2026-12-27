@@ -2,6 +2,10 @@
 // Author: Dan Ferguson (2024)
 
 import { EventEmitter } from '../lib/emitter'
+import { Decoder } from './decode'
+
+/** No line of a playlist is anywhere near this long: one that is, is no text, and joining it up would never end */
+const LONGEST = 1024 * 1024
 
 type CallbackFunction<T> = (value: T) => void
 type AsyncCallbackFunction<T> = (value: T) => Promise<void>
@@ -29,7 +33,7 @@ export declare interface LineParser {
  */
 export class LineParser extends EventEmitter {
   private reader: ReadableStreamDefaultReader<Uint8Array>
-  private decoder = new TextDecoder()
+  private decoder = new Decoder()
   private remainder = ''
   private cancelled = false
   public bytesRead = 0
@@ -45,6 +49,7 @@ export class LineParser extends EventEmitter {
     const parts = (this.remainder + text).split('\n')
     // The last part is an incomplete line, unless the stream has ended
     this.remainder = flush ? '' : parts.pop() ?? ''
+    if (this.remainder.length > LONGEST) throw new Error('Not a valid M3U file: a line in it never ends.')
     if (flush && parts.length && parts[parts.length - 1] === '') parts.pop()
     for (let i = 0; i < parts.length; i++) {
       const line = parts[i]
@@ -59,16 +64,19 @@ export class LineParser extends EventEmitter {
         const { done, value } = await this.reader.read()
         if (this.cancelled) return
         if (done) {
-          this.emitLines(this.decoder.decode(), true)
+          this.emitLines(this.decoder.text(), true)
           this.emit('done')
           return
         }
         this.bytesRead += value.byteLength
-        this.emitLines(this.decoder.decode(value, { stream: true }), false)
+        this.emitLines(this.decoder.text(value), false)
         if (this.throttle) await this.throttle()
       }
     } catch (err) {
-      if (!this.cancelled) this.emit('error', err instanceof Error ? err : new Error(String(err)))
+      if (this.cancelled) return
+      // (what is still on its way is no use to anybody)
+      void this.cancel()
+      this.emit('error', err instanceof Error ? err : new Error(String(err)))
     }
   }
 

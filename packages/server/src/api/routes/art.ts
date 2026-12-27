@@ -2,24 +2,23 @@
 
 import { hasTeams } from '@broadcastr/core/sports/teams'
 import { HttpError } from '../../http/router'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
-export function artRoutes ({ r, app, s, me, viewer }: Api) {
+export function artRoutes ({ r, app, s, me, viewer, found }: Api) {
   r.get('/api/art/:kind/:id', async (ctx) => {
     const kind = ctx.params.kind === 'series' ? 'series' : 'movie'
     const item = kind === 'movie' ? s.queries.movie(ctx.params.id) : s.queries.series(ctx.params.id)
-    if (!item) throw new HttpError(404, 'Not found')
-    return ctx.json(await s.meta.enrich(kind, item))
+    return ctx.json(await s.meta.enrich(kind, found(ctx, item)))
   })
   r.post('/api/art/posters', async (ctx) => {
-    const b = await ctx.body<{ kind: 'movie' | 'series', ids: string[] }>()
+    const b = shaped(await ctx.body<{ kind: 'movie' | 'series', ids?: string[] }>(), { ids: 'texts?' })
     return ctx.json(await s.meta.posters(b.kind, b.ids ?? []))
   })
   r.get('/api/details/:kind/:id', async (ctx) => {
     const kind = ctx.params.kind === 'series' ? 'series' : 'movie'
     const item = kind === 'movie' ? s.queries.movie(ctx.params.id) : s.queries.series(ctx.params.id)
-    if (!item) throw new HttpError(404, 'Not found')
-    return ctx.json(await s.meta.details(kind, item, ctx.query.get('region') || 'US'))
+    return ctx.json(await s.meta.details(kind, found(ctx, item), ctx.query.get('region') || 'US'))
   })
   // What TMDB knows of a programme that is on TV (data/onTv.ts): asked when somebody looks at one
   r.get('/api/tmdb/programme', async (ctx) => {
@@ -27,7 +26,7 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
     const minutes = Math.max(0, Math.min(24 * 60, Number(ctx.query.get('minutes')) || 0))
     if (!title) return ctx.json(null)
     const region = (ctx.query.get('region') || 'US').slice(0, 2)
-    return ctx.json(await s.onTv.about(title, minutes, region, new Set(s.catalog.enabledIds())))
+    return ctx.json(await s.onTv.about(title, minutes, region, new Set(s.catalog.enabledIds()), viewer(ctx)))
   })
   r.get('/api/tmdb/season', async (ctx) =>
     ctx.json(await s.meta.seasonInfo(
@@ -35,8 +34,10 @@ export function artRoutes ({ r, app, s, me, viewer }: Api) {
       Number(ctx.query.get('tmdb')), Number(ctx.query.get('season'))
     )))
   r.get('/api/tmdb/person/:id', async (ctx) => ctx.json(await s.meta.person(Number(ctx.params.id))))
-  r.post('/api/tmdb/inlibrary', async (ctx) =>
-    ctx.json(s.meta.inLibrary((await ctx.body<{ recs: any[] }>()).recs ?? [], new Set(s.catalog.enabledIds()))))
+  r.post('/api/tmdb/inlibrary', async (ctx) => {
+    const { recs } = await ctx.body<{ recs?: any[] }>()
+    return ctx.json(s.meta.inLibrary(recs ?? [], new Set(s.catalog.enabledIds()), viewer(ctx)))
+  })
   r.get('/api/tmdb/status', (ctx) => ctx.json({ on: s.meta.on, ...s.meta.stats }))
   // Fixing the TMDB match of a title from your own folders (Plex, Jellyfin and Emby keep their own)
   r.get('/api/meta/search', async (ctx) => {

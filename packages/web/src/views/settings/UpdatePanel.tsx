@@ -39,7 +39,7 @@ function How ({ how }: { how: UpdateState['how'] }) {
   return (
     <>
       <p>Stop the server. In the broadcastr folder, get the new version and build it:</p>
-      <pre className="how-to">{'git pull\nnpm install\nnpm run build'}</pre>
+      <pre className="how-to">{'git pull\nnpm install\nnpm run ffmpeg\nnpm run build'}</pre>
       <p>Then start the server again.</p>
     </>
   )

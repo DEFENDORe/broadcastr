@@ -38,10 +38,26 @@ test('a digit is a word of its own: not part of a year or of another number', ()
 test('accents, apostrophes and punctuation are nothing', () => {
   assert.ok(finds('Amélie', 'amelie'))
   assert.ok(finds("Schindler's List", 'schindlers list'))
-  assert.ok(finds('Spider-Man: No Way Home', 'spiderman no way') === false, 'two words are not one')
   assert.ok(finds('Spider-Man: No Way Home', 'spider man no way'))
   assert.ok(finds('Fast & Furious', 'fast and furious'))
   assert.equal(fold('  WALL·E  '), 'wall e')
+})
+
+test('a name is found whether its words were joined or not', () => {
+  for (const [title, search] of [
+    ['Spider-Man: No Way Home', 'spiderman no way'], ['WALL-E', 'walle'], ['9-1-1: Lone Star', '911'],
+    ['S.W.A.T. (2017)', 'swat'], ['M*A*S*H', 'mash'], ['The X-Files', 'xfiles'], ['The Amazing Spider-Man', 'spiderman'],
+    ['Spiderman', 'spider man'], ['Walle', 'wall e'], ['FOX 911', '9-1-1'],
+  ]) assert.ok(finds(title, search), `${title} by ${search}`)
+  // Only whole words, and an article is no part of a name's word
+  for (const [title, search] of [
+    ['The Rapist', 'therapist'], ['Spider-Man', 'pider-m'], ['Star Wars', 'tarwar'], ['Spider Manor', 'spiderman'],
+    ['Man on Fire', 'manfire'],
+  ]) assert.ok(!hasWords(fold(title), [fold(search).replace(' ', '')]), `${title} not by ${search}`)
+  // It counts as said in full, before what only has it somewhere
+  const at = (title, search) => rank(fold(title), fold(search), fold(search).split(' '))
+  assert.deepEqual([at('WALL-E', 'walle'), at('Spiderman', 'spider man'), at('Therapist', 'the rapist')], [0, 0, 3])
+  assert.deepEqual([at('Spider-Man 2', 'spiderman'), at('Smash', 'mash')], [2, 3])
 })
 
 test('the best answer first', () => {

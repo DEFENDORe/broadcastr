@@ -1,7 +1,7 @@
 // TMDB (themoviedb.org) response parsing.
 // This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-import { displayTitle } from './vodVersions'
+import { displayTitle, isPlainYear } from './vodVersions'
 import type { Art } from './artInfo'
 
 export type ImgFn = (path: string | null | undefined, size: string) => string | undefined
@@ -13,7 +13,8 @@ export function cleanTitle (name: string): { title: string, year?: string } {
   let t = displayTitle(name) // tags, quality and trailing actor names removed
     .replace(/^\s*(\|[^|]{1,8}\|\s*|\[[^\]]{1,8}\]\s*|[A-Z]{2,4}\s*[-:|]\s+|[A-Z]{2,3}\s*\|\s*)+/, '')
     .replace(/\[[^\]]*\]/g, ' ')
-  const ym = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
+  const found = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
+  const ym = found && (found[1] || isPlainYear(found[2] ?? found[3])) ? found : null
   const year = ym?.[1] ?? ym?.[2] ?? ym?.[3]
   if (ym) t = t.slice(0, ym.index)
   t = t.replace(

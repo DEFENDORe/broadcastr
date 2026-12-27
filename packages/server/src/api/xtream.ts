@@ -5,15 +5,28 @@ import { isCategoryKey, MY_GROUP } from '@broadcastr/core/prefs'
 import type { Channel, ItemKind, Movie, Series, User } from '@broadcastr/core/types'
 import type { App } from '../app'
 import type { Viewer } from '../data/queries'
+import type { Art } from '@broadcastr/core/lib/artInfo'
 import { HttpError, type Ctx } from '../http/router'
 import { loadXtreamEpisodes } from '../import/xtream'
 import type { Outputs, OutputServices } from './outputs'
 import { b64, open, safeDecode, sqlTime } from './format'
+import { FreshEpisodes } from './freshEpisodes'
+import { longList, onlyHead } from './longAnswer'
+
+const JSON_LIST = 'application/json; charset=utf-8'
+/** A rating out of ten as one out of five */
+const half = (rating: unknown) => (Number(rating) > 0 ? Math.round(Number(rating) * 5) / 10 : 0)
+/** Seconds as "01:42:10" */
+const hms = (s: number) => s > 0
+  ? [s / 3600, (s % 3600) / 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, '0')).join(':')
+  : ''
 
 /** A question from an app that has signed in */
 interface Request { ctx: Ctx, user: User, viewer: Viewer }
 
 export class XtreamApi {
+  private episodes = new FreshEpisodes()
+
   constructor (private app: App, private s: OutputServices, private out: Outputs) {}
 
   /** One of the addresses a provider's server answers at */
@@ -23,7 +36,8 @@ export class XtreamApi {
     const streamPath = /^\/(live|movie|series|timeshift)\/([^/]+)\/([^/]+)\/(.+)$/.exec(p)
     // Turned off by an admin: said before anybody's password is looked at
     const off = this.out.off(
-      streamPath ? 'streams' : p === '/get.php' ? 'playlist' : p === '/xmltv.php' ? 'guide' : 'xtream'
+      streamPath ? 'streams' : p === '/get.php' ? 'playlist' : p === '/xmltv.php' ? 'guide' : 'xtream',
+      ctx
     )
     if (off) {
       if (p !== '/player_api.php') throw off
@@ -36,9 +50,13 @@ export class XtreamApi {
     } else {
       user = this.out.userFor(ctx.query.get('username'), ctx.query.get('password'))
     }
+    // (a profile without a password is nobody's from outside, also by the login an app has for it)
+    if (user && ctx.outside && !user.hasPassword) user = null
     if (!user) {
       if (this.app.tooManyFailures(ctx.ip)) throw new HttpError(429, 'Too many wrong passwords. Wait a few minutes.')
       this.app.noteFailure(ctx.ip)
+      // (an app that sent a login, not every request that happens by)
+      if (streamPath || ctx.query.get('username')) this.app.signIns?.note(ctx, { why: 'app' })
     }
     if (p === '/player_api.php' && !user) {
       return ctx.json({
@@ -59,6 +77,7 @@ export class XtreamApi {
       return this.out.lists.m3u(ctx, user, ctx.query.get('type') !== 'm3u' && ctx.query.get('vod') !== '0')
     }
     if (p === '/xmltv.php') {
+      if (onlyHead(ctx, 'application/xml; charset=utf-8')) return
       return this.out.lists.xmltv(ctx, open(await this.s.queries.channelsFor(viewer, 'all')), (c) =>
         `bcr${this.out.num(c.id)}`)
     }
@@ -118,7 +137,9 @@ export class XtreamApi {
   /** An app's first question: is the sign-in right, and what kind of server is this? */
   private account ({ ctx, user }: Request) {
     const base = this.out.base(ctx)
-    const port = Number(new URL(base).port) || 80
+    const { hostname, port, protocol } = new URL(base)
+    // (an app that makes its addresses from this needs the port of the kind it is told: ours for https may be another)
+    const https = protocol === 'https:'
     return ctx.json({
       user_info: {
         username: this.out.appUsername(user),
@@ -137,10 +158,10 @@ export class XtreamApi {
         allowed_output_formats: ['ts'],
       },
       server_info: {
-        url: new URL(base).hostname,
-        port: String(port),
-        https_port: '443',
-        server_protocol: base.startsWith('https') ? 'https' : 'http',
+        url: hostname,
+        port: https ? '80' : port || '80',
+        https_port: https ? port || '443' : '443',
+        server_protocol: https ? 'https' : 'http',
         rtmp_port: '0',
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         timestamp_now: Math.floor(Date.now() / 1000),
@@ -162,9 +183,10 @@ export class XtreamApi {
   }
 
   private async channels ({ ctx, viewer }: Request) {
+    if (onlyHead(ctx, JSON_LIST)) return
     const key = this.categoryAsked(ctx)
     const list = open(await this.s.queries.channelsFor(viewer, key ?? 'all'))
-    this.out.numberAll(list.map((c) => c.id))
+    await this.out.numberAll(list.map((c) => c.id))
     const groupKeys = new Map<string, string>()
     const groupOf = (c: Channel) => {
       const k = c.sourceId + '|' + c.group
@@ -173,8 +195,8 @@ export class XtreamApi {
       return g
     }
     const cats = this.categoriesOf('live', key)
-    return ctx.json(list.map((c, i) => ({
-      num: c.num ?? i + 1,
+    return longList(ctx, list, (part, from) => part.map((c, i) => ({
+      num: c.num ?? from + i + 1,
       name: c.name,
       stream_type: 'live',
       stream_id: this.out.num(c.id),
@@ -190,24 +212,28 @@ export class XtreamApi {
   }
 
   private async movies ({ ctx, viewer }: Request) {
+    if (onlyHead(ctx, JSON_LIST)) return
     const key = this.categoryAsked(ctx)
     const list = open(await this.s.queries.vodFor(viewer, 'movie', key ?? 'all')) as Movie[]
-    this.out.numberAll(list.map((m) => m.id))
+    await this.out.numberAll(list.map((m) => m.id))
     const cats = this.categoriesOf('movie', key)
-    return ctx.json(list.map((m, i) => ({
-      num: i + 1,
-      name: m.name,
-      stream_type: 'movie',
-      stream_id: this.out.num(m.id),
-      stream_icon: this.art(m.id, m.poster),
-      rating: m.rating ?? '',
-      rating_5based: m.rating ? Number(m.rating) / 2 : 0,
-      added: String(Math.floor((m.added ?? 0) / 1000)),
-      ...cats([m.id], `${m.sourceId}:movie:${m.group}`),
-      container_extension: m.ext || 'mp4',
-      custom_sid: '',
-      direct_source: '',
-    })))
+    return longList(ctx, list, (part, from) => {
+      const posters = this.artOf(part, "json_object('poster', json_extract(data, '$.poster'))")
+      return part.map((m, i) => ({
+        num: from + i + 1,
+        name: m.name,
+        stream_type: 'movie',
+        stream_id: this.out.num(m.id),
+        stream_icon: this.address(posters.get(m.id)?.poster || m.poster),
+        rating: m.rating ?? '',
+        rating_5based: half(m.rating),
+        added: String(Math.floor((m.added ?? 0) / 1000)),
+        ...cats([m.id], `${m.sourceId}:movie:${m.group}`),
+        container_extension: m.ext || 'mp4',
+        custom_sid: '',
+        direct_source: '',
+      }))
+    })
   }
 
   private movie ({ ctx, viewer }: Request) {
@@ -215,6 +241,7 @@ export class XtreamApi {
     const m = id ? this.s.queries.movie(id) : undefined
     if (!m || !this.out.visible(viewer, 'movie', m)) return ctx.json({ info: {}, movie_data: {} })
     const a = this.s.meta.art(m.id)
+    const long = Math.round(m.duration ?? m.media?.duration ?? (a?.runtime ?? 0) * 60)
     return ctx.json({
       info: {
         name: a?.title ?? m.name,
@@ -225,9 +252,14 @@ export class XtreamApi {
         plot: a?.plot ?? m.plot ?? '',
         releasedate: m.year ?? a?.year ?? '',
         rating: a?.rating ?? m.rating ?? '',
+        rating_5based: half(a?.rating ?? m.rating),
         genre: a?.genre ?? '',
-        duration_secs: Math.round(m.duration ?? m.media?.duration ?? 0),
-        duration: '',
+        cast: a?.cast ?? '',
+        actors: a?.cast ?? '',
+        director: a?.director ?? '',
+        youtube_trailer: a?.trailer ?? '',
+        duration_secs: long,
+        duration: hms(long),
         tmdb_id: a?.tmdbId ?? '',
       },
       movie_data: {
@@ -243,31 +275,35 @@ export class XtreamApi {
   }
 
   private async shows ({ ctx, viewer }: Request) {
+    if (onlyHead(ctx, JSON_LIST)) return
     const key = this.categoryAsked(ctx)
     const list = open(await this.s.queries.vodFor(viewer, 'series', key ?? 'all')) as Series[]
-    this.out.numberAll(list.map((x) => x.id))
+    await this.out.numberAll(list.map((x) => x.id))
     const cats = this.categoriesOf('series', key)
-    return ctx.json(list.map((x, i) => {
-      const a = this.s.meta.art(x.id)
-      return {
-        num: i + 1,
-        name: x.name,
-        series_id: this.out.num(x.id),
-        cover: this.art(x.id, x.poster),
-        plot: a?.plot ?? x.plot ?? '',
-        cast: '',
-        director: '',
-        genre: a?.genre ?? '',
-        releaseDate: x.year ?? a?.year ?? '',
-        last_modified: String(Math.floor((x.added ?? 0) / 1000)),
-        rating: a?.rating ?? x.rating ?? '',
-        rating_5based: 0,
-        backdrop_path: a?.backdrop ? [a.backdrop] : [],
-        youtube_trailer: '',
-        episode_run_time: '',
-        ...cats([x.id], `${x.sourceId}:series:${x.group}`),
-      }
-    }))
+    return longList(ctx, list, (part, from) => {
+      const arts = this.artOf(part, 'data')
+      return part.map((x, i) => {
+        const a = arts.get(x.id)
+        return {
+          num: from + i + 1,
+          name: x.name,
+          series_id: this.out.num(x.id),
+          cover: this.address(a?.poster || x.poster),
+          plot: a?.plot ?? x.plot ?? '',
+          cast: a?.cast ?? '',
+          director: a?.director ?? '',
+          genre: a?.genre ?? '',
+          releaseDate: x.year ?? a?.year ?? '',
+          last_modified: String(Math.floor((x.added ?? 0) / 1000)),
+          rating: a?.rating ?? x.rating ?? '',
+          rating_5based: half(a?.rating ?? x.rating),
+          backdrop_path: a?.backdrop ? [a.backdrop] : [],
+          youtube_trailer: a?.trailer ?? '',
+          episode_run_time: String(a?.runtime ?? ''),
+          ...cats([x.id], `${x.sourceId}:series:${x.group}`),
+        }
+      })
+    })
   }
 
   /** A show with its episodes, by season */
@@ -278,12 +314,14 @@ export class XtreamApi {
     let eps = this.s.queries.episodes(x.id)
     // Xtream providers give a show's episodes on demand
     const src = this.app.source(x.sourceId)
-    if (!eps.length && src?.type === 'xtream') {
-      await loadXtreamEpisodes(this.app.db, src, x).catch(() => undefined)
-      this.app.changed(['episodes'])
+    if (src?.type === 'xtream' && src.enabled && x.seriesId !== undefined) {
+      await this.episodes.ready(x, eps.length > 0, this.s.meta.art(x.id)?.provider, async () => {
+        await loadXtreamEpisodes(this.app.db, src, x)
+        this.app.changed(['episodes'])
+      })
       eps = this.s.queries.episodes(x.id)
     }
-    this.out.numberAll(eps.map((e) => e.id))
+    await this.out.numberAll(eps.map((e) => e.id))
     const a = this.s.meta.art(x.id)
     const bySeason: Record<string, unknown[]> = {}
     for (const e of eps) {
@@ -317,8 +355,14 @@ export class XtreamApi {
         cover: this.art(x.id, x.poster),
         plot: a?.plot ?? x.plot ?? '',
         genre: a?.genre ?? '',
-        releaseDate: x.year ?? '',
-        rating: a?.rating ?? '',
+        cast: a?.cast ?? '',
+        director: a?.director ?? '',
+        youtube_trailer: a?.trailer ?? '',
+        episode_run_time: String(a?.runtime ?? ''),
+        last_modified: String(Math.floor((x.added ?? 0) / 1000)),
+        releaseDate: x.year ?? a?.year ?? '',
+        rating: a?.rating ?? x.rating ?? '',
+        rating_5based: half(a?.rating ?? x.rating),
         backdrop_path: a?.backdrop ? [a.backdrop] : [],
         category_id: String(this.category(`${x.sourceId}:series:${x.group}`)),
       },
@@ -327,18 +371,20 @@ export class XtreamApi {
   }
 
   /** What is on a channel: the next few programmes (`short`), or a few days of them */
-  private guide ({ ctx }: Request, short: boolean) {
+  private guide ({ ctx, viewer }: Request, short: boolean) {
     const id = this.out.idOf(Number(ctx.query.get('stream_id')))
+    // (what may not be played isn't told about either)
+    try { if (id) this.out.allowed(viewer, 'live', id) } catch { return ctx.json({ epg_listings: [] }) }
     const ch = id ? this.s.queries.withGuide(this.s.queries.channelsByIds([id]))[0] : undefined
     if (!ch?.epgKey) return ctx.json({ epg_listings: [] })
     const now = Date.now()
     const list = this.s.queries.programmes(
       [ch.epgKey],
       short ? now - 3600_000 : now - 86400_000,
-      now + (short ? 12 : 72) * 3600_000
+      now + (short ? 12 : this.app.settings.guideDays * 24) * 3600_000
     )[ch.epgKey]
       ?? []
-    const limit = Number(ctx.query.get('limit')) || (short ? 4 : 1000)
+    const limit = Number(ctx.query.get('limit')) || (short ? 4 : 5000)
     const rows = (short ? list.filter((p) => p.stop > now) : list).slice(0, limit)
     return ctx.json({
       epg_listings: rows.map((p, i) => ({
@@ -358,9 +404,19 @@ export class XtreamApi {
     })
   }
 
+  /** What is known of some titles, asked for at once: one by one, a hundred thousand held everything up for seconds */
+  private artOf (list: { id: string }[], what: string) {
+    return new Map(this.app.db.all<{ id: string, data: string }>(
+      `SELECT id, ${what} AS data FROM art WHERE id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(list.map((x) => x.id))
+    ).map((r) => [r.id, JSON.parse(r.data) as Art]))
+  }
+
   /** Artwork address an outside app can load by itself (it has no broadcastr session for the image cache) */
   private art (id: string, fallback?: string) {
-    const u = this.s.meta.art(id)?.poster || fallback
+    return this.address(this.s.meta.art(id)?.poster || fallback)
+  }
+  private address (u: string | undefined) {
     return u && /^https?:\/\//i.test(u) ? u : ''
   }
 }

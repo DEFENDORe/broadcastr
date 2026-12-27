@@ -29,10 +29,25 @@ export function serverLine (url: string, on: {
   let wait = 1000
   let calling: ReturnType<typeof setTimeout> | undefined
   let telling: ReturnType<typeof setTimeout> | undefined
+  let quiet: ReturnType<typeof setTimeout> | undefined
 
   const callIn = (ms: number) => { clearTimeout(calling); calling = setTimeout(open, ms) }
 
+  /**
+   * It said something. A connection can die without a word (the router started again, the server lost its power):
+   * a page that stays on the screen would never find out, and missed every reminder and change until then.
+   */
+  const alive = () => {
+    heard = Date.now()
+    clearTimeout(quiet)
+    quiet = setTimeout(() => {
+      telling ??= setTimeout(() => on.online(false), GRACE)
+      open()
+    }, SILENT + 15_000)
+  }
+
   function open () {
+    clearTimeout(quiet)
     callIn(STUCK)
     es?.close()
     const mine = es = new EventSource(url, { withCredentials: true })
@@ -42,18 +57,19 @@ export function serverLine (url: string, on: {
       clearTimeout(telling)
       telling = undefined
       wait = 1000
-      heard = Date.now()
+      alive()
       on.online(true)
       on.open(before)
       before = true
     }
     mine.onmessage = (ev) => {
       if (mine !== es) return
-      heard = Date.now()
+      alive()
       on.message(ev.data)
     }
     mine.onerror = () => {
       if (mine !== es) return
+      clearTimeout(quiet)
       telling ??= setTimeout(() => on.online(false), GRACE)
       // It doesn't call again once it was answered with something else than events: a proxy saying "bad gateway"
       // while the server starts again

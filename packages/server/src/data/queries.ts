@@ -12,7 +12,7 @@ import {
   ALL_OF, MY_GROUP, PICKS, isCategoryKey, isPicks, type GroupEntry, type UserPrefs,
 } from '@broadcastr/core/prefs'
 import { GENRES, LISTS, SERVICES, listTitle, type DiscoverRow } from '@broadcastr/core/lib/discover'
-import { fold, hasWords, meant, otherWays, rank } from '@broadcastr/core/lib/searchWords'
+import { fold, hasWords, meant, rank } from '@broadcastr/core/lib/searchWords'
 import { usualAt } from '@broadcastr/core/lib/usual'
 import { channelNames } from '@broadcastr/core/lib/epgMatch'
 import { freeGuide, guideSuits } from '@broadcastr/core/lib/freeGuides'
@@ -36,6 +36,8 @@ import {
   toEpisode, toGroup, toProgramme, copyRow,
 } from '../db/rows'
 import { HttpError } from '../http/router'
+import { Counted, Each, Titles, type Copy, type Counts, type Place } from './counts'
+import { SMALL, programmesCalled, programmesWith, type Called } from './guideWords'
 import { ListCache } from './listCache'
 
 /** What a guide writes when it has the channel but doesn't know what is on */
@@ -45,17 +47,6 @@ const NOTHING =
 /** An IPTV provider, as opposed to your own library or a media server */
 const isProvider = (s: Source) => s.type === 'xtream' || s.type === 'm3u'
 
-/**
- * What to ask the guide's index of words for: every one of these, as the beginning of a word. Undefined: there is no
- * word in it. (Each word by itself: the index doesn't know which stand next to each other, only that they are there.)
- */
-function guideWords (said: string): string | undefined {
-  const words = said.normalize('NFC').replace(/[\u0300-\u036f]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  const long = words.filter((w) => w.length > 1)
-  return (long.length ? long : words).map((w) => `"${w}"*`).join(' ') || undefined
-}
-
-/** Written without spaces between the words: the search index takes a whole title for one word there */
 /** How far back what was watched says what is usually on (ms) */
 const USUAL_FROM = 60 * 86400_000
 /** A search of more words than this isn't put right: it is a sentence, and each word costs a look at every word */
@@ -65,8 +56,6 @@ const FEWEST = 4
 /** Titles in a row of Discover, and the most a genre takes of what TMDB's own lists didn't have */
 const ROW_MOST = 24
 const GENRE_MOST = 300
-
-const NO_SPACES = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u
 
 export interface Viewer {
   id: string
@@ -78,8 +67,21 @@ export interface Viewer {
   allowUnrated?: boolean
 }
 
+/** The channels by the guide they have, and those without one that may show a game */
+interface ByGuide { byKey: Map<string, Channel[]>, sporty: Channel[] }
+
+/**
+ * What a list is of, going by what it is kept under (channelsKey, vodKey, managed): all of it but the version of the
+ * data, which is the second thing in the manager's and the fourth in the others.
+ */
+const listedIn = (key: string) => {
+  const parts = JSON.parse(key) as unknown[]
+  parts.splice(parts[0] === 'manage' ? 1 : 3, 1)
+  return JSON.stringify(parts)
+}
+
 export class Queries {
-  private lists = new ListCache(400_000)
+  private lists = new ListCache(400_000, listedIn)
 
   /** Set by the server: locks and kids-profile ratings */
   parental!: Parental
@@ -93,6 +95,8 @@ export class Queries {
   // ---------------------------------------------------------------- guide matching
 
   private guides: {
+    /** Which guide channels have anything to say, as far as that was asked */
+    says: Map<string, boolean>
     v: string
     until: number
     list: { id: string, country?: string, byName: Map<string, string>, ids: Set<string> }[]
@@ -120,7 +124,7 @@ export class Queries {
     const events = new Set(this.db.all<{ k: string }>(
       "SELECT DISTINCT epg_key k FROM programmes WHERE epg_key >= 'event|' AND epg_key < 'event}'"
     ).map((r) => r.k))
-    this.guides = { v, until: now + HOUR, list, events, found: new Map() }
+    this.guides = { v, until: now + HOUR, list, events, found: new Map(), says: new Map() }
     return this.guides
   }
 
@@ -140,9 +144,15 @@ export class Queries {
   private findGuide (shown: Channel): string | undefined {
     // (by what its provider calls it: a name somebody gave it says how it is listed, not what it is)
     const c = asGiven(shown)
-    const { list, events } = this.guideMaps()
+    const { list, events, says } = this.guideMaps()
     // What an event channel's own name says is the most exact there is
     if (events.has('event|' + c.id)) return 'event|' + c.id
+    // (the versions of a channel, and channels called alike, ask for the same ones)
+    const has = (key: string) => {
+      let is = says.get(key)
+      if (is === undefined) says.set(key, is = this.hasProgrammes(key))
+      return is
+    }
     const names = channelNames(c.name)
     const suits = list.map((g) => guideSuits(g.country, c))
     let empty: string | undefined
@@ -153,7 +163,7 @@ export class Queries {
         const keys = [byId, ...(suits[i] ? wanted.map((n) => g.byName.get(n)) : [])]
         for (const key of keys) {
           if (!key) continue
-          if (this.hasProgrammes(key)) return key
+          if (has(key)) return key
           empty ??= key
         }
       }
@@ -244,16 +254,15 @@ export class Queries {
    */
   private managed (viewer: Viewer): Promise<ManagedChannel[]> {
     const p = viewer.prefs
-    const key = [
+    const key = JSON.stringify([
       'manage',
-      viewer.id,
       this.app.v('channels', 'chanPrefs', 'epg', 'pins', 'sources', 'joins', 'looks', 'shifts'),
       p.combineVariants,
       p.qualityPref,
       p.hideAdult,
       viewer.kids,
-      this.catalog.enabledIds().join(','),
-    ].join('|')
+      this.catalog.enabledIds(),
+    ])
     return this.lists.get(key, () => {
       const on = new Set(this.catalog.enabledIds())
       let list: Channel[] = []
@@ -516,6 +525,9 @@ export class Queries {
    * The groups there are, as the group lists have them. `plain`: as other apps are offered them, each under the
    * name its provider gave it, whatever the setting that lists them by their tags. `all_`: with those an admin
    * left out of the lineup, marked `hidden`, for the IPTV Manager.
+   *
+   * The number beside a group is how many lines its list has for whoever asks (`counts`): a provider's own count has
+   * every HD and SD copy in it, what is hidden, and what a kids profile never sees.
    */
   groupsFor (viewer: Viewer, kind: ItemKind, plain = false, all_ = false): GroupEntry[] {
     const sources = this.catalog.all().filter((s) => s.enabled)
@@ -533,15 +545,19 @@ export class Queries {
       all.push(...this.inOrder('groups:' + kind, gs.filter((g) =>
         !(hideAdult && ADULT.test(g.name)) && (all_ || !left.has(g.id)))))
     }
-    const favCount = Number(
-      this.db.get<{ c: number }>('SELECT COUNT(*) c FROM favorites WHERE user_id = ? AND kind = ?', viewer.id, kind)?.c
-        ?? 0
-    )
-    const total = all.reduce((n, g) => n + g.count, 0)
+    // (other apps make lines of their own: what they are given is counted as it is)
+    const counted = !plain || all_
+    const counts = counted ? this.counts(viewer, kind) : undefined
+    if (counts) for (const g of all) g.count = counts.groups.get(g.id) ?? 0
+    const listed = (key: string) => (kind === 'live'
+      ? this.buildChannels(viewer, key, 'provider') : this.buildVod(viewer, kind, key, 'provider')).length
+    const favCount = this.db.get('SELECT 1 FROM favorites WHERE user_id = ? AND kind = ? LIMIT 1', viewer.id, kind)
+      ? listed('fav') : 0
+    const total = counts ? counts.all : all.reduce((n, g) => n + g.count, 0)
     const out: GroupEntry[] = []
     const fresh = kind === 'series' ? this.buildVod(viewer, 'series', 'new', 'provider').length : 0
     if (fresh) out.push({ key: 'new', name: 'New episodes', count: fresh, icon: 'bell' })
-    if (favCount) out.push({ key: 'fav', name: 'Favorites', count: favCount, icon: 'star' })
+    if (favCount) out.push({ key: 'fav', name: 'Favourites', count: favCount, icon: 'star' })
     if (kind !== 'live') {
       // (what is recommended is no group of this list: it is rows on Home and of Movies and Series, browsed)
       const table = kind === 'movie' ? 'movies' : 'series'
@@ -550,12 +566,12 @@ export class Queries {
       }
     }
     if (kind === 'live') {
-      const recent = this.recentChannelIds(viewer.id).length
+      const recent = this.recentChannelIds(viewer.id).length ? listed('recent') : 0
       if (recent) out.push({ key: 'recent', name: 'Recently watched', count: recent, icon: 'clock' })
     }
     // Movies and series: your own media (library folders, Plex, Jellyfin, Emby) has its groups first
     const own = kind === 'live' ? [] : all.filter((g) => isOwnSource(g.sourceId))
-    if (total) out.push({ key: 'all', name: kind === 'live' ? 'All channels' : 'All', count: total, icon: 'list' })
+    if (all.length) out.push({ key: 'all', name: kind === 'live' ? 'All channels' : 'All', count: total, icon: 'list' })
     const entry = (g: Group): GroupEntry => ({
       key: g.id,
       name: g.name,
@@ -566,7 +582,10 @@ export class Queries {
     })
     // The groups an admin made: under a heading of their own, like the library's and each source's after it, so
     // that the list says what is whose and each part can be folded away
-    const mine = this.inOrder('groups:' + kind, this.myGroups(kind).map((g) => ({ ...g, id: MY_GROUP + g.id })))
+    const mine = this.inOrder('groups:' + kind, this.myGroups(kind).map((g) => {
+      const id = MY_GROUP + g.id
+      return { ...g, id, count: g.count && counted ? listed(id) : g.count }
+    }))
     out.push(
       { key: 'h:my', name: 'Custom groups', heading: true },
       ...mine.map((g): GroupEntry => ({ key: g.id, name: g.name, count: g.count, icon: 'folder' }))
@@ -581,7 +600,7 @@ export class Queries {
       const groups = rest.filter((g) => g.sourceId === s.id)
       out.push({ key: 'h:' + s.id, name: s.name, heading: true })
       if (multi && isProvider(s)) {
-        const count = groups.reduce((n, g) => n + g.count, 0)
+        const count = counts ? counts.sources.get(s.id) ?? 0 : groups.reduce((n, g) => n + g.count, 0)
         out.push({ key: ALL_OF + s.id, name: `All from ${s.name}`, count, icon: 'list' })
       }
       if (plain || !this.app.settings.groupTags) { out.push(...groups.map(entry)); continue }
@@ -610,6 +629,133 @@ export class Queries {
       if (others.length) out.push(heading('rest', 'Other groups'), ...others)
     }
     return out
+  }
+
+  /** The numbers beside the groups, the latest few: profiles with the same settings share them */
+  private counted = new Map<string, Counts>()
+  private counting = new Map<string, Promise<void>>()
+
+  private countsKey (viewer: Viewer, kind: ItemKind) {
+    return (kind === 'live' ? this.channelsKey(viewer, 'counts') : this.vodKey(viewer, kind, 'counts'))!
+  }
+
+  /**
+   * How many lines the lists of the groups have, by the rules of `buildChannels` and `buildVod`, in one walk through
+   * what there is: without putting a single list together. Kept until something it was counted from changes.
+   */
+  private counts (viewer: Viewer, kind: ItemKind): Counts {
+    const key = this.countsKey(viewer, kind)
+    const hit = this.counted.get(key)
+    if (hit) return hit
+    const walk = kind === 'live' ? this.countChannels(viewer) : this.countVod(viewer, kind)
+    let step = walk.next()
+    while (!step.done) step = walk.next()
+    return this.keepCounts(key, step.value)
+  }
+
+  private keepCounts (key: string, counts: Counts) {
+    if (this.counted.size >= 12) this.counted.delete(this.counted.keys().next().value!)
+    this.counted.set(key, counts)
+    return counts
+  }
+
+  /**
+   * The same a little at a time, so that nobody waits for it: with 100,000 titles it is a second's work, after each
+   * import. Awaited before `groupsFor`, which then has the numbers.
+   */
+  countFirst (viewer: Viewer, kind: ItemKind): Promise<void> {
+    const key = this.countsKey(viewer, kind)
+    if (this.counted.has(key)) return Promise.resolve()
+    let run = this.counting.get(key)
+    if (!run) {
+      run = (async () => {
+        const walk = kind === 'live' ? this.countChannels(viewer) : this.countVod(viewer, kind)
+        for (;;) {
+          const step = walk.next()
+          if (step.done) { this.keepCounts(key, step.value); return }
+          await new Promise((resolve) => setImmediate(resolve))
+        }
+      })().finally(() => this.counting.delete(key))
+      this.counting.set(key, run)
+    }
+    return run
+  }
+
+  /** The rows of a table, some at a time, with a moment for others between them */
+  private * rowsOf (table: string, cols: string, take: (r: Record<string, unknown>) => void) {
+    let last = 0
+    const st = this.db.stmt(`SELECT rowid AS at, ${cols} FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT 1000`)
+    for (;;) {
+      const rows = st.all(last) as Record<string, unknown>[]
+      for (const r of rows) take(r)
+      if (rows.length < 1000) return
+      last = Number(rows[rows.length - 1].at)
+      yield
+    }
+  }
+
+  /** What a viewer sees of what is in a group: nothing, or where it is listed */
+  private placeFor (viewer: Viewer, kind: ItemKind, sourceId: string, group: string): Place | undefined {
+    const adult = (viewer.prefs.hideAdult || viewer.kids) && ADULT.test(group)
+    if (viewer.kids && adult) return undefined
+    const id = this.groupId(kind, { sourceId, group })
+    return { group: id, source: sourceId, spans: !adult && !this.lineup.hiddenGroups.has(id) }
+  }
+
+  private * countChannels (viewer: Viewer): Generator<undefined, Counts> {
+    const p = viewer.prefs
+    const on = new Set(this.catalog.enabledIds())
+    const lines = new Counted<string>(() => new Set<string>(), on.size > 1)
+    const hidden = p.showHidden ? new Set<string>() : this.hiddenSet()
+    // What was merged by hand has a guide when any of it has, wherever that is listed
+    const byHand = p.combineVariants && p.hideNoGuide && this.joins.any
+    const without: [string, Place][] = []
+    const guided = new Set<string>()
+    // (only where channels without a guide are left out does it matter which have one)
+    yield * this.rowsOf('channels', p.hideNoGuide ? CHANNEL_COLS : 'id, source_id, name, grp', (r) => {
+      const c = { id: r.id as string, sourceId: r.source_id as string, name: r.name as string }
+      if (!on.has(c.sourceId) || hidden.has(c.id)) return
+      const place = this.placeFor(viewer, 'live', c.sourceId, (r.grp as string | null) ?? '')
+      if (!place) return
+      const line = p.combineVariants ? this.joins.key(c) : c.id
+      const joined = byHand && !!this.joins.joined(c)
+      if (!p.hideNoGuide || this.withGuide([toChannel(r)])[0].epgKey) {
+        lines.add(line, place)
+        if (joined) guided.add(line)
+      } else if (joined) without.push([line, place])
+    })
+    for (const [line, place] of without) if (guided.has(line)) lines.add(line, place)
+    return lines.counts()
+  }
+
+  private * countVod (viewer: Viewer, kind: 'movie' | 'series'): Generator<undefined, Counts> {
+    const on = new Set(this.catalog.enabledIds())
+    const merge = viewer.prefs.combineVariants
+    const lines = new Counted<Copy>(() => merge ? new Titles() : new Each(), on.size > 1)
+    const levels = viewer.kids ? this.parental.levels() : undefined
+    const { byId, alone } = this.tmdbIndex(kind)
+    type Light = { id: string, source_id: string, name: string, year: string | null, grp: string | null }
+    const count = (r: Light) => {
+      const group = r.grp ?? ''
+      const place = this.placeFor(viewer, kind, r.source_id, group)
+      if (!place || !this.kidsOk(viewer, { id: r.id, group }, levels)) return
+      // (one of your own folders goes by what TMDB calls it)
+      const x = this.matched({ id: r.id, sourceId: r.source_id, name: r.name, year: r.year ?? undefined } as Movie)
+      lines.add({ id: r.id, key: vodKey(x.name, x.year), tmdb: byId.get(r.id), alone: alone.has(r.id) }, place)
+    }
+    // (your own come first in the lists, and which copy comes first may say which year a title is of)
+    const later: Light[] = []
+    const own = [...on].some(isOwnSource)
+    yield * this.rowsOf(kind === 'movie' ? 'movies' : 'series', 'id, source_id, name, year, grp', (r) => {
+      if (!on.has(r.source_id as string)) return
+      if (own && !isOwnSource(r.source_id as string)) later.push(r as unknown as Light)
+      else count(r as unknown as Light)
+    })
+    for (let i = 0; i < later.length; i++) {
+      count(later[i])
+      if (i % 1000 === 999) yield
+    }
+    return lines.counts()
   }
 
   /** The source an "All from this provider" key names, if it is one of those (and the source is on) */
@@ -746,14 +892,17 @@ export class Queries {
   /**
    * What a group's list of channels is kept under: everything it is made from. None for the lists that are a
    * profile's own or change as it watches (favourites, recently watched, its own groups), which are made each time.
+   *
+   * Not who asks: the lineup is the server's, so profiles with the same settings share a list. So whatever a list
+   * leaves out for somebody (a kids profile, adult content hidden) must be in here, or somebody else gets that one
+   * too (listKeys.test.mjs). As JSON, since a group's key comes from whoever asks and may have anything in it.
    */
   channelsKey (viewer: Viewer, groupKey: string, sort: 'provider' | 'name' = 'provider'): string | undefined {
     const p = viewer.prefs
     const own = groupKey === 'fav' || groupKey === 'recent' || groupKey === 'usual' || groupKey.startsWith(MY_GROUP)
     if (own) return undefined
-    return [
+    return JSON.stringify([
       'ch',
-      viewer.id,
       groupKey,
       sort,
       this.app.v('channels', 'chanPrefs', 'epg', 'pins', 'sources'),
@@ -763,8 +912,8 @@ export class Queries {
       p.hideNoGuide,
       p.hideAdult,
       viewer.kids,
-      this.catalog.enabledIds().join(','),
-    ].join('|')
+      this.catalog.enabledIds(),
+    ])
   }
 
   /** The order a list was put in: the server's (data/lineup.ts), but a profile's own for its Favourites */
@@ -861,6 +1010,8 @@ export class Queries {
         ).map(toChannel)
         : []
     }
+    // (nothing for adults on a kids profile, whichever list it is in: an admin's own group may have some)
+    if (viewer.kids) list = list.filter((c) => !ADULT.test(c.group))
     const hidden = this.hiddenSet()
     if (!p.showHidden) list = list.filter((c) => !hidden.has(c.id))
     const byNum = (a: Channel, b: Channel) => (a.num ?? 1e9) - (b.num ?? 1e9) || collator.compare(a.name, b.name)
@@ -935,7 +1086,7 @@ export class Queries {
     const own = groupKey === 'fav' || groupKey === 'new' || isPicks(groupKey) || groupKey.startsWith(MY_GROUP)
     if (own) return undefined
     const p = viewer.prefs
-    return [
+    return JSON.stringify([
       kind,
       groupKey,
       sort,
@@ -947,8 +1098,8 @@ export class Queries {
       viewer.kids,
       viewer.maxRating,
       viewer.allowUnrated,
-      this.catalog.enabledIds().join(','),
-    ].join('|')
+      this.catalog.enabledIds(),
+    ])
   }
 
   /**
@@ -1193,11 +1344,9 @@ export class Queries {
     if (found.channels.length || found.movies.length || found.series.length) return found
     const words = fold(q).split(' ').filter(Boolean)
     const vocabulary = this.wordsThereAre()
-    const known = (w: string) => {
-      const ways = [w, ...otherWays(w).parts, ...otherWays(w).whole]
-      for (const v of vocabulary.keys()) if (ways.some((x) => v.includes(x))) return true
-      return false
-    }
+    // (in any name, one way or another: also as two words of it that were typed as one)
+    const known = (w: string) => (['movies', 'series', 'channels'] as const).some((table) =>
+      this.searchIndex(table).some(([, name]) => hasWords(name, [w])))
     const right = words.length <= MOST_WORDS ? meant(words, known, vocabulary) : undefined
     if (!right) return found
     const again = this.searchFor(viewer, right.join(' '), limit)
@@ -1277,54 +1426,87 @@ export class Queries {
     return { byKey, sporty }
   }
 
-  private byGuide = new Map<string, { v: string, byKey: Map<string, Channel[]>, sporty: Channel[] }>()
-  private byGuideCached (viewer: Viewer) {
+  private byGuide: (ByGuide & { v: string, mild?: ByGuide }) | null = null
+  /** (one for everybody, and one without what is for adults, for the profiles that don't get that) */
+  private byGuideCached (viewer: Viewer): ByGuide {
     const v = this.app.v('channels', 'epg', 'pins', 'sources', 'chanPrefs', 'groups')
-    const hit = this.byGuide.get(viewer.id)
-    if (hit && hit.v === v) return hit
-    const made = { v, ...this.sortByGuide() }
-    this.byGuide.set(viewer.id, made)
-    return made
+    if (this.byGuide?.v !== v) this.byGuide = { v, ...this.sortByGuide() }
+    const all = this.byGuide
+    if (!viewer.prefs.hideAdult && !viewer.kids) return all
+    if (!all.mild) {
+      const mild = (list: Channel[]) => list.filter((c) => !ADULT.test(c.group))
+      const byKey = new Map([...all.byKey].map(([key, list]) => [key, mild(list)] as const).filter(([, l]) => l.length))
+      all.mild = { byKey, sporty: mild(all.sporty) }
+    }
+    return all.mild
   }
 
   /** epgKey → channels using that guide */
   channelsByEpgKeyCached (viewer: Viewer) { return this.byGuideCached(viewer).byKey }
 
   /** Channels without a guide that may show a game, going by their name (data/sports.ts) */
-  sportyWithoutGuide (viewer: Viewer): Channel[] {
-    const { sporty } = this.byGuideCached(viewer)
-    return viewer.prefs.hideAdult || viewer.kids ? sporty.filter((c) => !ADULT.test(c.group)) : sporty
+  sportyWithoutGuide (viewer: Viewer): Channel[] { return this.byGuideCached(viewer).sporty }
+
+  /** What is to come under each of these titles, the soonest first: looked for in a thread of its own */
+  programmesCalled (asked: Called[]): Promise<Programme[][]> {
+    const after = Date.now()
+    if (this.smallGuide()) return (async () => programmesCalled(this.db, asked, after))()
+    return this.catalog.aside({ job: 'called', asked, after }, new AbortController().signal)
   }
 
-  /** Programmes that aren't over and have words beginning like these somewhere, the soonest first */
-  programmesWith (said: string, after: number, limit: number, key?: string): Programme[] {
-    const words = guideWords(said)
-    if (!words) return []
-    const inside = NO_SPACES.test(said)
-    const what = inside ? '%' + said.trim().split(/\s+/)[0].replace(/[%_]/g, '') + '%' : words
-    return this.db.all(
-      `SELECT ${PROGRAMME_COLS} FROM programmes
-        WHERE ${inside
-          ? "(title || ' ' || COALESCE(sub, '') || ' ' || COALESCE(descr, '')) LIKE ?"
-          : 'id IN (SELECT rowid FROM programmes_words WHERE programmes_words MATCH ?)'} AND stop > ?
-        ${key === undefined ? '' : 'AND epg_key = ?'} ORDER BY start LIMIT ?`,
-      ...(key === undefined ? [what, after, limit] : [what, after, key, limit])
-    ).map(toProgramme)
+  /** Is the guide so small that a search in it takes less than handing it to another thread? */
+  private smallGuide () {
+    const { n } = this.db.get<{ n: number | null }>(
+      'SELECT (SELECT MAX(id) FROM programmes) - (SELECT MIN(id) FROM programmes) AS n'
+    )!
+    return (n ?? 0) < SMALL
   }
 
-  searchProgrammes (viewer: Viewer, q: string, limit = 50) {
+  /** What each asker is searching for just now: one thing at a time, the newest */
+  private searches = new Map<string, { give: AbortController, over: Promise<unknown> }>()
+
+  /**
+   * The same for somebody who searches: in a thread of its own (data/guideWords.ts). Whoever types on (`who`) wants
+   * only the last one: the one before is given up, and waited for, as the database can't be stopped in the middle.
+   */
+  private async programmesFound (said: string, after: number, limit: number, who: string, signal?: AbortSignal) {
+    const last = this.searches.get(who)
+    last?.give.abort()
+    const give = new AbortController()
+    const end = () => give.abort()
+    if (signal?.aborted) end()
+    signal?.addEventListener('abort', end, { once: true })
+    const found = (async () => {
+      try {
+        await last?.over
+        give.signal.throwIfAborted()
+        if (this.smallGuide()) return programmesWith(this.db, said, after, limit)
+        return await this.catalog.aside<Programme[]>({ job: 'search', said, after, limit }, give.signal)
+      } catch (e) {
+        throw give.signal.aborted ? new HttpError(409, 'Another search took the place of this one.', 'overtaken') : e
+      }
+    })()
+    const mine = { give, over: found.then(() => undefined, () => undefined) }
+    this.searches.set(who, mine)
+    try { return await found } finally {
+      signal?.removeEventListener('abort', end)
+      if (this.searches.get(who) === mine) this.searches.delete(who)
+    }
+  }
+
+  /** `who`: whose search it is, for the next one of theirs to take its place */
+  async searchProgrammes (viewer: Viewer, q: string, limit = 50, who = viewer.id, signal?: AbortSignal) {
     const words = q.trim().toLowerCase().split(/\s+/).filter((w) => w.length > 0)
     if (!words.length || q.trim().length < 3) return []
-    const all = this.channelsByEpgKeyCached(viewer)
-    // (what the channel list leaves out isn't found here either)
-    const hideAdult = viewer.prefs.hideAdult || viewer.kids
-    const channelsOf = (key: string) => (all.get(key) ?? []).filter((c) => !(hideAdult && ADULT.test(c.group)))
     const now = Date.now()
     // Every word narrows the search in the database. (Only the first used to, and the list was cut
     // at 3000 before the others were looked at: "the simpsons" found the next 3000 programmes with
     // "the" in them and then, often, nothing.) Words with accents are left to the check below:
     // the database only ignores case for plain letters.
-    const rows = this.programmesWith(words.slice(0, 6).join(' '), now, 3000)
+    const rows = await this.programmesFound(words.slice(0, 6).join(' '), now, 3000, who, signal)
+    // (what the channel list leaves out isn't found here either: as it is now, and not when the search began)
+    const all = this.channelsByEpgKeyCached(viewer)
+    const channelsOf = (key: string) => all.get(key) ?? []
     const inTitle: Programme[] = []
     const inDesc: Programme[] = []
     for (const p of rows) {

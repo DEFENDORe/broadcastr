@@ -17,7 +17,7 @@ const SLACK = 60_000
 /**
  * The other bookings that stand in the way of this one, when a provider allows `limit` channels at
  * once (0: no limit). All of them are on that provider. Two bookings on one channel share a stream.
- * The extra minutes before and after don't count: those give way (Scheduler.makesRoom).
+ * The extra minutes before and after don't count: those give way (sharing.makesRoom).
  */
 export function clashesWith (want: Booking, others: Booking[], limit: number): Booking[] {
   if (!limit) return []

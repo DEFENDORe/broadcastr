@@ -24,11 +24,15 @@
 //                           (dialogs, the full-screen player).
 //   data-nav-entry="chosen" A group that always opens on its chosen item (the side menu on the page
 //                           you are on, the groups on the group you are in), not where you last were.
+//                           "always": the same for a row of buttons whose first wish is one of them (Watch
+//                           on a game's card), but coming into the page doesn't lead to it.
 //   data-nav-lines          Read line by line, like a form: up and down go to the next line, and move
 //                           the page when there is text to read before the next control.
 //                           With a tabindex it is a stop itself: up and down read it to its end.
 //   data-nav-read           Moves the page in the same way, but its controls are laid out in columns,
 //                           so up and down stay in the one you are in (Activity).
+//   data-nav-top            The first row of a page, under a picture of what the highlight is on: the page
+//                           stays at its top there, or that picture would be half out of sight.
 //   data-nav-leave          A page opened from another one: Back leaves it, rather than stepping out
 //                           to the menus. data-nav-back marks such a page's own Back button, which
 //                           is pressed instead.
@@ -110,6 +114,11 @@ function scope (): HTMLElement | Document {
   const scopes = document.querySelectorAll<HTMLElement>('[data-nav-scope]')
   return scopes.length ? scopes[scopes.length - 1] : document
 }
+/** For a dialog that listens to the whole page's keys: are they its own, or is something open over it? */
+export function isTopScope (el: Element | null) {
+  const top = scope()
+  return !!el && top instanceof Element && (top === el || el.contains(top) || top.contains(el))
+}
 const within = (sc: HTMLElement | Document, el: Element) => sc === document || (sc as HTMLElement).contains(el)
 
 const stops = (root: ParentNode) =>
@@ -150,7 +159,8 @@ function remember (el: HTMLElement) {
   if (stop.group) memory.set(stop.group, stop)
   const sec = sectionOf(el)?.dataset.navSection
   if (sec) sections.set(sec, stop)
-  if (trail[trail.length - 1]?.el === el) return
+  // (nobody goes back to a key of the on-screen keyboard, and a PIN typed there was a dozen of them)
+  if (trail[trail.length - 1]?.el === el || el.closest('.osk')) return
   trail.push(stop)
   if (trail.length <= 16) return
   // One that was in a dialog goes before one on the page. A long stay in a dialog (a list of teams, or typing on
@@ -183,7 +193,7 @@ function chosenIn (g: HTMLElement): HTMLElement | null {
 
 /** Where coming into a group lands: where you last were in it, else its chosen item (or that first, if it says so) */
 function entry (g: HTMLElement): HTMLElement | null {
-  const first = g.dataset.navEntry === 'chosen' ? chosenIn(g) : null
+  const first = g.dataset.navEntry ? chosenIn(g) : null
   if (first) return first
   const m = memory.get(g.dataset.navGroup ?? '')
   if (m) {
@@ -219,6 +229,13 @@ function reveal (el: HTMLElement) {
     let left = to.left
     if (down && /(auto|scroll)/.test(cs.overflowY)) top += shift(y - view.top, r.height, box.clientHeight, 0.3)
     if (across && /(auto|scroll)/.test(cs.overflowX)) left += shift(x - view.left, r.width, box.clientWidth, 0.2)
+    // The first row of a page with a picture above it that says what the highlight is on: the page stays at its
+    // top while all of that row is to be seen there
+    const first = down && el.closest('[data-nav-top]')
+    if (first && box.contains(first)) {
+      const below = first.getBoundingClientRect().bottom - going.y - view.top + to.top
+      if (below <= box.clientHeight + 4) top = 0
+    }
     const toTop = Math.min(Math.max(0, top), box.scrollHeight - box.clientHeight)
     const toLeft = Math.min(Math.max(0, left), box.scrollWidth - box.clientWidth)
     if (toTop !== to.top || toLeft !== to.left) glide(box, { top: toTop, left: toLeft })
@@ -274,6 +291,13 @@ function recover (patient: boolean): boolean {
   if (sc !== document) {
     // A dialog or the full-screen player: start inside it
     const el = sc as HTMLElement
+    // (something that was open over a dialog has closed, a PIN that was asked for: back to where you were in it)
+    if (el.matches('[role="dialog"], .dialog')) {
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const was = trail[i].el
+        if (was !== el && was.isConnected && el.contains(was) && shown(was)) { focus(was); return true }
+      }
+    }
     const there = (selector: string) => [...el.querySelectorAll<HTMLElement>(selector)].find(shown)
     const first = there('[data-nav-default]') ?? (el.matches('[tabindex]') ? el : null) ??
       there('[autofocus], input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea')
@@ -526,11 +550,12 @@ function step (dir: Dir, held: boolean): boolean {
   // Up and down stay inside the pane you're in (the groups column isn't "above" the guide)…
   const pane = vertical ? sectionOf(current) : null
   const all = stops(sc).filter((el) => el !== current && !current!.contains(el) && reachable(el))
+  const part = sectionOf(current)
   const nearest = (list: HTMLElement[]) => {
     let found: HTMLElement | null = null
     let least = Infinity
     for (const el of list) {
-      let far = distance(dir, a, rectOf(el), { wide, lines })
+      let far = distance(dir, a, rectOf(el), { wide, lines, beside: !vertical && sectionOf(el) === part })
       if (far === null) continue
       if (home && !lines && groupOf(el) === home) far *= 0.6
       if (far < least) { least = far; found = el }
@@ -760,13 +785,15 @@ export function installSpatialNav (onBack: () => boolean, closeVideo: () => bool
     } else if (e.key === 'F6') {
       if (hopSection(e.shiftKey)) e.preventDefault()
     } else if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
-      // A box with text in it keeps the keyboard's Escape for itself (a drop-down always has a value,
-      // so it doesn't count). A controller's B is never kept: it would leave no way out.
-      if (e.isTrusted && t.tagName !== 'SELECT' && isTextInput(t) && (t as HTMLInputElement).value) return
-      e.preventDefault()
-      // A dialog: what a click beside it does. (Only some of them are steps in the browser's history.)
       const sc = scope()
       const shade = sc instanceof HTMLElement ? sc.closest<HTMLElement>('.dialog-backdrop') : null
+      // A box with text in it keeps the keyboard's Escape for itself (a drop-down always has a value,
+      // so it doesn't count). A controller's B is never kept: it would leave no way out. Nor is it in a dialog:
+      // Escape closes those anywhere, and one whose box comes filled in (a name to change) could not be left.
+      // (A box to search in clears first: SearchField takes the key before it gets here.)
+      if (!shade && e.isTrusted && t.tagName !== 'SELECT' && isTextInput(t) && (t as HTMLInputElement).value) return
+      e.preventDefault()
+      // A dialog: what a click beside it does. (Only some of them are steps in the browser's history.)
       if (shade) { shade.click(); return }
       const own = sc === document ? document.querySelector<HTMLElement>('[data-nav-back]') : null
       if (own && shown(own)) { own.click(); return }

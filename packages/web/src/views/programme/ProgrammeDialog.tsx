@@ -20,10 +20,10 @@ import { programmeStore } from './store'
 
 function ProgrammeDialog () {
   const couch = useCouch()
-  const { ch, block, lineup, favIds, at } = useStore(programmeStore, (s) => s)
+  const { ch, block, lineup, favIds, at, over } = useStore(programmeStore, (s) => s)
   if (!ch) return null
   const about = { ch, block, lineup, favIds }
-  return couch ? <ProgrammeSheet {...about} /> : <WholeCard {...about} at={at} />
+  return couch ? <ProgrammeSheet {...about} over={over} /> : <WholeCard {...about} at={at} />
 }
 
 function WholeCard ({ at, ...about }: {
@@ -52,6 +52,7 @@ function WholeCard ({ at, ...about }: {
         className="pmenu whole"
         style={place ?? { visibility: 'hidden' }}
         role="dialog"
+        aria-modal={at ? undefined : true}
         aria-label={about.block?.p?.title ?? about.ch.name}
         data-nav-scope
       >

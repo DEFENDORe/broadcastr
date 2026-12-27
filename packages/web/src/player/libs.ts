@@ -17,5 +17,11 @@ export function preloadPlayers () {
   const idle = (window as any).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500))
   // (an iPhone plays with neither)
   if (nativeHlsOnly()) return
-  idle(() => { for (const load of [loadMpegts, loadHls]) load().catch(() => undefined) })
+  idle(() => {
+    for (const load of [loadMpegts, loadHls]) load().catch(() => undefined)
+    // Chrome starts what plays sound only with the first video, and that one waited more than half a second for it.
+    // Asked which loudspeakers there are, it starts that now: nothing is opened by it, nor anybody asked for anything.
+    // (Only where it can be asked, on https and the server's own computer. Chrome alone has this `userAgentData`.)
+    if ('userAgentData' in navigator) navigator.mediaDevices?.enumerateDevices().catch(() => undefined)
+  })
 }

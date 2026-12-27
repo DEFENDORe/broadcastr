@@ -35,7 +35,7 @@ function Others ({ c }: { c: ManagedChannel }) {
     return () => clearTimeout(t)
   }, [typed])
   const version = useDataVersion('channels', 'sources')
-  const [found, looking] = useAsync(
+  const [found, looking, failed] = useAsync(
     // (a provider has a channel under dozens of names: enough of them to find the one, those with a guide first)
     () => (q.length < 2 ? Promise.resolve(NOTHING) : backend.manageChannels(q, 'all', 40)),
     [q, version],
@@ -67,7 +67,8 @@ function Others ({ c }: { c: ManagedChannel }) {
             </span>
           </button>
         ))}
-        {!others.length && q.length >= 2 && !looking && (
+        {failed && <p className="error-text small">That couldn't be looked for. {failed.why}</p>}
+        {!others.length && q.length >= 2 && !looking && !failed && (
           <p className="muted small">No other channel is called “{q}”.</p>
         )}
       </div>

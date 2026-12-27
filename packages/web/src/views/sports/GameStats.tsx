@@ -9,6 +9,7 @@ import type { Game } from '@broadcastr/core/sports/espn'
 import type { GameStats, PlayerTable, Side } from '@broadcastr/core/sports/stats'
 import { backend } from '../../backend'
 import { glide } from '../../input/glide'
+import { isTopScope } from '../../input/spatial'
 import { statusOf } from '../../sports/spoilers'
 import { Icon } from '../../ui/Icon'
 import { TeamLogo } from '../../ui/Logo'
@@ -26,10 +27,11 @@ export function GameStatsDialog ({ g, hidden, again, onClose }: {
   again?: boolean
   onClose: () => void
 }) {
+  const box = useRef<HTMLDivElement>(null)
   // Esc, B or a remote's Back closes it, and nothing behind it
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTopScope(box.current)) {
         e.stopPropagation()
         e.preventDefault()
         onClose()
@@ -41,8 +43,10 @@ export function GameStatsDialog ({ g, hidden, again, onClose }: {
   return createPortal(
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div
+        ref={box}
         className="dialog game-stats"
         role="dialog"
+        aria-modal="true"
         aria-label={`${g.away.name} at ${g.home.name}: details`}
         data-nav-scope
       >

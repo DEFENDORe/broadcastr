@@ -1,6 +1,7 @@
 // What is playing, in a line of words and a picture, for whoever shows it outside the page: a phone used
 // as the remote, the system's own media controls.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { fmtTime } from '@broadcastr/core/lib/util'
 import { epg, findAt } from '../guide/epg'
 import { playingGuide } from './channelGuide'
@@ -22,7 +23,7 @@ export function itemSub (item: PlayItem): string {
       return p ? `${p.title} · ${fmtTime(p.start)}–${fmtTime(p.stop)}` : 'Live TV'
     }
     case 'movie': return item.movie.year ? String(item.movie.year) : 'Movie'
-    case 'episode': return `S${item.episode.season} · E${item.episode.episode}  ${item.episode.title}`
+    case 'episode': return `S${item.episode.season} · E${numberOf(item.episode)}  ${item.episode.title}`
     case 'catchup': return `${item.programme.title} · catch-up`
     case 'recording': return ['Recording', item.recording.channelName].filter(Boolean).join(' · ')
   }

@@ -8,6 +8,8 @@ import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import type { User } from '@broadcastr/core/types'
 import { withoutLogin } from '../data/mask'
+import { diskSays } from '../disk'
+import { whoAsks } from './whoAsks'
 
 const gz = promisify(gzip)
 
@@ -26,8 +28,6 @@ export interface Ctx {
   token: string | null
   /** The device it comes from (data/devices.ts), once that is known */
   device?: string
-  /** True for the desktop app's own window (owner token) */
-  owner: boolean
   /** Set when an outside app (IPTV app, HDHomeRun client) streams a movie or episode: what goes in watch history */
   appPlay?: { kind: 'movie' | 'episode', itemId: string, groupId: string, title: string, sub?: string, image?: string }
   body: <T = any>() => Promise<T>
@@ -36,12 +36,26 @@ export interface Ctx {
   saveBody: (file: string) => Promise<number>
   json: (data: unknown, status?: number) => Promise<void>
   text: (text: string, status?: number, type?: string) => void
+  /** The device's address, also through a reverse proxy that is trusted (http/whoAsks.ts) */
   ip: string
+  /** Not from the home network */
+  outside: boolean
+  /** Outside, though the address is one of the home's (http/whoAsks.ts): for showing, never to decide by */
+  homeIp: boolean
+  /** It came through a reverse proxy */
+  proxied: boolean
+  /** The device's connection is https */
+  secure: boolean
 }
 
 export type Handler = (ctx: Ctx) => Promise<unknown> | unknown
 
 interface Route { method: string, parts: string[], handler: Handler, auth: 'none' | 'user' | 'admin' }
+
+/** The parts of a path as they are read here; whoever judges a path goes by the same ones */
+export const partsOf = (pathname: string) => pathname.split('/')
+  .filter(Boolean)
+  .map((x) => { try { return decodeURIComponent(x) } catch { return x } })
 
 export class Router {
   private routes: Route[] = []
@@ -56,9 +70,7 @@ export class Router {
   del (path: string, h: Handler, auth?: Route['auth']) { return this.add('DELETE', path, h, auth) }
 
   match (method: string, pathname: string): { route: Route, params: Record<string, string> } | null {
-    const segs = pathname.split('/')
-      .filter(Boolean)
-      .map((x) => { try { return decodeURIComponent(x) } catch { return x } })
+    const segs = partsOf(pathname)
     for (const r of this.routes) {
       if (r.method !== method && !(method === 'HEAD' && r.method === 'GET')) continue
       const params: Record<string, string> = {}
@@ -88,7 +100,8 @@ export function makeCtx (req: IncomingMessage, res: ServerResponse, url: URL): C
     let size = 0
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > 64 * 1024 * 1024) {
+      // (somebody not signed in has a sign-in to send and nothing more)
+      if (size > (ctx.user ? 64 * 1024 * 1024 : 256 * 1024)) {
         reject(new HttpError(413, 'Request too large'))
         req.removeAllListeners('data')
         req.resume()
@@ -97,11 +110,11 @@ export function makeCtx (req: IncomingMessage, res: ServerResponse, url: URL): C
       chunks.push(c)
     })
     req.on('end', () => resolve(Buffer.concat(chunks)))
-    req.on('error', reject)
+    req.on('error', () => reject(new HttpError(400, 'The request broke off.')))
   }))
   const ctx: Ctx = {
-    req, res, url, params: {}, query: url.searchParams, user: null, token: null, owner: false,
-    ip: (req.socket.remoteAddress || '').replace(/^::ffff:/, ''),
+    req, res, url, params: {}, query: url.searchParams, user: null, token: null,
+    ...whoAsks(req),
     rawBody,
     saveBody: async (file: string) => {
       const tmp = file + '.part'
@@ -111,7 +124,9 @@ export function makeCtx (req: IncomingMessage, res: ServerResponse, url: URL): C
         await pipeline(req, createWriteStream(tmp))
       } catch (e) {
         rmSync(tmp, { force: true })
-        throw new HttpError(400, `Upload interrupted: ${(e as Error).message}`)
+        const disk = diskSays(e)
+        if (disk) throw new HttpError(507, disk)
+        throw new HttpError(400, 'The upload was interrupted. Try again.')
       }
       if (!size) { rmSync(tmp, { force: true }); throw new HttpError(400, 'The file is empty.') }
       renameSync(tmp, file)
@@ -120,7 +135,11 @@ export function makeCtx (req: IncomingMessage, res: ServerResponse, url: URL): C
     body: async <T>() => {
       const b = await rawBody()
       if (!b.length) return {} as T
-      try { return JSON.parse(b.toString('utf8')) as T } catch { throw new HttpError(400, 'Invalid JSON') }
+      let got: unknown
+      try { got = JSON.parse(b.toString('utf8')) } catch { /* said below */ }
+      // (everything that is sent here is an object, and is looked into as one)
+      if (!got || typeof got !== 'object' || Array.isArray(got)) throw new HttpError(400, 'Invalid JSON')
+      return got as T
     },
     json: async (data, status = 200) => {
       const text = JSON.stringify(data ?? null)
@@ -156,18 +175,59 @@ export function makeCtx (req: IncomingMessage, res: ServerResponse, url: URL): C
 let httpErrorLog = (msg: string) => console.error('[http] ' + msg)
 export const setHttpErrorLog = (fn: (msg: string) => void) => { httpErrorLog = fn }
 
+/** The same fault again within this (ms) is counted, and said once at the end of it */
+const SAID_FOR = 10 * 60_000
+const MOST_FAULTS = 200
+const faults = new Map<string, number>()
+/**
+ * Tells the log of a fault. Somebody who found a request that fails could send it as often as they like, and push
+ * everything else out of the log.
+ */
+export function logFault (what: string, e: unknown) {
+  const text = e instanceof Error ? (e.stack ?? e.message) : String(e)
+  // (where it happened, without what was asked for or typed: that may be another thing every time)
+  const place = e instanceof Error && e.stack?.split('\n').find((l) => /^\s+at /.test(l))?.trim()
+  const key = (place || text.slice(0, 80)) + (e instanceof Error ? e.name : '')
+  const more = faults.get(key)
+  if (more !== undefined) { faults.set(key, more + 1); return }
+  if (faults.size >= MOST_FAULTS) return
+  faults.set(key, 0)
+  setTimeout(() => {
+    const n = faults.get(key)
+    faults.delete(key)
+    if (n) httpErrorLog(`the same ${n} more time${n === 1 ? '' : 's'} in ten minutes: ${text.split('\n')[0]}`)
+  }, SAID_FOR).unref()
+  httpErrorLog(`${what}: ${text}`)
+}
+
+/**
+ * What somebody is told of an error. Node's own are for the log: of a file they say where on the server it is, of a
+ * connection which address it was, and of a mistake in here nothing anybody could do something with.
+ */
+function toldOf (e: unknown): { message: string, code?: string } {
+  if (e instanceof HttpError) return e
+  if (!(e instanceof Error)) return { message: String(e) }
+  const { code, syscall, path, status } = e as NodeJS.ErrnoException & { status?: number }
+  const disk = diskSays(e)
+  if (disk) return { message: disk, code: 'disk' }
+  const nodes = syscall || path || /^(ERR|E[A-Z]+$)/.test(String(code ?? ''))
+  if (!status && (nodes || e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError)) {
+    return { message: 'Something went wrong on the server. Activity → Logs says more.' }
+  }
+  return { message: e.message, code }
+}
+
 export function sendError (ctx: Ctx, e: unknown) {
   const { res } = ctx
   const status = e instanceof HttpError ? e.status : (e as { status?: number })?.status || 500
-  const message = e instanceof Error ? e.message : String(e)
+  const { message, code } = toldOf(e)
   if (status >= 500) {
-    const what = e instanceof Error ? (e.stack ?? e.message) : String(e)
-    httpErrorLog(`${ctx.req.method} ${withoutLogin(ctx.url.pathname)}: ${what}`)
+    logFault(`${ctx.req.method} ${withoutLogin(ctx.url.pathname)}`, e)
   }
   if (res.headersSent) { res.destroy(); return }
   const body = JSON.stringify({
     error: message,
-    code: (e as HttpError)?.code,
+    code,
     ...((e as { busy?: unknown }).busy ? { busy: (e as { busy?: unknown }).busy } : {}),
   })
   res.writeHead(status, {

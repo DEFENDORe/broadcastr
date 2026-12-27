@@ -29,7 +29,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       # (the Android SDK is already on GitHub's Linux machines; what is missing is fetched by the build)
-      - uses: gradle/actions/setup-gradle@v6
+      # (by its commit, not a tag that can be moved: this machine gets the key releases are signed with)
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: '9.9.4'
 

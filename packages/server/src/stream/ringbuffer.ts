@@ -3,9 +3,19 @@
 // 188-byte aligned because only whole TS packets are appended.
 
 import { closeSync, openSync, readSync, rmSync, writeSync, ftruncateSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { freeOn } from '../disk'
 
 /** The least (bytes) that is of any use: some ten seconds */
 const ENOUGH = 188 * 60_000
+/**
+ * Television that was seen already isn't worth the last of a disk: recordings, the database and its backups are on it
+ * too. With less than this free (bytes) a buffer grows to a minute or two and no further, and writes over its oldest.
+ */
+const LEAVE = 1e9
+const LITTLE = 188 * 340_000
+/** How often the disk is asked how full it is (bytes written in between) */
+const LOOK_EVERY = 16 * 1024 * 1024
 
 export class RingBuffer {
   private fd: number
@@ -13,6 +23,8 @@ export class RingBuffer {
   private closed = false
 
   capacity: number
+  /** What has been written since the disk was last asked */
+  private sinceLook = 0
 
   constructor (readonly path: string, bytes: number) {
     // Whole packets: the oldest readable offset must be the start of one
@@ -32,6 +44,7 @@ export class RingBuffer {
       this.total += data.length - this.capacity
       data = data.subarray(data.length - this.capacity)
     }
+    this.leaveRoom(data.length)
     let pos = this.total % this.capacity
     let off = 0
     while (off < data.length) {
@@ -51,6 +64,37 @@ export class RingBuffer {
       pos = (pos + n) % this.capacity
     }
     this.total += data.length
+  }
+
+  /** Still growing, and the disk is nearly full: what it holds is its size from now on */
+  private leaveRoom (more: number) {
+    this.sinceLook += more
+    if (this.sinceLook < LOOK_EVERY || this.total >= this.capacity || this.total < LITTLE) return
+    this.sinceLook = 0
+    if (freeOn(dirname(this.path)) < LEAVE) this.capacity = this.total
+  }
+
+  /**
+   * A recording needs the room: keeps the last seconds and gives the rest back to the disk. Returns how much that
+   * was. (Offsets stay what they are: whoever was further back goes on from the oldest there is.)
+   */
+  shrink (): number {
+    const had = Math.min(this.total, this.capacity)
+    if (this.closed || had <= ENOUGH) return 0
+    const from = this.total - ENOUGH
+    const { data } = this.read(from, ENOUGH)
+    if (!data || data.length < ENOUGH) return 0
+    ftruncateSync(this.fd, 0)
+    this.capacity = ENOUGH
+    // (each byte where the smaller buffer looks for it)
+    const at = from % ENOUGH
+    this.put(data.subarray(0, ENOUGH - at), at)
+    this.put(data.subarray(ENOUGH - at), 0)
+    return had - ENOUGH
+  }
+
+  private put (data: Uint8Array, at: number) {
+    for (let done = 0; done < data.length;) done += writeSync(this.fd, data, done, data.length - done, at + done)
   }
 
   /** Up to `max` bytes from `offset`. data is null when that offset was already overwritten. */

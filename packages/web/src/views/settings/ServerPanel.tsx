@@ -5,7 +5,7 @@ import { toast, bump, appStore } from '../../app/state'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { get, post, patch } from '../../backend/http'
 import { errMsg } from '@broadcastr/core/lib/util'
-import { Row, Group, Toggle, NumInput, FolderInput } from './parts'
+import { Row, Group, Toggle, NumInput, FolderInput, TextInput } from './parts'
 
 export interface ServerSettingsData {
   userAgent: string
@@ -41,13 +41,18 @@ export interface ServerSettingsData {
   outPlaylist: boolean
   outGuide: boolean
   hdhrEnabled: boolean
-  hdhrUserId: string
   hdhrTuners: number
-  hdhrFavoritesOnly: boolean
   backups: boolean
   backupCopyDir: string
   notifyServer: string
   updateCheck: boolean
+  trustedProxies: string
+  outOutside: boolean
+  adminOutside: boolean
+  remote: 'off' | 'domain' | 'ip'
+  remoteDomain: string
+  remotePort: number
+  remoteOpenPort: boolean
   dataDir: string
   defaultRecordingsDir: string
 }
@@ -71,6 +76,9 @@ interface FfmpegStatus {
   hwReads?: string[]
 }
 
+/** Says whether it was saved */
+export type Save = (p: Partial<ServerSettingsData>) => Promise<boolean>
+
 export function useServerSettings () {
   const v = useDataVersion('serverSettings')
   const [s, loading] = useAsync(
@@ -78,14 +86,17 @@ export function useServerSettings () {
     [v],
     null as ServerSettingsData | null
   )
-  const save = async (p: Partial<ServerSettingsData>) => {
-    try { await patch('/api/admin/settings', p); bump(['serverSettings']) } catch (e) { toast(errMsg(e), 'error') }
+  /** False when the server refused it, which has been said then: nothing is to be said of it being done */
+  const save = async (p: Partial<ServerSettingsData>): Promise<boolean> => {
+    try { await patch('/api/admin/settings', p) } catch (e) { toast(errMsg(e), 'error'); return false }
+    bump(['serverSettings'])
+    return true
   }
   return { s, loading, save }
 }
 
 /** Where ffmpeg is, whether it works, and a way to point at it by hand. */
-function FfmpegGroup ({ s, save }: { s: ServerSettingsData, save: (p: Partial<ServerSettingsData>) => Promise<void> }) {
+function FfmpegGroup ({ s, save }: { s: ServerSettingsData, save: Save }) {
   const [path, setPath] = useState(s.ffmpegPath)
   const [busy, setBusy] = useState(false)
   const [showTried, setShowTried] = useState(false)
@@ -94,14 +105,14 @@ function FfmpegGroup ({ s, save }: { s: ServerSettingsData, save: (p: Partial<Se
   const recheck = async () => {
     setBusy(true)
     try {
-      if (path !== s.ffmpegPath) await save({ ffmpegPath: path })
+      if (path !== s.ffmpegPath && !await save({ ffmpegPath: path })) return
       const r = await post<FfmpegStatus>('/api/admin/ffmpeg/recheck')
       bump(['serverSettings'])
       toast(
         r.ok ? `Found ffmpeg ${r.version}.` : 'Still no working ffmpeg. See the places tried below.',
         r.ok ? 'info' : 'error'
       )
-    } finally { setBusy(false) }
+    } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   return (
     <Group
@@ -142,6 +153,7 @@ function FfmpegGroup ({ s, save }: { s: ServerSettingsData, save: (p: Partial<Se
           <input
             value={path}
             placeholder="Automatic"
+            aria-label="ffmpeg location"
             spellCheck={false}
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void recheck() }}
@@ -175,7 +187,7 @@ function FfmpegGroup ({ s, save }: { s: ServerSettingsData, save: (p: Partial<Se
  */
 function HwRow ({ s, save, names }: {
   s: ServerSettingsData
-  save: (p: Partial<ServerSettingsData>) => Promise<void>
+  save: Save
   names: Record<string, string>
 }) {
   const st = s.ffmpeg.hwStatus
@@ -215,7 +227,11 @@ function HwRow ({ s, save, names }: {
             : working.length ? `Works on this computer: ${working.join(', ')}. Used when converting (lower quality, HEVC to H.264). ${decodes}`
               : 'No hardware encoder passed a quick test here, so Off (CPU) is the safe choice.'
       }>
-        <select value={s.hwaccel} onChange={(e) => save({ hwaccel: e.target.value as ServerSettingsData['hwaccel'] })}>
+        <select
+          value={s.hwaccel}
+          aria-label="Hardware encoding and decoding"
+          onChange={(e) => save({ hwaccel: e.target.value as ServerSettingsData['hwaccel'] })}
+        >
           {Object.entries(names).map(([k, n]) => {
             const w = why(k)
             return <option key={k} value={k} disabled={blocked(k)}>{n}{w ? ` (${w})` : ''}</option>
@@ -268,6 +284,18 @@ export function ServerPanel () {
           />
         </Row>
       </Group>
+      <Group title="Movies and shows">
+        <Row
+          label="Keep a film while it plays"
+          hint="What is read of a provider's film stays on this server's disk for the evening: going back in it needs no provider, and the seek bar has pictures of what has played. Only what is watched is kept, up to 20 GB, and 5 GB of the disk always stay free."
+        >
+          <Toggle
+            label="Keep a film while it plays"
+            checked={s.keepFilms}
+            onChange={(v) => save({ keepFilms: v })}
+          />
+        </Row>
+      </Group>
       <Group title="Recording">
         <Row label="Recordings folder" hint={`Blank = ${s.defaultRecordingsDir}`}>
           <FolderInput
@@ -286,16 +314,6 @@ export function ServerPanel () {
           />
         </Row>
         <Row
-          label="Keep a film while it plays"
-          hint="What is read of a provider's film stays on this server's disk for the evening: going back in it needs no provider, and the seek bar has pictures of what has played. Only what is watched is kept, up to 20 GB, and 5 GB of the disk always stay free."
-        >
-          <Toggle
-            label="Keep a film while it plays"
-            checked={s.keepFilms}
-            onChange={(v) => save({ keepFilms: v })}
-          />
-        </Row>
-        <Row
           label="Recordings come first"
           hint="When a scheduled recording needs a provider connection and none is free, stop what someone is only watching. They are asked a minute before, and can choose to keep watching. Off: the recording waits until a connection is free."
         >
@@ -309,10 +327,11 @@ export function ServerPanel () {
       <Group title="Converting">
         <Row
           label="Dolby / DTS / MP2 audio"
-          hint="Browsers and the desktop app can't play these. The server converts the sound to AAC (the picture is untouched) for everyone watching and for recordings."
+          hint="Most browsers can't play these. The server converts the sound to AAC (the picture is untouched) for everyone watching and for recordings."
         >
           <select
             value={s.audioFix}
+            aria-label="Dolby, DTS and MP2 audio"
             onChange={(e) => save({ audioFix: e.target.value as ServerSettingsData['audioFix'] })}
           >
             <option value="auto">Convert when found</option>
@@ -323,7 +342,7 @@ export function ServerPanel () {
         <HwRow s={s} save={save} names={hwNames} />
         {s.hwaccel === 'vaapi' && (
           <Row label="VAAPI device">
-            <input value={s.vaapiDevice} onChange={(e) => save({ vaapiDevice: e.target.value })} />
+            <TextInput value={s.vaapiDevice} onSave={(v) => save({ vaapiDevice: v })} />
           </Row>
         )}
         <Row
@@ -337,7 +356,7 @@ export function ServerPanel () {
       <Group title="About this server">
         <dl className="kv">
           <dt>Data folder</dt><dd><code>{s.dataDir}</code></dd>
-          <dt>Server</dt><dd>Broadcastr {appStore.get().server?.version}</dd>
+          <dt>Server</dt><dd>broadcastr {appStore.get().server?.version}</dd>
         </dl>
       </Group>
     </>
@@ -366,7 +385,7 @@ export function IptvOptions () {
           <NumInput value={s.guideDays} min={1} max={21} onChange={(v) => save({ guideDays: v })} suffix="days" />
         </Row>
         <Row label="User-Agent" hint="Sent to providers. Many only accept player-like ones.">
-          <input value={s.userAgent} onChange={(e) => save({ userAgent: e.target.value })} spellCheck={false} />
+          <TextInput value={s.userAgent} onSave={(v) => save({ userAgent: v })} />
         </Row>
         <Row
           label="Sources on your home network"
@@ -377,5 +396,3 @@ export function IptvOptions () {
     </Group>
   )
 }
-
-/** Text input with a "Browse…" button that lists folders on the server */

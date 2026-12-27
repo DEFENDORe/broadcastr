@@ -366,7 +366,9 @@ export class DerivedInput implements Input {
     private profile: string,
     private settings: () => ServerSettings,
     private label: string,
-    private log: (text: string) => void
+    private log: (text: string) => void,
+    /** ffmpeg runs: from here on it is counted among those that do */
+    private running: () => void = () => undefined
   ) {
     this.describe = `transcode ${profile} of ${parent.id}`
   }
@@ -418,6 +420,7 @@ export class DerivedInput implements Input {
           return
         }
         this.proc = p
+        this.running()
         let got = false
         p.stdout.on('data', (d: Buffer) => {
           if (!got) {

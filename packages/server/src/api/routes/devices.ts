@@ -1,4 +1,5 @@
 // The devices people watch on (Activity → Devices): what they are, what they do, how much they are used.
+// Who signed in from where (data/signIns.ts).
 // And one of them driving another (data/remotes.ts): the phone as the TV's remote, "play it over there".
 
 import { HttpError } from '../../http/router'
@@ -26,6 +27,9 @@ export function deviceRoutes ({ r, app, s, me, isAdmin }: Api) {
     app.changed(['devices'])
     return ctx.json({ ok: true })
   })
+
+  // Who signed in and who tried to, for whoever runs the server
+  r.get('/api/admin/sign-ins', (ctx) => ctx.json(app.signIns?.list() ?? []), 'admin')
 
   r.get('/api/remotes', (ctx) => ctx.json(s.remotes.list(me(ctx).id, ctx.device)))
   // What this page is doing, for the remotes

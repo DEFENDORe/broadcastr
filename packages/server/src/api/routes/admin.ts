@@ -2,9 +2,12 @@
 
 import os from 'node:os'
 import { existsSync as fileExists, createReadStream as readStream, statSync as fileStat } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { VERSION } from '../../app'
+import type { ServerSettings } from '../../config'
 import { sumUp } from '../../data/playLog'
 import { problemReport } from '../../data/report'
+import { fitFor } from '../../data/parental'
 import { keyIncluded } from '../../data/tmdbKey'
 import { HttpError } from '../../http/router'
 import { chipReads } from '../../stream/chip'
@@ -12,7 +15,7 @@ import { hwStatus } from '../../stream/hardware'
 import { ff, running as ffRunning, finished as ffFinished, jobOutput } from '../../stream/ffmpeg'
 import type { Api } from './context'
 
-export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
+export function adminRoutes ({ r, app, s, me, isAdmin, fromHome, maySet, unlockKey }: Api) {
   const ffInfo = () => {
     const f = ff()
     const chip = chipReads(app.settings)
@@ -33,7 +36,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
     '/api/admin/ffmpeg/recheck',
     (ctx) => {
       app.recheckFfmpeg()
-      app.changed(['settings'])
+      app.changed(['serverSettings'])
       return ctx.json(ffInfo())
     },
     'admin'
@@ -50,7 +53,16 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
       }),
     'admin'
   )
-  r.patch('/api/admin/settings', async (ctx) => ctx.json(app.updateSettings(await ctx.body())), 'admin')
+  r.patch('/api/admin/settings', async (ctx) => {
+    const b = await ctx.body<Partial<ServerSettings>>()
+    maySet(ctx, b)
+    // (a folder that isn't there, or a drive that isn't plugged in, would be found out by the first recording)
+    const to = b.recordingsDir
+    if (to && to !== app.settings.recordingsDir && !(await stat(to).catch(() => undefined))?.isDirectory()) {
+      throw new HttpError(400, 'There is no such folder on the server.')
+    }
+    return ctx.json(app.updateSettings(b))
+  }, 'admin')
   r.get('/api/admin/update', (ctx) => ctx.json(s.updates.state()), 'admin')
   r.post('/api/admin/update/check', async (ctx) => ctx.json(await s.updates.check()), 'admin')
   // Backups. They hold sign-ins and provider logins, so there is no address that hands one out.
@@ -65,6 +77,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
     'admin'
   )
   r.post('/api/admin/backups/restore', async (ctx) => {
+    fromHome(ctx, 'Putting a backup back')
     await s.backups.restore(String((await ctx.body<{ name: string }>()).name ?? ''))
     return ctx.json({ ok: true })
   }, 'admin')
@@ -91,7 +104,13 @@ export function adminRoutes ({ r, app, s, me, isAdmin }: Api) {
         ...(admin ? { users: app.limiter.users(src.id) } : {}),
       }
     })
-    const channels = tuners.filter((t) => t.profile === 'original').map((t) => ({
+    // (the names of those this profile may watch; how many streams are in use, above, counts them all)
+    const maySee = (channelId: string) => {
+      const ch = s.queries.channel(channelId)
+      return !!ch && fitFor(me(ctx), ch) && (!s.parental.channelLocked(ch) || s.parental.isUnlocked(unlockKey(ctx)))
+    }
+    const shown = tuners.filter((t) => t.profile === 'original' && (admin || maySee(t.channelId)))
+    const channels = shown.map((t) => ({
       channelId: t.channelId,
       name: t.channelName,
       sourceId: t.sourceId,

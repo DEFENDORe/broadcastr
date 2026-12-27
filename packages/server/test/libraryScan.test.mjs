@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import fsp from 'node:fs/promises'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, dirname, sep } from 'node:path'
@@ -18,7 +19,7 @@ const out = join(dir, 'scan.mjs')
 buildSync({
   stdin: {
     contents: `export { MediaLibrary } from './library/library'; export { MediaServers } from './library/servers'
-      export { Db } from './db/sqlite'`,
+      export { Db } from './db/sqlite'; export { json } from './library/client'`,
     resolveDir: src,
     loader: 'ts',
   },
@@ -28,7 +29,7 @@ buildSync({
   outfile: out,
   logLevel: 'silent',
 })
-const { MediaLibrary, MediaServers, Db } = await import(pathToFileURL(out).href)
+const { MediaLibrary, MediaServers, Db, json } = await import(pathToFileURL(out).href)
 
 const db = new Db(join(dir, 'test.db'))
 const app = {
@@ -171,4 +172,21 @@ test('a media server removed while it is read for the first time leaves nothing 
   assert.equal(servers.get(id), undefined)
   for (const table of ['movies', 'series', 'groups']) assert.equal(count(table, 'source_id = ?', sid), 0, table)
   assert.equal(count('art', 'id LIKE ?', sid + ':%'), 0, 'nor what it said about its films')
+})
+
+test('a media server behind a login of its own is signed in to, and no error names that login', async () => {
+  const asked = []
+  const web = createServer((req, res) => {
+    asked.push([req.method, req.headers.authorization, req.headers['content-type']])
+    res.end('{"id":1}')
+  })
+  await new Promise((r) => web.listen(0, '127.0.0.1', r))
+  const at = `http://me:s3cret@127.0.0.1:${web.address().port}/pins`
+  assert.deepEqual(await json(at, {}, { body: '{}' }), { id: 1 })
+  assert.deepEqual(asked, [['POST', 'Basic ' + Buffer.from('me:s3cret').toString('base64'), 'application/json']])
+  web.closeAllConnections()
+  await new Promise((r) => web.close(r))
+  for (const init of [{}, { body: '{}' }]) {
+    await assert.rejects(json(at, {}, init), (e) => /refused the connection/.test(e.message) && !/s3cret/.test(e.message))
+  }
 })

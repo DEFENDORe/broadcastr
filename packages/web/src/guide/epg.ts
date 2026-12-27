@@ -4,7 +4,24 @@
 import { backend } from '../backend'
 import type { Programme } from '@broadcastr/core/types'
 import { appStore } from '../app/state'
+import { isLight } from '../lib/light'
 import { HOUR } from '@broadcastr/core/lib/util'
+
+/**
+ * This much is asked for: the guide goes three days ahead, and may stay open for a while before it is asked again.
+ * With all there is (a week and more) a screenful of channels was two megabytes, most of it never looked at.
+ */
+const AHEAD = 4 * 24 * HOUR
+/** Older than this (ms) it is fetched again when it is next looked at, or a guide left open would run out */
+const KEEPS = 12 * HOUR
+/** So many channels are kept, those last looked at: some 70 KB each */
+const most = () => (isLight() ? 150 : 600)
+/** What was looked at this recently (ms) may be on the screen still, which is drawn anew every quarter minute */
+const ON_SCREEN = 40_000
+/** Asked for at a time */
+const BATCH = 50
+
+interface Kept { list: Programme[], fetched: number, used: number }
 
 type Listener = () => void
 
@@ -24,7 +41,7 @@ function normalize (list: Programme[]): Programme[] {
 }
 
 class EpgCache {
-  private cache = new Map<string, Programme[]>()
+  private cache = new Map<string, Kept>()
   /** Cached, but newer guide data has been imported since: still shown, fetched again when next looked at */
   private stale = new Set<string>()
   private queue = new Set<string>()
@@ -72,9 +89,12 @@ class EpgCache {
     const hit = this.cache.get(key)
     if (hit) {
       // LRU touch
-      this.cache.delete(key); this.cache.set(key, hit)
-      if (this.stale.has(key) && !this.loading.has(key)) { this.queue.add(key); this.schedule() }
-      return hit
+      hit.used = Date.now()
+      this.cache.delete(key)
+      this.cache.set(key, hit)
+      const old = this.stale.has(key) || hit.used - hit.fetched > KEEPS
+      if (old && !this.loading.has(key)) { this.queue.add(key); this.schedule() }
+      return hit.list
     }
     if (!this.loading.has(key)) { this.queue.add(key); this.schedule() }
     return undefined
@@ -95,20 +115,17 @@ class EpgCache {
     const from = Date.now() - 13 * HOUR
     try {
       // A batch at a time, each shown as it arrives
-      for (let i = 0; i < keys.length; i += 400) {
-        const batch = keys.slice(i, i + 400)
-        const results = await backend.programmes(batch, from, Date.now() + 9 * 24 * HOUR)
+      for (let i = 0; i < keys.length; i += BATCH) {
+        const batch = keys.slice(i, i + BATCH)
+        const results = await backend.programmes(batch, from, Date.now() + AHEAD)
         for (const k of batch) {
           this.cache.delete(k)
-          this.cache.set(k, normalize((results[k] ?? []).filter((p) => p.stop > from)))
+          const at = Date.now()
+          const list = normalize((results[k] ?? []).filter((p) => p.stop > from))
+          this.cache.set(k, { list, fetched: at, used: at })
           this.stale.delete(k)
         }
-        // Keep memory bounded
-        while (this.cache.size > 4000) {
-          const oldest = this.cache.keys().next().value!
-          this.cache.delete(oldest)
-          this.stale.delete(oldest)
-        }
+        this.forget()
         this.changed()
       }
     } catch (e) {
@@ -119,17 +136,24 @@ class EpgCache {
     }
   }
 
-  async load (key: string): Promise<Programme[]> {
-    this.watch()
-    const hit = this.get(key)
-    if (hit) return hit
-    return new Promise((resolve) => {
-      const off = this.subscribe(() => {
-        const h = this.cache.get(key)
-        if (h) { off(); resolve(h) }
-      })
-    })
+  /**
+   * Keeps memory bounded. Never what is on the screen: taken away, it would be asked for again at once, for ever.
+   * (Unless that is far more than any screen holds: a long list run through in a moment.)
+   */
+  private forget () {
+    const now = Date.now()
+    const cap = most()
+    for (const [key, k] of this.cache) {
+      if (this.cache.size <= cap || (now - k.used < ON_SCREEN && this.cache.size <= cap * 2)) return
+      this.cache.delete(key)
+      this.stale.delete(key)
+    }
   }
+}
+
+/** What a guide channel has at that moment, asked of the server: also of one that isn't shown, or further ahead */
+export async function programmeAt (key: string, t: number): Promise<Programme | undefined> {
+  return findAt((await backend.programmes([key], t, t + 1))[key], t)
 }
 
 /** Binary search for the programme airing at `t`. */

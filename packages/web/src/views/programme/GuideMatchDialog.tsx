@@ -9,7 +9,7 @@ import { useStore } from '../../lib/store'
 import { useAsync, useDataVersion, useNow } from '../../lib/hooks'
 import { backend } from '../../backend'
 import type { OnNow } from '../../backend/types'
-import { epg, findAt } from '../../guide/epg'
+import { programmeAt } from '../../guide/epg'
 import { versionIds } from '../../player/channelGuide'
 import { useApp, toast } from '../../app/state'
 import { closeDialog } from '../../app/nav'
@@ -22,12 +22,12 @@ import { CloseX } from '../../ui/CloseX'
 /** The programme's panel may be underneath: it goes on about what the new guide has at that time */
 async function showNewGuide (ch: Channel) {
   const epgKey = await backend.guideOf(versionIds(ch))
-  const programmes = epgKey ? await epg.load(epgKey) : []
   const { ch: still, block } = programmeStore.get()
   if (still !== ch) return
   const now = Date.now()
   const time = block && (block.start > now || block.stop <= now) ? block.start : now
-  const p = findAt(programmes, time)
+  const p = epgKey ? await programmeAt(epgKey, time) : undefined
+  if (programmeStore.get().ch !== ch) return
   programmeStore.set({
     ch: { ...ch, epgKey },
     block: p ? { start: p.start, stop: p.stop, p } : block && { start: block.start, stop: block.stop },

@@ -1,9 +1,13 @@
 // Per-user state: preferences, favourites, hidden channels, resume positions, watch history.
 
-import type { ItemKind, Progress, Play } from '@broadcastr/core/types'
-import { DEFAULT_PREFS, type UserPrefs, type ContinueItem } from '@broadcastr/core/prefs'
+import type { ItemKind, Progress, Play, Recording } from '@broadcastr/core/types'
+import {
+  DEFAULT_PREFS, LIST_PREFS, cleanPrefs, withChange, type ContinueItem, type ListChanges, type UserPrefs,
+} from '@broadcastr/core/prefs'
 import { inOrder, isFinished } from '@broadcastr/core/lib/episodes'
+import { isRecordingSeen } from '@broadcastr/core/lib/recordings'
 import type { App } from '../app'
+import { fitFor } from './parental'
 import type { Queries, Viewer } from './queries'
 
 export class UserData {
@@ -18,10 +22,22 @@ export class UserData {
 
   // ---------------------------------------------------------------- prefs
 
+  /** What each profile has stored, as it was read last: nearly every request asks for it */
+  private read = new Map<string, { raw: string, saved: Partial<UserPrefs> }>()
+  private saved (userId: string): Partial<UserPrefs> {
+    const raw = this.db.get<{ prefs: string | null }>('SELECT prefs FROM users WHERE id = ?', userId)?.prefs
+    if (!raw) return {}
+    const had = this.read.get(userId)
+    if (had?.raw === raw) return had.saved
+    let saved: Partial<UserPrefs> = {}
+    // (looked through here too, so that a profile with something in it that can't be is itself again)
+    try { saved = cleanPrefs(JSON.parse(raw)) } catch { /* unreadable: as if nothing had been chosen */ }
+    this.read.set(userId, { raw, saved })
+    return saved
+  }
+
   prefs (userId: string): UserPrefs {
-    const r = this.db.get<{ prefs: string | null }>('SELECT prefs FROM users WHERE id = ?', userId)
-    const saved = r?.prefs ? JSON.parse(r.prefs) as Partial<UserPrefs> : {}
-    const p = { ...DEFAULT_PREFS, ...saved }
+    const p = { ...DEFAULT_PREFS, ...this.saved(userId) }
     // Leagues added to the defaults later get switched on once
     const fresh = DEFAULT_PREFS.sportsLeagues.filter((l) => !p.sportsLeaguesSeen.includes(l))
     if (fresh.length) {
@@ -34,13 +50,17 @@ export class UserData {
       showHidden: false }
   }
 
-  setPrefs (userId: string, patch: Partial<UserPrefs>) {
+  /** `lists`: what was put in a setting that is a list, and taken out of it (core/src/prefs.ts) */
+  setPrefs (userId: string, patch: Partial<UserPrefs> & { lists?: ListChanges }) {
     const cur = this.prefs(userId)
-    const next: UserPrefs = { ...cur }
-    for (const k of Object.keys(DEFAULT_PREFS) as (keyof UserPrefs)[]) {
-      if (k in patch && patch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = patch[k]
+    const lists: Partial<UserPrefs> = {}
+    if (patch?.lists) for (const k of LIST_PREFS) if (patch.lists[k]) lists[k] = withChange(cur[k], patch.lists[k])
+    const next: UserPrefs = { ...cur, ...cleanPrefs(patch), ...cleanPrefs(lists) }
+    // (its other devices hear of it, and only of something that is another now)
+    if (JSON.stringify(next) !== JSON.stringify(cur)) {
+      this.db.run('UPDATE users SET prefs = ? WHERE id = ?', JSON.stringify(next), userId)
+      this.changed(userId, ['prefs'])
     }
-    this.db.run('UPDATE users SET prefs = ? WHERE id = ?', JSON.stringify(next), userId)
     return next
   }
 
@@ -104,17 +124,19 @@ export class UserData {
 
   progress (userId: string, itemId: string): Progress | undefined {
     const r = this.db.get<any>('SELECT * FROM progress WHERE user_id = ? AND item_id = ?', userId, itemId)
-    return r
-      ? {
-        itemId: r.item_id,
-        kind: r.kind,
-        position: r.position,
-        duration: r.duration,
-        updated: r.updated,
-        title: r.title ?? undefined,
-        hidden: !!r.hidden || undefined,
-      }
-      : undefined
+    return r ? rowToProgress(r) : undefined
+  }
+
+  private recording (id: string) { return this.db.docs<Recording>('recordings').get(id) }
+
+  /**
+   * How far somebody has got with a recording. It is as long as it is by now: what was watched while it was being
+   * made was kept with the length it had then.
+   */
+  recordingProgress (userId: string, rec: Recording): Progress | undefined {
+    const p = this.progress(userId, rec.id)
+    const long = rec.duration ?? (rec.status === 'recording' ? (Date.now() - rec.started) / 1000 : 0)
+    return p && { ...p, duration: long || p.duration }
   }
 
   progressFor (userId: string, ids: string[]): Record<string, Progress> {
@@ -123,9 +145,11 @@ export class UserData {
     return out
   }
 
-  saveProgress (userId: string, p: Progress) {
+  saveProgress (userId: string, p: Progress, at = Date.now()) {
+    // (deleted while it played: the player tells of its last place after that)
+    if (p.kind === 'recording' && !this.recording(p.itemId)) return
     this.db.run('INSERT OR REPLACE INTO progress (user_id, item_id, kind, position, duration, updated, title, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)',
-      userId, p.itemId, p.kind, p.position, p.duration, Date.now(), p.title ?? null)
+      userId, p.itemId, p.kind, p.position, p.duration, at, p.title ?? null)
   }
 
   progressChanged (userId: string) { this.changed(userId, ['progress']) }
@@ -134,51 +158,67 @@ export class UserData {
    * Said by hand: these were seen to the end, or not at all. For what was watched somewhere else, and for what only
    * looks watched because somebody skipped to its end.
    */
-  mark (userId: string, kind: 'movie' | 'episode', ids: string[], watched: boolean) {
+  mark (userId: string, kind: Progress['kind'], ids: string[], watched: boolean) {
     this.db.tx(() => {
-      for (const id of ids) {
-        if (!watched) {
-          this.db.run('DELETE FROM progress WHERE user_id = ? AND item_id = ?', userId, id)
-          continue
-        }
-        const item = kind === 'movie' ? this.queries.movie(id) : this.queries.episode(id)
-        if (!item) continue
+      if (!watched) {
+        for (const id of ids) this.db.run('DELETE FROM progress WHERE user_id = ? AND item_id = ?', userId, id)
+        return
+      }
+      const items = kind === 'movie' ? ids.map((id) => this.queries.movie(id)).filter((m) => !!m)
+        : kind === 'recording' ? ids.map((id) => this.recording(id)).filter((r) => !!r)
+        : ids.map((id) => this.queries.episode(id)).filter((e) => !!e).sort(inOrder)
+      // A moment after each other, in the order they were shown: what comes next goes by the one seen last
+      const from = Date.now() - items.length + 1
+      for (const [i, item] of items.entries()) {
+        const { id } = item
         // (as long as it is, where that is known: what shows how far somebody got then shows all of it)
         const length = Math.max(1, Math.round(item.duration ?? 0))
         const title = kind === 'movie' ? (item as { name: string }).name : (item as { title: string }).title
-        this.saveProgress(userId, { itemId: id, kind, position: length, duration: length, updated: 0, title })
+        this.saveProgress(userId, { itemId: id, kind, position: length, duration: length, updated: 0, title }, from + i)
       }
     })
     this.changed(userId, ['progress'])
   }
 
-  continueItems (userId: string, kinds: ('movie' | 'episode')[] = ['movie', 'episode'], limit = 24): ContinueItem[] {
-    const rows = this.db.all<any>('SELECT * FROM progress WHERE user_id = ? ORDER BY updated DESC LIMIT 400', userId)
+  continueItems (
+    userId: string, kinds: Progress['kind'][] = ['movie', 'episode', 'recording'], limit = 24
+  ): ContinueItem[] {
+    // Of a show the episode last seen (its id is the show's, and something after the last colon): a long show marked as
+    // seen is one row then, and not all there is room for
+    const rows = this.db.all<any>(
+      `SELECT *, MAX(updated) FROM progress WHERE user_id = ?
+       GROUP BY CASE kind WHEN 'episode' THEN rtrim(item_id, replace(item_id, ':', '')) ELSE item_id END
+       ORDER BY updated DESC LIMIT 2000`, userId
+    )
     const out: ContinueItem[] = []
     const seenSeries = new Set<string>()
     const enabled = new Set(this.queries.catalog.enabledIds())
+    // (a profile made one for kids, or given a lower limit, may have begun what it no longer sees)
+    const user = this.app.auth.user(userId)
+    const who = user && this.viewer(user)
+    const may = (x: { id: string, group?: string }) => !who || this.queries.kidsOk(who, x)
     for (const r of rows) {
       if (out.length >= limit) break
-      const p: Progress = {
-        itemId: r.item_id,
-        kind: r.kind,
-        position: r.position,
-        duration: r.duration,
-        updated: r.updated,
-        title: r.title ?? undefined,
-        hidden: !!r.hidden || undefined,
-      }
-      if (p.kind === 'movie' && kinds.includes('movie')) {
+      const p = rowToProgress(r)
+      if (p.kind === 'recording') {
+        const recording = kinds.includes('recording') && !p.hidden ? this.recording(p.itemId) : undefined
+        const progress = recording && this.recordingProgress(userId, recording)
+        if (!progress || isRecordingSeen(recording, progress)) continue
+        // (as in the list of them: by where its channel is now, else by where it was)
+        if (user && !fitFor(user, this.queries.channel(recording.channelId) ?? recording)) continue
+        out.push({ kind: 'recording', recording, progress, updated: p.updated })
+      } else if (p.kind === 'movie' && kinds.includes('movie')) {
         if (p.hidden || isFinished(p)) continue
         const movie = this.queries.movie(p.itemId)
-        if (movie && enabled.has(movie.sourceId)) out.push({ kind: 'movie', movie, progress: p, updated: p.updated })
+        if (!movie || !enabled.has(movie.sourceId) || !may(movie)) continue
+        out.push({ kind: 'movie', movie, progress: p, updated: p.updated })
       } else if (p.kind === 'episode' && kinds.includes('episode')) {
         const sid = p.itemId.slice(0, p.itemId.lastIndexOf(':'))
         if (seenSeries.has(sid)) continue
         seenSeries.add(sid)
         if (p.hidden) continue
         const series = this.queries.series(sid)
-        if (!series || !enabled.has(series.sourceId)) continue
+        if (!series || !enabled.has(series.sourceId) || !may(series)) continue
         const eps = this.queries.episodes(sid).sort(inOrder)
         const i = eps.findIndex((e) => e.id === p.itemId)
         if (i < 0) continue
@@ -192,8 +232,8 @@ export class UserData {
     return out
   }
 
-  hideContinue (userId: string, kind: 'movie' | 'episode', id: string) {
-    if (kind === 'movie') this.db.run('UPDATE progress SET hidden = 1 WHERE user_id = ? AND item_id = ?', userId, id)
+  hideContinue (userId: string, kind: Progress['kind'], id: string) {
+    if (kind !== 'episode') this.db.run('UPDATE progress SET hidden = 1 WHERE user_id = ? AND item_id = ?', userId, id)
     else {
       const latest = this.db.get<{ item_id: string }>(
         "SELECT item_id FROM progress WHERE user_id = ? AND item_id LIKE ? ORDER BY updated DESC LIMIT 1",
@@ -294,6 +334,16 @@ export class UserData {
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const rowToProgress = (r: any): Progress => ({
+  itemId: r.item_id,
+  kind: r.kind,
+  position: r.position,
+  duration: r.duration,
+  updated: r.updated,
+  title: r.title ?? undefined,
+  hidden: !!r.hidden || undefined,
+})
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowToPlay (r: any): Play {

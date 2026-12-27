@@ -7,20 +7,28 @@ import type { TeamPick } from '@broadcastr/core/sports/teams'
 import { unpackOptions } from '@broadcastr/core/sports/sent'
 import type {
   Channel, Movie, Series, Episode, Programme, Source, EpgSource, Progress, Schedule, Recording, ItemKind,
-  ChannelPref, Play, ManagedChannel, ManagedChannels, ManagedFilter,
+  ChannelPref, Play, ManagedChannel, ManagedChannels, ManagedFilter, User,
 } from '@broadcastr/core/types'
 import {
-  DEFAULT_PREFS, type GroupEntry, type ContinueItem, type UserPrefs, type MyGroup, type MyGroupItems,
+  DEFAULT_PREFS, LIST_PREFS, PREF_KEYS, listChange, type GroupEntry, type ContinueItem, type ListChanges,
+  type ListPref, type UserPrefs, type MyGroup, type MyGroupItems,
 } from '@broadcastr/core/prefs'
 import type { Art } from '@broadcastr/core/lib/artInfo'
 import type { Details, Person, EpisodeInfo, OnTv, Rec } from '@broadcastr/core/lib/tmdb'
 import type { OnNow, ProgrammeHit, SportsData, SportsScores, TmdbStatus } from './types'
 import { api, get, getKept, post, patch, del, q, enc, setAuthLost } from './http'
-import { appStore, settingsStore, bump, toast, type Settings } from '../app/state'
+import { appStore, settingsStore, bump, listsOf, toast, type Settings } from '../app/state'
 import { describeDevice } from './device'
 import { connectEvents } from './events'
 
 const ID = (id: string) => enc(id)
+
+/** How long (ms) the server may take over the first question: gone without a word, a browser waits for minutes */
+const FIRST = 12_000
+const answered = <T,>(ask: Promise<T>) => new Promise<T>((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error("The broadcastr server isn't answering.")), FIRST)
+  ask.then(resolve, reject).finally(() => clearTimeout(t))
+})
 
 export class Backend {
   private tmdb = false
@@ -35,29 +43,26 @@ export class Backend {
       // (nothing goes on playing behind the list of profiles)
       void import('../player/controller').then(({ player }) => player.stop())
     })
-    const status = await get('/api/status')
+    // (asked together, as the answer to the first is mostly that somebody is signed in; if not, it is a refusal)
+    const mine = get('/api/me').catch(() => undefined)
+    const status = await answered(get('/api/status'))
     appStore.set({ server: status })
     if (status.setup) { appStore.set({ auth: 'setup', ready: true }); return }
     if (!status.me) {
-      // The desktop app's own window: with one profile, just go in
-      if (status.owner && status.users.length === 1 && !status.parentalPin) {
-        await post('/api/login', { userId: status.users[0].id })
-      } else {
-        appStore.set({ auth: 'login', ready: true })
-        return
-      }
+      appStore.set({ auth: 'login', ready: true })
+      return
     }
-    await this.signedIn()
+    await this.signedIn(status.me ? await mine : undefined)
   }
 
   /** After sign-in (or setup): load this user's world */
-  async signedIn () {
-    const me = await get('/api/me')
+  async signedIn (known?: Awaited<ReturnType<typeof get>>) {
+    const me = known ?? await get('/api/me')
     // Somebody else was here before: their lists, favourites and what they were playing go with the page
     if (this.was && this.was !== me.user.id) { location.reload(); return }
     this.was = me.user.id
     settingsStore.set({ ...settingsStore.get(), ...DEFAULT_PREFS, ...me.prefs })
-    appStore.set({ user: me.user, streamToken: me.streamToken, owner: me.owner })
+    appStore.set({ user: me.user, streamToken: me.streamToken })
     const [sources, epgSources, imports, tmdb] = await Promise.all([
       this.loadSources(),
       this.loadEpgSources(),
@@ -80,19 +85,80 @@ export class Backend {
 
   async refreshTmdb () { this.tmdb = (await this.tmdbStatus()).on; appStore.set({ tmdb: this.tmdb }) }
 
-  /** How the lists are made is the server's (the IPTV Manager), and comes with the profile's own settings */
-  async refreshLineup () {
-    const { combineVariants, qualityPref, hideNoGuide } = (await get('/api/me')).prefs as UserPrefs
-    settingsStore.set({ ...settingsStore.get(), combineVariants, qualityPref, hideNoGuide })
+  /** Settings of this page that are on their way to the server, and how many ever were */
+  private saving = 0
+  private sent = 0
+  private asking = false
+  private askAgain = false
+
+  /**
+   * The profile was changed elsewhere: its settings on another of its devices, or its role and what it may see by an
+   * admin. (How the lists are made is the server's, the IPTV Manager, and comes with the settings.) Only what is
+   * another now is taken over, so a page that hears of its own change does nothing.
+   */
+  async refreshMe () {
+    this.askAgain = true
+    if (this.asking) return
+    this.asking = true
+    try {
+      while (this.askAgain && !this.saving) {
+        this.askAgain = false
+        const { sent } = this
+        const me = await get<{ user: User, prefs: UserPrefs, streamToken: string }>('/api/me')
+        // (something was changed here meanwhile: the answer is older than that, and would undo it on the screen)
+        if (sent !== this.sent) this.askAgain = true
+        else this.takeOver(me)
+      }
+    } finally { this.asking = false }
   }
 
-  async savePrefs (patchPrefs: Partial<Settings>) {
-    const keys = Object.keys(DEFAULT_PREFS) as (keyof UserPrefs)[]
-    const body: Partial<UserPrefs> = {}
-    for (const k of keys) {
-      if (k in patchPrefs) (body as Record<string, unknown>)[k] = (patchPrefs as Record<string, unknown>)[k]
+  private takeOver (me: { user: User, prefs: UserPrefs, streamToken: string }) {
+    // (somebody else signed in, in another tab of this browser: as in `signedIn`, none of it is this page's)
+    if (this.was && this.was !== me.user.id) { location.reload(); return }
+    const had = settingsStore.get()
+    const news = Object.fromEntries(PREF_KEYS.filter((k) => JSON.stringify(me.prefs[k]) !== JSON.stringify(had[k]))
+      .map((k) => [k, me.prefs[k]])) as Partial<Settings>
+    settingsStore.set(news)
+    const was = appStore.get().user
+    // (when it was last seen changes all the time, and nothing shows it here)
+    const about = (u: User | null) => u && JSON.stringify([u.name, u.color, u.role, u.kids, u.maxRating, u.allowUnrated,
+      u.hasPassword])
+    if (about(was) !== about(me.user)) appStore.set({ user: me.user })
+    if (me.streamToken !== appStore.get().streamToken) appStore.set({ streamToken: me.streamToken })
+    const sees = (u: User | null) => JSON.stringify([!!u?.kids, u?.maxRating, u?.allowUnrated])
+    const lists = new Set(listsOf(news))
+    if (sees(was) !== sees(me.user)) {
+      // Everything it is shown is made anew: titles a kids profile may no longer see stayed until the TV was restarted
+      for (const t of ['channels', 'groups', 'movies', 'series', 'favorites', 'progress', 'picks', 'recordings',
+        'schedules']) lists.add(t)
     }
-    if (Object.keys(body).length) await patch('/api/me/prefs', body)
+    if (lists.size) bump([...lists])
+    // (an admin is told more of a provider than others are)
+    if (was?.role !== me.user.role) {
+      void this.refreshSources().catch(() => undefined)
+      void this.refreshEpgSources().catch(() => undefined)
+    }
+  }
+
+  /** `before`: the settings as they were, to say of a list what was put in and taken out */
+  async savePrefs (patchPrefs: Partial<Settings>, before: Settings) {
+    const body: Partial<UserPrefs> & { lists?: ListChanges } = {}
+    const lists: ListChanges = {}
+    for (const k of PREF_KEYS) {
+      if (!(k in patchPrefs)) continue
+      const list = LIST_PREFS.find((x): x is ListPref => x === k)
+      if (list) lists[list] = listChange(before[list], patchPrefs[list] ?? [])
+      else (body as Record<string, unknown>)[k] = patchPrefs[k]
+    }
+    if (Object.keys(lists).length) body.lists = lists
+    if (!Object.keys(body).length) return
+    this.sent++
+    this.saving++
+    try { await patch('/api/me/prefs', body) } finally {
+      this.sent++
+      // (what was heard of while this was on its way is asked for now)
+      if (!--this.saving && this.askAgain) void this.refreshMe().catch(() => undefined)
+    }
   }
 
   // ---------------------------------------------------------------- sources & guides
@@ -242,13 +308,6 @@ export class Backend {
     }
     return this.prefCache.map
   }
-  async setChannelPref (id: string, p: Partial<ChannelPref>) {
-    const body: Record<string, unknown> = {}
-    if ('hidden' in p) body.hidden = !!p.hidden
-    if ('order' in p) body.order = p.order
-    await post(`/api/chanprefs/${ID(id)}`, body)
-    bump(['chanPrefs', 'channels'])
-  }
   async moveInOrder (ids: string[], id: string, dir: -1 | 1) {
     await post('/api/chanprefs/move', { ids, id, dir })
     bump(['chanPrefs', 'channels'])
@@ -336,24 +395,24 @@ export class Backend {
   }
   async deleteProgress (ids: string[]) { await post('/api/progress/delete', { ids }); bump(['progress']) }
   /** Says of these that they were seen to the end, or not at all */
-  async markWatched (kind: 'movie' | 'episode', ids: string[], watched: boolean) {
+  async markWatched (kind: Progress['kind'], ids: string[], watched: boolean) {
     await post('/api/progress/mark', { kind, ids, watched })
     bump(['progress'])
   }
-  /** "Continue watching": unfinished movies, and for series the episode in progress or the next one */
   /** Home's own rows for this profile, from what it watched */
   forYou () {
     return get<{
       key: string, name: string, kind: 'movie' | 'series', items: (Movie | Series)[]
     }[]>('/api/home/for-you')
   }
-  continueItems (kinds: ('movie' | 'episode')[] = ['movie', 'episode'], limit = 24) {
+  /** "Continue watching": unfinished movies and recordings, and for series the episode in progress or the next one */
+  continueItems (kinds: Progress['kind'][] = ['movie', 'episode', 'recording'], limit = 24) {
     return get<ContinueItem[]>(`/api/continue?${q({ kinds: kinds.join(','), limit })}`)
   }
   async hideContinue (it: ContinueItem) {
     await post(
       '/api/continue/hide',
-      it.kind === 'movie' ? { kind: 'movie', id: it.movie.id } : { kind: 'episode', id: it.series.id }
+      { kind: it.kind, id: it.kind === 'movie' ? it.movie.id : it.kind === 'episode' ? it.series.id : it.recording.id }
     )
     bump(['progress'])
   }
@@ -441,7 +500,8 @@ export class Backend {
           ? `Reminder set for ${new Date(p.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
           : `Will record ${p.title}. The server records it even with this app closed.`
       )
-    }
+    // (or "Reminder set" stayed on the screen for one that had just been taken off)
+    } else toast(kind === 'remind' ? 'Reminder taken off.' : `${p.title} will not be recorded.`)
     return r.on
   }
   /** `showing`: it makes way for something else; a series rule may record it when it is on again */
@@ -487,10 +547,15 @@ export class Backend {
 
   async backup () { return new Blob([JSON.stringify(await get('/api/backup'), null, 2)], { type: 'application/json' }) }
   async restore (data: unknown) {
-    const r = await post<{ sources: number }>('/api/restore', data)
+    const r = await post<{
+      sources: number, libraries?: { back: number, foldersMissing: number }
+    }>('/api/restore', data)
     bump(['favorites', 'progress', 'chanPrefs', 'channels', 'sources'])
-    return r.sources
-      ? `Restored ${r.sources} sources. Loading them now…`
-      : 'Restored your favourites, positions and settings.'
+    const missing = r.libraries?.foldersMissing ?? 0
+    return (r.sources
+      ? `Restored ${r.sources} source${r.sources === 1 ? '' : 's'}. Loading ${r.sources === 1 ? 'it' : 'them'} now…`
+      : 'Restored your favourites, positions and settings.')
+      + (missing ? ` ${missing} library folder${missing === 1 ? ' isn’t' : 's aren’t'} on this computer and `
+        + `${missing === 1 ? 'was' : 'were'} left out: see Settings → Media library.` : '')
   }
 }

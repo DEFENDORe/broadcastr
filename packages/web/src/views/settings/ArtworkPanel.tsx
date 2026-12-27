@@ -65,8 +65,9 @@ function TmdbKeyEditor () {
   const commit = async () => {
     if (key === null || key.trim() === s.tmdbKey) return
     // (without one of their own, the one broadcastr came with is used again, if TMDB was on)
-    await save({ tmdbKey: key.trim(), ...(key.trim() ? { tmdbEnabled: true } : {}) })
-    await backend.clearTmdbCache()
+    if (!await save({ tmdbKey: key.trim(), ...(key.trim() ? { tmdbEnabled: true } : {}) })) { setKey(null); return }
+    // (what it answered before is only thrown away to look again sooner)
+    await backend.clearTmdbCache().catch(() => undefined)
     toast(key.trim() ? 'TMDB key saved.' : s.tmdbIncluded ? 'Using the key broadcastr came with.' : 'TMDB key removed.')
   }
   const works = !!s.tmdbKey || s.tmdbIncluded

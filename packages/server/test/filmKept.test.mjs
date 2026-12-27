@@ -154,6 +154,24 @@ test('ffmpeg is given what is kept, and nothing else', async () => {
   assert.equal(await m.keptAddress('http://127.0.0.1:1/another.mp4'), undefined)
 })
 
+test('…and no more of it from any place on than was asked for', async () => {
+  const address = await m.keptAddress(film, 0.01)
+  const r = await fetch(address, { headers: { range: 'bytes=0-' } })
+  let got = 0
+  await assert.rejects(async () => { for await (const d of r.body) got += d.length }, 'broken off, not ended')
+  // (all that is kept there, which is less than the least that is given)
+  assert.ok(got <= 32 * MB, `${got / MB} MB`)
+  const whole = `http://127.0.0.1:1/whole.mp4`
+  for (let at = 0; at < 50 * MB; at += MB) m.keepRead(whole, FILM.length, at, FILM.subarray(at, at + MB))
+  while (!(await m.readKept(whole, FILM.length, 49 * MB, 1))) await sleep(10)
+  const some = await fetch(await m.keptAddress(whole, 0.4), { headers: { range: `bytes=${2 * MB}-` } })
+  got = 0
+  await assert.rejects(async () => { for await (const d of some.body) got += d.length })
+  assert.ok(got > 38 * MB && got <= 40 * MB, `${got / MB} MB`)
+  assert.equal((await fetch(some.url, { headers: { range: `bytes=${42 * MB}-` } })).status, 404, 'and that was all')
+  m.forgetKept(whole)
+})
+
 test('which parts have played is kept with the film, for whoever looks for a place in it later', () => {
   assert.deepEqual(m.seenOf(film), [])
   m.noteSeen(film, [[0, 31.4], [600, 640]])

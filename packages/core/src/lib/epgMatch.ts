@@ -9,7 +9,7 @@
 //   "#wcbs"         a US station's call sign, however much city and network is written around it
 
 /** Goes up when guides have to be read again for a change here to show (what is kept of one depends on it) */
-export const MATCHING = 4
+export const MATCHING = 5
 
 const QUALITY =
   /\b(uhd|fhd|hd|sd|4k|8k|hevc|h\.?265|h\.?264|hdr|50fps|60fps|1080p?|720p?|2160p?|backup|vip|raw|multi(?:-?audio)?)\b/g
@@ -32,7 +32,8 @@ function words (raw: string): string {
   s = s.replace(QUALITY, ' ')
   s = s.normalize('NFKD').replace(/[̀-ͯ]/g, '')
   s = s.replace(/&/g, ' and ').replace(/\+/g, ' plus ').replace(/['’`]/g, '')
-  return s.replace(/[^a-z0-9]+/g, ' ').trim()
+  // (letters of every script: with only ours left, "Россия 1" and "ΕΡΤ 1" were both "1", and had one guide)
+  return s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }
 
 const joined = (s: string) => s.replace(/ /g, '')
@@ -50,8 +51,21 @@ function looseName (raw: string): string | undefined {
 const CALL = /(?:^|[^A-Za-z])(?!WEST)([WK][A-Z]{3})(?:-?DT?([2-9]))?(?![A-Za-z])/
 const NETWORK = /\b(ABC|CBS|NBC|FOX|CW|PBS|ION|MY ?TV|MYNETWORK|TELEMUNDO|UNIVISION|UNIMAS)\b/i
 
-/** Everything a playlist channel can be found by, the surest first */
-export function channelNames (name: string): string[] {
+const namesOf = new Map<string, readonly string[]>()
+/**
+ * Everything a playlist channel can be found by, the surest first. Kept: channels are looked up again whenever a
+ * guide or a list was read, by the names they had before, and taking those apart was most of the time.
+ */
+export function channelNames (name: string): readonly string[] {
+  let names = namesOf.get(name)
+  if (!names) {
+    if (namesOf.size > 200_000) namesOf.clear()
+    namesOf.set(name, names = namesIn(name))
+  }
+  return names
+}
+
+function namesIn (name: string): string[] {
   const out: string[] = []
   const exact = normalizeName(name)
   if (exact) out.push(exact)

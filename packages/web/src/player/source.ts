@@ -37,6 +37,8 @@ export interface ByteSource extends EventEmitter {
   readonly live: boolean
   /** A recording that is still being made: more comes at the end */
   readonly growing?: boolean
+  /** False: a channel that has sent nothing yet, so `timeAt` only guesses */
+  readonly timed?: boolean
   /** First readable offset (older data was trimmed) */
   readonly start: number
   /** Bytes available so far */

@@ -7,15 +7,18 @@ import { useMemo, useState, useDeferredValue } from 'react'
 import { groupsFor, search, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useSticky } from '../lib/hooks'
 import { GroupPanel } from '../ui/GroupPanel'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { SearchField } from '../ui/SearchField'
 import { DockHero } from '../ui/DockHero'
 import { ContinueGrid } from '../ui/ContinueRow'
+import { nameOf } from '../data/continuing'
 import { TitleGrid, LayoutSwitch, type Layout } from './vod/TitleGrid'
 import { backend } from '../backend'
 import { useStore } from '../lib/store'
 import { goBack, openShelf, useNav } from '../app/nav'
 import type { ContinueItem } from '@broadcastr/core/prefs'
+import type { Movie, Series } from '@broadcastr/core/types'
 import { useApp, useSettings } from '../app/state'
 import { Discover } from './vod/Discover'
 import { matchStore } from './vod/MatchDialog'
@@ -39,7 +42,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const version = useDataVersion(
     kind === 'movie' ? 'movies' : 'series', 'groups', 'sources', 'favorites', 'mygroups', 'picks'
   )
-  const [categories, categoriesComing] = useAsync(() => groupsFor(kind), [version], [])
+  const [categories, categoriesComing, categoriesFailed] = useAsync(() => groupsFor(kind), [version], [])
   // What you were in the middle of is a category of its own, first in the list, while there is any
   const progress = useDataVersion('progress', 'movies', 'series')
   const [unfinished] = useAsync(
@@ -49,6 +52,8 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   )
   // Discover: the rows (null while they are on their way; none where TMDB is off or the profile does without)
   const tmdb = useApp((s) => s.tmdb)
+  // A kids profile that sees no titles without a rating: most have none yet, which an empty page has to say
+  const unrated = useApp((s) => !!s.user?.kids && !!s.user.maxRating && !s.user.allowUnrated)
   const wanted = useSettings((s) => s.showPicks) !== false
   const offered = tmdb && wanted
   const rowsVersion = useDataVersion(
@@ -92,8 +97,8 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const [find, setFind] = useSticky(`${kind}.find`, '')
   const asked = useDeferredValue(find).trim()
   const finding = discovering && asked.length >= 2
-  const [found, looking] = useAsync(
-    () => (finding ? search(asked).catch(() => null) : Promise.resolve(null)),
+  const [found, looking, findFailed] = useAsync(
+    () => (finding ? search(asked) : Promise.resolve(null)),
     [finding, asked, version],
     null
   )
@@ -106,14 +111,17 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   }
   // Your own titles' matches (title and poster) refresh the list too, in place
   const libArt = useDataVersion('matches')
-  const [items, loading] = useAsync(
+  const [{ of: listed, items }, loading, itemsFailed] = useAsync(
     // (plots are only sent for the layout that shows them)
-    () => activeKey && !continuing && !discovering
-      ? vodFor(kind, activeKey, sort, layout === 'list')
-      : Promise.resolve([]),
+    async () => ({
+      of: activeKey,
+      items: activeKey && !continuing && !discovering ? await vodFor(kind, activeKey, sort, layout === 'list') : [],
+    }),
     [activeKey, sort, version, libArt, kind, layout === 'list'],
-    []
+    { of: null as string | null, items: [] as (Movie | Series)[] }
   )
+  // (what is here of this category already stays when it can't be had again; another category's doesn't)
+  const failed = categories.length || browsing ? (listed === activeKey ? null : itemsFailed) : categoriesFailed
   // (the categories themselves may still be on their way: until they are here nothing is known to be missing)
   const coming = loading || (categoriesComing && !categories.length)
   const shown = useMemo(() => {
@@ -122,7 +130,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   }, [items, deferredFilter])
   const resume = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase()
-    const name = (it: ContinueItem) => (it.kind === 'movie' ? it.movie : it.series).name.toLowerCase()
+    const name = (it: ContinueItem) => nameOf(it).toLowerCase()
     return q ? unfinished.filter((it) => name(it).includes(q)) : unfinished
   }, [unfinished, deferredFilter])
   const page = kind === 'movie' ? 'Movies' : 'Series'
@@ -139,6 +147,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
           open={groupsOpen}
           onClose={() => setGroupsOpen(false)}
           loading={categoriesComing && !categories.length}
+          failed={!!categoriesFailed}
           onSelect={choose}
         />
       )}
@@ -159,7 +168,9 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
           )}
           <h2 className="toolbar-title">
             {groupName}
-            {!discovering && <span className="muted"> {(continuing ? resume : shown).length.toLocaleString()}</span>}
+            {!discovering && !failed && (
+              <span className="muted"> {(continuing ? resume : shown).length.toLocaleString()}</span>
+            )}
           </h2>
           <span className="grow" />
           {!discovering && <SearchField
@@ -201,18 +212,22 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
         {finding
           ? (
             <>
-              {found?.meant && !looking && (
+              {found?.meant && !looking && !findFailed && (
                 <p className="muted pad meant">Nothing is called “{asked}”. Showing <b>{found.meant}</b>.</p>
               )}
-              <TitleGrid
-                layout={layout}
-                items={hits}
-                listKey={`find|${asked}`}
-                category={page}
-                kind={kind}
-                loading={looking && !hits.length}
-                empty={looking ? '' : `No ${page.toLowerCase()} called “${asked}”.`}
-              />
+              {findFailed
+                ? <Failed failed={findFailed} says="The search didn’t work." />
+                : (
+                  <TitleGrid
+                    layout={layout}
+                    items={hits}
+                    listKey={`find|${asked}`}
+                    category={page}
+                    kind={kind}
+                    loading={looking && !hits.length}
+                    empty={looking ? '' : `No ${page.toLowerCase()} called “${asked}”.`}
+                  />
+                )}
             </>
           )
           : discovering
@@ -224,6 +239,8 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
           )
           : continuing
           ? <ContinueGrid items={resume} group={'continue-' + kind} empty="Nothing here matches that filter." />
+          : failed
+          ? <Failed failed={failed} what={groups.length ? 'This category' : 'The categories'} />
           : (
             <TitleGrid
               layout={layout}
@@ -233,6 +250,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
               kind={kind}
               loading={coming}
               empty={coming ? ''
+                : groups.length && unrated ? NOT_RATED
                 : groups.length ? 'Nothing in this category.'
                 : `No ${kind === 'movie' ? 'movies' : 'series'} yet. Add a source in Settings.`}
             />
@@ -241,6 +259,9 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     </div>
   )
 }
+
+const NOT_RATED = 'Nothing here is rated for this profile yet. Titles without an age rating are hidden. '
+  + 'A grown-up can allow them in Settings → Profiles.'
 
 type Mode = 'browse' | 'groups'
 

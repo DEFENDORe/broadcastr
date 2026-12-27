@@ -47,7 +47,7 @@ function server () {
     // (a provider that allows one stream)
     limiter: new ConnectionLimiter(() => [1]),
     onSettings () {}, events: { send () {} }, log () {}, blockFor () {},
-    source: () => ({ type: 'm3u', id: 's' }),
+    source: () => ({ type: 'm3u', id: 's' }), auth: { user () {} },
   }
   return { app, tuners: new Tuners(app) }
 }

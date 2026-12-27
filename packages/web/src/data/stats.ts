@@ -1,6 +1,7 @@
 // Watch history & analytics. Each viewing is a "play" row with the seconds actually watched
 // (paused / buffering time doesn't count). Kept per profile on the server.
 
+import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { Channel, Movie, Series, Episode, Play } from '@broadcastr/core/types'
 import { backend } from '../backend'
@@ -58,7 +59,7 @@ export function targetOf (item:
         itemId: item.episode.id,
         groupId: item.series.id,
         title: displayTitle(item.series.name),
-        sub: `S${item.episode.season}E${item.episode.episode} · ${item.episode.title}`,
+        sub: `${episodeLabel(item.episode)} · ${item.episode.title}`,
         image: item.series.poster,
       }
     case 'recording':

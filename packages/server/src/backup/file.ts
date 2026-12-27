@@ -23,7 +23,7 @@ export type BackupKind = 'nightly' | 'manual' | 'update' | 'restore'
 export interface BackupFile { name: string, serverId: string, made: number, kind: BackupKind, size: number }
 
 /** Fetched again by itself */
-const LEFT_OUT = new Set(['programmes', 'epg_channels', 'tmdb', 'probes'])
+const LEFT_OUT = new Set(['programmes', 'epg_channels', 'tmdb', 'probes', 'sign_ins'])
 
 const NAME =
   /^broadcastr-([a-z0-9]{1,16})-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)-(nightly|manual|update|restore)\.db\.gz$/
@@ -226,9 +226,11 @@ export function applyBackup (db: Db, backup: string, fresh: boolean, recordingsD
       const theirs = new Set(tables(raw, 'bak'))
       for (const t of tables(raw)) {
         if (LEFT_OUT.has(t) || !theirs.has(t) || (t === 'sessions' && !fresh)) continue
-        const cols = (raw.prepare(
-          `PRAGMA main.table_info(${quoted(t)})`
-        ).all() as { name: string }[]).map((c) => quoted(c.name)).join(', ')
+        // (those both have: a version that is gone back to doesn't know what a later one added, nor a backup from it)
+        const has = (db: string) =>
+          (raw.prepare(`PRAGMA ${db}.table_info(${quoted(t)})`).all() as { name: string }[]).map((c) => c.name)
+        const known = new Set(has('bak'))
+        const cols = has('main').filter((c) => known.has(c)).map(quoted).join(', ')
         raw.exec(`DELETE FROM main.${quoted(t)}`)
         raw.exec(`INSERT INTO main.${quoted(t)} (${cols}) SELECT ${cols} FROM bak.${quoted(t)}`)
       }

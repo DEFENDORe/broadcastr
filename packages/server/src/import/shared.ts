@@ -5,6 +5,7 @@ import { UNCATEGORIZED, type Source, type EpgSource, type ItemKind, type Catalog
 import { keepGroup, analyzeGroup, keepTitle, type FilterPrefs } from '@broadcastr/core/lib/contentFilter'
 import { CHANNEL_COLS, MOVIE_COLS, SERIES_COLS, EPISODE_COLS } from '../db/rows'
 import type { Db } from '../db/sqlite'
+import { letOthers } from '../db/turns'
 
 export interface Reporter {
   progress: (p: { phase: string, percent?: number, detail?: string }) => void
@@ -19,7 +20,25 @@ export interface EpgReporter {
   patchEpg: (patch: Partial<EpgSource>) => void
 }
 
-export const BATCH = 5000
+export const BATCH = 2000
+/** How long an import has the database to itself at a time (ms): whatever the server writes meanwhile waits */
+export const A_TURN = 50
+/** But no fewer rows than these: on a slow computer the turns themselves would be most of the work */
+export const A_FEW = 64
+
+/**
+ * Does something with each of `rows`, as many in a transaction as fit in a turn, however slow the disk is, and lets
+ * others write in between. `after`: what to do after each.
+ */
+export async function inTurns<T> (db: Db, rows: T[], each: (row: T) => void, after: () => unknown = letOthers) {
+  for (let i = 0; i < rows.length;) {
+    db.tx(() => {
+      const until = performance.now() + A_TURN
+      do each(rows[i++]); while (i < rows.length && (i % A_FEW || performance.now() < until))
+    })
+    await after()
+  }
+}
 const ph = (cols: string) => cols.split(',').map(() => '?').join(', ')
 
 export function upserts (db: Db) {
@@ -62,12 +81,20 @@ export class GroupCollector {
       'SELECT id, name, count, sort FROM groups WHERE source_id = ? AND kind = ?', this.sourceId, kind
     )) this.groups.set(g.id, { id: g.id, kind, name: g.name, count: g.count, order: g.sort })
   }
+  /**
+   * Before the end only where there is more than was known: a group that is read again has as many as the last time
+   * until all are counted. Set to what was counted so far, most had nothing in them for a while and left the list,
+   * the one somebody was looking at too.
+   */
   flush (db: Db, final = false) {
-    const st = upserts(db).group
+    const st = final ? upserts(db).group : db.raw.prepare(
+      `INSERT INTO groups (id, source_id, kind, name, count, sort) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET count = MAX(count, excluded.count), sort = excluded.sort`
+    )
     db.tx(() => {
       if (final) db.run('DELETE FROM groups WHERE source_id = ?', this.sourceId)
       for (const g of this.groups.values()) {
-        if (!final || g.count > 0) st.run(g.id, this.sourceId, g.kind, g.name, g.count, g.order)
+        if (g.count > 0) st.run(g.id, this.sourceId, g.kind, g.name, g.count, g.order)
       }
     })
   }
@@ -118,7 +145,7 @@ export const hasAny = (db: Db, table: 'channels' | 'movies' | 'series', sourceId
   !!db.get(`SELECT 1 FROM ${table} WHERE source_id = ? LIMIT 1`, sourceId)
 
 /** Removes rows of a source that weren't seen in this import. */
-export function prune (
+export async function prune (
   db: Db,
   table: 'channels' | 'movies' | 'series',
   sourceId: string,
@@ -130,7 +157,5 @@ export function prune (
   if (!ids.length) return
   const del = db.raw.prepare(`DELETE FROM ${table} WHERE id = ?`)
   const delEps = table === 'series' ? db.raw.prepare('DELETE FROM episodes WHERE series_key = ?') : null
-  for (let i = 0; i < ids.length; i += BATCH) {
-    db.tx(() => { for (const id of ids.slice(i, i + BATCH)) { del.run(id); delEps?.run(id) } })
-  }
+  await inTurns(db, ids, (id) => { del.run(id); delEps?.run(id) })
 }

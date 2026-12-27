@@ -39,6 +39,7 @@
 import { toast } from '../app/state'
 import { inFront, justReturned, listening, onShellMessage, shell } from '../shell/shell'
 import { useEffect, useRef } from 'react'
+import { createStore, useStore } from '../lib/store'
 import { usingController } from './mode'
 import { installRemote } from './remote'
 import { onDistantKey } from './distant'
@@ -119,6 +120,9 @@ const overPicture = () => !!document.querySelector('.chp')
 
 // ---- LB / RB on a page that has something to step through (groups, categories, sections, tabs)
 const steppers: ((by: -1 | 1) => void)[] = []
+const stepping = createStore({ any: false })
+/** Whether they step anything right now (Movies browsed as rows has no list of categories), for the hints */
+export const useSteps = () => useStore(stepping, (s) => s.any)
 /** While the component is on screen, LB / RB in the TV layout step its list: the previous or next group, say */
 export function useShoulders (step: (by: -1 | 1) => void) {
   const latest = useRef(step)
@@ -126,7 +130,8 @@ export function useShoulders (step: (by: -1 | 1) => void) {
   useEffect(() => {
     const fn = (by: -1 | 1) => latest.current(by)
     steppers.push(fn)
-    return () => { steppers.splice(steppers.indexOf(fn), 1) }
+    stepping.set({ any: true })
+    return () => { steppers.splice(steppers.indexOf(fn), 1); stepping.set({ any: steppers.length > 0 }) }
   }, [])
 }
 

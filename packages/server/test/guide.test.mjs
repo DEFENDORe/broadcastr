@@ -432,8 +432,8 @@ test('sport on now, and the guide reads its indexes, not the whole programmes ta
   const plan = (sql, ...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map((r) => r.detail).join('; ')
   const now = Date.now()
   assert.match(
-    plan("SELECT DISTINCT epg_key FROM programmes WHERE start <= ? AND stop > ? AND (genre = 'sports')", now, now),
-    /COVERING INDEX programmes_sports/
+    plan('SELECT DISTINCT epg_key, genre FROM programmes WHERE start <= ? AND stop > ? AND genre IS NOT NULL', now, now),
+    /COVERING INDEX programmes_kinds/
   )
   assert.match(
     plan('SELECT title FROM programmes WHERE epg_key = ? AND stop > ? ORDER BY start LIMIT 4', 'x', now),

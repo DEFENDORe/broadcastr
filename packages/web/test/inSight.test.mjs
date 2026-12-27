@@ -16,10 +16,11 @@ const { fitTexts } = await import('data:text/javascript,' + encodeURIComponent(b
 /** A programme's box, as far as fitTexts looks at it; `set` counts how often its text was given a width */
 function box (left, width) {
   let seen = ''
-  const it = { set: 0, seen: () => seen }
+  const it = { set: 0, sliver: false, seen: () => seen }
   it.style = { left: left + 'px', width: width + 'px' }
   it.firstElementChild = {
     style: { getPropertyValue: () => seen, setProperty: (_, v) => { seen = v; it.set++ } },
+    toggleAttribute: (_, on) => { it.sliver = on },
   }
   return it
 }
@@ -42,4 +43,12 @@ test('nothing is touched when nothing changed', () => {
   const it = box(1000, 560)
   for (let i = 0; i < 3; i++) fitTexts([it], 1200)
   assert.equal(it.set, 1)
+})
+
+test('what is left of a programme says nothing where there is no room for a letter', () => {
+  const it = box(1000, 560)
+  for (const [edge, sliver] of [[1200, false], [1540, true], [1520, false], [1000, false]]) {
+    fitTexts([it], edge)
+    assert.equal(it.sliver, sliver, `at ${edge}`)
+  }
 })

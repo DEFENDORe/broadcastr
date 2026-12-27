@@ -12,4 +12,4 @@ Fixes go into the latest release. Please check that a problem still happens ther
 
 ## How broadcastr is meant to be run
 
-broadcastr is designed for a home network. It does not provide HTTPS itself: to reach it from outside your home, use a VPN or a reverse proxy with HTTPS. See [docs/administration.md](docs/administration.md#security) for what it protects and how.
+broadcastr is designed for a home network, where it is reached over plain HTTP. Don't forward its port (7700) to the internet. To reach it from outside your home, turn on **Settings → Remote access**, which answers over HTTPS on a port of its own, or use a VPN or a reverse proxy with HTTPS: see [docs/remote-access.md](docs/remote-access.md). [docs/administration.md](docs/administration.md#security) says what it protects and how.

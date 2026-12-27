@@ -223,7 +223,9 @@ test('what a backup that was cut short left behind is gone when the server start
   mkdirSync(shared)
   const half = `broadcastr-${serverId}-20260101T040000-nightly.db.gz.part`
   const theirs = 'broadcastr-another1-20260101T040000-nightly.db.gz.part'
-  const left = () => [tmp, backups, shared].map((d) => readdirSync(d).filter((f) => !f.endsWith('.gz')).sort())
+  // (a running server has a folder there for an iPhone's films, which goes when it stops)
+  const left = () => [tmp, backups, shared].map((d) =>
+    readdirSync(d).filter((f) => !f.endsWith('.gz') && f !== 'hls').sort())
   await stop()
   for (const f of ['backup-4711-1767240000000.db', 'backup-4711-1767240000000.db-journal', 'restore-check.db']) {
     writeFileSync(join(tmp, f), 'a copy of the database')
@@ -290,7 +292,7 @@ test('a database or a backup from before the first release is turned down, and l
 /** What the first release kept for each profile, and what has come since: taken out, and put back as it was */
 const SINCE = [
   'chan_looks', 'epg_shifts', 'list_order', 'guide_channels', 'guide_order', 'guide_groups', 'guide_group_items',
-  'guide_hidden_groups',
+  'guide_hidden_groups', 'sign_ins', 'library_names',
 ]
 const FIRST_RELEASE = `
   CREATE TABLE chan_prefs (

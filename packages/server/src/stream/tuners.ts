@@ -1,6 +1,7 @@
 // Keeps one Tuner per channel (and quality profile), shares it between everyone watching or
 // recording, and makes room under the provider's connection limit.
 
+import { randomBytes } from 'node:crypto'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Channel, TunerInfo } from '@broadcastr/core/types'
@@ -53,7 +54,8 @@ export class Tuners {
   private byId = new Map<string, Tuner>()
   private opening = new Map<string, Opening>()
   private slots = new Map<string, Slot>()
-  private seq = 0
+  /** Conversions that were let in and whose ffmpeg doesn't run yet: it waits for the channel, and what is in it */
+  private starting = new Set<string>()
 
   constructor (private app: App) {
     // (a server before this one may have been killed, or lost its power)
@@ -126,20 +128,28 @@ export class Tuners {
 
   private async create (ch: Channel, profile: string, opts: OpenOptions): Promise<Tuner> {
     const s = this.app.settings
-    const id = 't' + (++this.seq).toString(36) + Date.now().toString(36).slice(-4)
+    // (not to be guessed: whoever knows it can watch, and the lock on the channel was asked for when it was opened)
+    const id = 't' + randomBytes(9).toString('base64url')
     const label = `${ch.name}${profile !== 'original' ? ' (' + profile + ')' : ''}`
     let input: Input
     let slot: Slot | null = null
     if (profile !== 'original') {
       const max = s.maxTranscodes
-      if (!await this.roomToConvert()) {
+      if (!await this.roomToConvert(id)) {
         throw new HttpError(
           503,
           `The server is already transcoding ${max} stream${max > 1 ? 's' : ''} (the limit in Settings). Watch in original quality, or stop another stream.`
         )
       }
-      const parent = await this.open(ch, 'original', opts)
-      input = new DerivedInput(parent, profile, () => this.app.settings, label, (text) => this.app.log('warn', text))
+      let parent: Tuner
+      try {
+        parent = await this.open(ch, 'original', opts)
+        if (opts.signal?.aborted) throw new DOMException('No longer wanted', 'AbortError')
+      } catch (e) { this.starting.delete(id); throw e }
+      input = new DerivedInput(
+        parent, profile, () => this.app.settings, label,
+        (text) => this.app.log('warn', text), () => this.starting.delete(id)
+      )
     } else {
       const src = this.app.source(ch.sourceId)
       const address = liveUrl(ch, src)
@@ -171,7 +181,7 @@ export class Tuners {
     const minutes = profile === 'original' ? s.timeshiftMinutes : Math.min(30, s.timeshiftMinutes)
     // Until the tuner is registered below, the connection is ours to give back
     let failedEarly = false
-    const release = () => { slot?.release(); slot = null }
+    const release = () => { slot?.release(); slot = null; this.starting.delete(id) }
     const options: TunerOptions = {
       id, channel: ch, sourceId: ch.sourceId, profile, input, label,
       bufferDir: this.app.paths.buffers,
@@ -209,6 +219,7 @@ export class Tuners {
           setTimeout(() => this.failed.delete(tt.id), 120_000).unref?.()
         }
         this.byId.delete(tt.id)
+        this.starting.delete(tt.id)
         if (this.byKey.get(tt.channel.id + '|' + tt.profile) === tt) this.byKey.delete(tt.channel.id + '|' + tt.profile)
         const sl = this.slots.get(tt.id)
         if (sl) { sl.release(); this.slots.delete(tt.id) }
@@ -247,11 +258,13 @@ export class Tuners {
   /**
    * May one more video be converted? When the limit is reached, what nobody watches any more ends: a quality
    * this player just left (it is kept for a moment, in case somebody comes back), a channel it passed. What a
-   * player lets go of at the same time as it asks for something else is given a moment to say so.
+   * player lets go of at the same time as it asks for something else is given a moment to say so. `forTuner`: a
+   * channel's, whose ffmpeg may only start seconds from now. It is counted from this very moment, or whoever asks
+   * meanwhile would be let in as well.
    */
-  async roomToConvert (): Promise<boolean> {
+  async roomToConvert (forTuner?: string): Promise<boolean> {
     const max = this.app.settings.maxTranscodes
-    const full = () => max > 0 && countRunning('transcode') >= max
+    const full = () => max > 0 && countRunning('transcode') + this.starting.size >= max
     for (let tries = 0; full(); tries++) {
       const unwatched = this.all().find((t) => t.profile !== 'original' && !t.closed && this.isLeft(t))
       if (unwatched) unwatched.close()
@@ -260,8 +273,11 @@ export class Tuners {
         await new Promise((r) => setTimeout(r, 50))
       }
     }
+    if (forTuner) this.starting.add(forTuner)
     return true
   }
+  /** One that was let in runs by now, or won't: it is counted by its ffmpeg, or not at all */
+  conversionBegan (id: string) { this.starting.delete(id) }
   /** Nobody is on this very tuner (others may be on the channel in another quality) */
   private isLeft (t: Tuner) { return t.viewerCount === 0 && t.recordings.size === 0 }
 
@@ -343,14 +359,16 @@ export class Tuners {
 
   /** Ends one thing that is only being watched, for a recording. The people watching are told why. */
   private takeOver (sourceId: string, title: string): boolean {
-    const why = `Your provider's stream was needed to record ${title}.`
+    // (a kids profile isn't told the name: it may be one for adults)
+    const why = (users: string[]) =>
+      `Your provider's stream was needed to record ${users.some((u) => this.app.auth.user(u)?.kids) ? 'a programme' : title}.`
     const t = this.onlyWatched(sourceId)
     if (t) {
       this.stoppedBy.set(t.id, 'A recording')
       setTimeout(() => this.stoppedBy.delete(t.id), 10 * 60_000).unref?.()
       for (const u of this.viewersOf(t)) {
         this.app.events.send(
-          { type: 'stopped', kind: 'live', tunerId: t.id, channelId: t.channel.id, by: 'A recording', why },
+          { type: 'stopped', kind: 'live', tunerId: t.id, channelId: t.channel.id, by: 'A recording', why: why([u]) },
           u
         )
       }
@@ -358,7 +376,7 @@ export class Tuners {
       return true
     }
     const film = this.films.watched(sourceId)
-    if (film) this.films.end(film, why)
+    if (film) this.films.end(film, why(film.users))
     return !!film
   }
 

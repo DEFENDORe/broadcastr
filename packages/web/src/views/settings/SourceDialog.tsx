@@ -16,6 +16,7 @@ import { backend } from '../../backend'
 import { AskedOffers, OffersPanel } from './ProviderOffers'
 import { LoginsEditor } from './LoginsEditor'
 import { CloseX } from '../../ui/CloseX'
+import { SecretInput } from '../../ui/SecretInput'
 
 export function SourceDialog ({ id }: { id?: string }) {
   const existing = useApp((s) => s.sources.find((x) => x.id === id))
@@ -31,6 +32,7 @@ export function SourceDialog ({ id }: { id?: string }) {
     })
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
   // The login "Test" was pressed for: what that provider offers is shown in place of what was known
   const [asked, setAsked] = useState<{ n: number, source: Source } | null>(null)
   const up = (patch: Partial<Source>) => setForm((f) => ({ ...f, ...patch }))
@@ -82,10 +84,16 @@ export function SourceDialog ({ id }: { id?: string }) {
         <h2>{existing ? 'Edit source' : 'Add a source'}</h2>
         {!existing && (
           <div className="seg wide">
-            <button type="button" className={form.type === 'xtream' ? 'on' : ''} onClick={() => up({ type: 'xtream' })}>
+            <button
+              type="button" aria-pressed={form.type === 'xtream'} className={form.type === 'xtream' ? 'on' : ''}
+              onClick={() => up({ type: 'xtream' })}
+            >
               Xtream Codes login
             </button>
-            <button type="button" className={form.type === 'm3u' ? 'on' : ''} onClick={() => up({ type: 'm3u' })}>
+            <button
+              type="button" aria-pressed={form.type === 'm3u'} className={form.type === 'm3u' ? 'on' : ''}
+              onClick={() => up({ type: 'm3u' })}
+            >
               M3U playlist
             </button>
           </div>
@@ -103,7 +111,6 @@ export function SourceDialog ({ id }: { id?: string }) {
                 onChange={(e) => up({ server: e.target.value })}
                 placeholder="http://example.com:8080"
                 autoComplete="off"
-                required
                 inputMode="url"
               />
             </label>
@@ -114,18 +121,12 @@ export function SourceDialog ({ id }: { id?: string }) {
                   value={form.username ?? ''}
                   onChange={(e) => up({ username: e.target.value })}
                   autoComplete="off"
-                  required
+                  autoCapitalize="none"
                 />
               </label>
               <label>
                 Password
-                <input
-                  value={form.password ?? ''}
-                  onChange={(e) => up({ password: e.target.value })}
-                  type="password"
-                  autoComplete="off"
-                  required
-                />
+                <SecretInput value={form.password ?? ''} onChange={(password) => up({ password })} />
               </label>
             </div>
             <label>Live stream format
@@ -177,8 +178,8 @@ export function SourceDialog ({ id }: { id?: string }) {
           </div>
         )}
         <p className="muted small">
-          TV guides are managed
-          under <b>TV guides</b> in Settings. The provider's own guide is added there automatically.
+          TV guides are under <b>IPTV Manager → Guides</b>. The provider's own guide is added there
+          automatically.
         </p>
         <OnOff
           label="Use this source"
@@ -192,7 +193,7 @@ export function SourceDialog ({ id }: { id?: string }) {
               type="button"
               className="btn danger"
               onClick={async () => {
-                if (await ask(`Remove "${existing.name}" and all its data?`, 'Remove it')) {
+                if (await ask(`Remove "${existing.name}" and all its data?`, 'Remove it', 'danger')) {
                   closeDialog()
                   await deleteSource(existing.id)
                 }
@@ -206,15 +207,17 @@ export function SourceDialog ({ id }: { id?: string }) {
             <button
               type="button"
               className="btn ghost"
+              disabled={testing}
               title="Check that the provider accepts this login (and each extra login) and see what it offers, without saving"
               onClick={async () => {
                 const source = { ...form, server: form.server ? normalizeServer(form.server) : undefined }
+                setTesting(true)
                 try {
                   toast(await backend.testSource(source))
                   if (source.type === 'xtream') setAsked((a) => ({ n: (a?.n ?? 0) + 1, source }))
-                } catch (err) { toast(errMsg(err), 'error') }
+                } catch (err) { toast(errMsg(err), 'error') } finally { setTesting(false) }
               }}
-            >Test</button>
+            >{testing ? 'Testing…' : 'Test'}</button>
           )}
           <span className="grow" />
           <button type="button" className="btn ghost" onClick={closeDialog}>Cancel</button>

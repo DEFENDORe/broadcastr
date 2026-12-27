@@ -85,7 +85,8 @@ export class Lineup {
         'INSERT OR REPLACE INTO guide_order (list, item_id, sort) VALUES (?, ?, ?)', list, id, k
       ))
     })
-    this.app.changed(list.startsWith('groups:') ? ['groups'] : ['chanPrefs', 'channels'])
+    // (lists that span groups are laid out by the order of the groups, and are kept under `chanPrefs`)
+    this.app.changed(list.startsWith('groups:') ? ['groups', 'chanPrefs'] : ['chanPrefs', 'channels'])
   }
 
   /** Which lists have an order of an admin's */

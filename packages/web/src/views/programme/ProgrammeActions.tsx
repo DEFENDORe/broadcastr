@@ -81,6 +81,16 @@ export function ProgrammeActions ({ ch, block, lineup, favIds }: {
           {state.remind ? 'Reminder set' : 'Remind me'}
         </Quiet>
       )}
+      {live && p && a.recordingHere && (
+        <Quiet
+          icon="record"
+          on
+          tip="The server is recording this. Go to Recordings to stop it, or to record for longer."
+          run={a.showRecording}
+        >
+          Recording
+        </Quiet>
+      )}
       {live && p && !a.recordingHere && (
         <Quiet
           icon="record"

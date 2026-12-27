@@ -46,12 +46,17 @@ export function Subtitles () {
       draw()
     }
     tracks.addEventListener('addtrack', watch)
-    tracks.addEventListener('removetrack', watch)
+    // (one that is gone isn't held on to: a converted film gets new ones with every skip)
+    const left = ({ track }: TrackEvent) => {
+      if (track) { track.removeEventListener('cuechange', draw); seen.delete(track) }
+      draw()
+    }
+    tracks.addEventListener('removetrack', left)
     tracks.addEventListener('change', watch)
     watch()
     return () => {
       tracks.removeEventListener('addtrack', watch)
-      tracks.removeEventListener('removetrack', watch)
+      tracks.removeEventListener('removetrack', left)
       tracks.removeEventListener('change', watch)
       for (const t of seen) t.removeEventListener('cuechange', draw)
     }

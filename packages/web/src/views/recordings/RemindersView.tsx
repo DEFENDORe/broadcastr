@@ -7,7 +7,7 @@ import { backend } from '../../backend'
 import type { Schedule } from '@broadcastr/core/types'
 import { player } from '../../player/controller'
 import { Icon } from '../../ui/Icon'
-import { toast } from '../../app/state'
+import { toast, useApp } from '../../app/state'
 import { bookRecording, clashText, covered, fixClash } from '../../app/clashes'
 import { navigate, recordingsTab } from '../../app/nav'
 import { errMsg, dayLabel, fmtTime, untilLabel, DAY, HOUR } from '@broadcastr/core/lib/util'
@@ -34,7 +34,7 @@ async function switchKind (s: Schedule) {
     toast(kind === 'record' ? `Will record ${s.title} instead.` : `Will remind you about ${s.title} instead.`)
   }
   if (kind === 'record') await bookRecording(s.channelId, s, swap)
-  else await swap()
+  else try { await swap() } catch (e) { toast(errMsg(e), 'error') }
 }
 
 async function watch (s: Schedule) {
@@ -45,7 +45,7 @@ async function watch (s: Schedule) {
 }
 
 /** Programmes that have been shown already, waiting to be saved from the provider's archive or being saved */
-function FromArchive ({ items, now }: { items: Schedule[], now: number }) {
+function FromArchive ({ items, now, mine }: { items: Schedule[], now: number, mine: (s: Schedule) => boolean }) {
   return (
     <section className="sched-day">
       <h3>From catch-up</h3>
@@ -81,9 +81,16 @@ function FromArchive ({ items, now }: { items: Schedule[], now: number }) {
                 {s.instead && <div className="muted small">{s.instead}</div>}
                 {!on && s.error && <div className="sched-clash small"><Icon name="info" size={14} />{s.error}</div>}
               </div>
-              <button className="ib" onClick={() => cancel(s)} aria-label={'Cancel ' + s.title} title="Don't save this">
-                <Icon name="close" />
-              </button>
+              {mine(s) && (
+                <button
+                  className="ib"
+                  onClick={() => cancel(s)}
+                  aria-label={'Cancel ' + s.title}
+                  title="Don't save this"
+                >
+                  <Icon name="close" />
+                </button>
+              )}
             </div>
           )
         })}
@@ -93,6 +100,9 @@ function FromArchive ({ items, now }: { items: Schedule[], now: number }) {
 }
 
 export function Upcoming () {
+  const me = useApp((s) => s.user)
+  // Recordings are for everybody to see, and to change for whoever set them up (or an admin)
+  const mine = (s: Schedule) => !s.userId || s.userId === me?.id || me?.role === 'admin'
   const version = useDataVersion('schedules')
   const now = useNow(30_000)
   // (how far along one from the archive is isn't sent around: it is asked for while there is one)
@@ -145,7 +155,7 @@ export function Upcoming () {
         </div>
       )}
 
-      {saving.length > 0 && <FromArchive items={saving} now={now} />}
+      {saving.length > 0 && <FromArchive items={saving} now={now} mine={mine} />}
 
       {days.map((d) => (
         <section key={d.label} className="sched-day">
@@ -188,7 +198,7 @@ export function Upcoming () {
                       Watch
                     </button>
                   )}
-                  {s.clash && (
+                  {s.clash && mine(s) && (
                     <button
                       title="Choose which one to record, or find another showing"
                       className={'btn' + (covered(s) ? ' ghost' : '')}
@@ -197,7 +207,7 @@ export function Upcoming () {
                       Choose…
                     </button>
                   )}
-                  {s.status === 'pending' && (
+                  {s.status === 'pending' && mine(s) && (
                     <button
                       className="btn ghost"
                       onClick={() => switchKind(s)}
@@ -209,14 +219,16 @@ export function Upcoming () {
                       {s.kind === 'remind' ? 'Record instead' : 'Remind instead'}
                     </button>
                   )}
-                  <button
-                    className="ib"
-                    onClick={() => cancel(s)}
-                    aria-label={'Cancel ' + s.title}
-                    title={s.kind === 'record' ? 'Cancel this recording' : 'Cancel this reminder'}
-                  >
-                    <Icon name="close" />
-                  </button>
+                  {mine(s) && (
+                    <button
+                      className="ib"
+                      onClick={() => cancel(s)}
+                      aria-label={'Cancel ' + s.title}
+                      title={s.kind === 'record' ? 'Cancel this recording' : 'Cancel this reminder'}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -228,13 +240,15 @@ export function Upcoming () {
         <section className="sched-day">
           <div className="section-head">
             <h3>Finished</h3>
-            <button
-              title="Clear this list of finished and missed items (recordings themselves are kept)"
-              className="btn ghost"
-              onClick={() => backend.clearFinishedSchedules()}
-            >
-              Clear
-            </button>
+            {past.some(mine) && (
+              <button
+                title="Clear this list of finished and missed items (recordings themselves are kept)"
+                className="btn ghost"
+                onClick={() => { backend.clearFinishedSchedules().catch((e) => toast(errMsg(e), 'error')) }}
+              >
+                Clear
+              </button>
+            )}
           </div>
           <div className="rec-list">
             {past.map((s) => (
@@ -255,9 +269,11 @@ export function Upcoming () {
                 {s.kind === 'record' && s.status === 'done' && (
                   <button className="btn ghost" onClick={() => recordingsTab.set('recorded')}>Open recordings</button>
                 )}
-                <button className="ib" onClick={() => cancel(s)} aria-label="Remove" title="Remove from this list">
-                  <Icon name="close" />
-                </button>
+                {mine(s) && (
+                  <button className="ib" onClick={() => cancel(s)} aria-label="Remove" title="Remove from this list">
+                    <Icon name="close" />
+                  </button>
+                )}
               </div>
             ))}
           </div>

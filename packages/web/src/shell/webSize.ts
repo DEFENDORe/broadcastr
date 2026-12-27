@@ -2,18 +2,24 @@
 // "Size on this screen" does. tv.html does the drawing (the app in a frame, enlarged), so a size that was chosen
 // means being shown by that page, and no size means not: this sends the browser from the one to the other. The
 // mouse layout is drawn there as the browser draws it; tv.html is told when the TV layout comes and goes.
+// With nothing chosen, a browser on a large screen whose TV layout was in use is drawn as a TV app is ('tv'): from
+// across the room the browser's own size can't be read. That begins with the next start, as it takes the page anew.
 // Kept on the device. A TV app has its own setting and is never sent anywhere.
 
 import { couchStore } from '../input/couch'
 import { tvScreen } from './shell'
 
-export type WebSize = 'smallest' | 'small' | 'auto' | 'large' | 'largest'
+export type WebSize = 'smallest' | 'small' | 'auto' | 'large' | 'largest' | 'tv'
 const KEY = 'bcr.web.size'
-const SIZES = ['smallest', 'small', 'large', 'largest']
+/** Set once the TV layout was used here on a large screen (index.html and tv.html ask for it too) */
+const COUCHED = 'bcr.web.couched'
+const SIZES = ['smallest', 'small', 'large', 'largest', 'tv']
 
 export function webSize (): WebSize {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(KEY) || '"auto"')
+    const stored = localStorage.getItem(KEY)
+    if (!stored && localStorage.getItem(COUCHED)) return 'tv'
+    const kept: unknown = JSON.parse(stored || '"auto"')
     return SIZES.includes(kept as string) ? kept as WebSize : 'auto'
   } catch { return 'auto' }
 }
@@ -48,7 +54,17 @@ export function chooseWebSize (size: WebSize) {
 /** Tells tv.html when the TV layout is on, from now on: only that is drawn the size that was chosen */
 export function followLayout () {
   const screen = tvScreen
-  if (!screen?.web) return
+  if (!screen?.web) {
+    if (!hasWebSize() || window.screen.width < 1900 || window.screen.height < 1000) return
+    const note = () => {
+      try {
+        if (couchStore.get().on && !localStorage.getItem(KEY)) localStorage.setItem(COUCHED, '1')
+      } catch { /* not kept: as the browser draws it */ }
+    }
+    note()
+    couchStore.subscribe(note)
+    return
+  }
   const say = () => {
     const on = couchStore.get().on
     if (screen.couch === on) return

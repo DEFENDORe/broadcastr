@@ -18,10 +18,11 @@ import { useAsync } from '../lib/hooks'
 import { userCountry } from '../lib/region'
 import { errMsg, uid } from '@broadcastr/core/lib/util'
 import { enterPage } from '../input/spatial'
-import { isCouch } from '../input/couch'
+import { isCouch, useCouch } from '../input/couch'
 import { Icon } from '../ui/Icon'
 import { OnYourPhone } from '../ui/OnYourPhone'
 import { QrCode } from '../ui/QrCode'
+import { SecretInput } from '../ui/SecretInput'
 import { FilterPrefsEditor } from './settings/FilterEditor'
 import { AskedOffers } from './settings/ProviderOffers'
 
@@ -149,6 +150,10 @@ function Choice ({ icon, label, hint, onClick, first }: {
   )
 }
 
+/** Nothing answers there: mostly the address was mistyped, and in it the number */
+const addressHint = (said: string) =>
+  /refused the connection\.$/.test(said) ? said + ' Check the address and the number after the colon.' : said
+
 interface DraftProps { draft: Source, onChange: (s: Source) => void }
 
 function Login ({ draft, onChange }: DraftProps) {
@@ -183,7 +188,7 @@ function Login ({ draft, onChange }: DraftProps) {
       await backend.testSource(ready)
       onChange({ ...ready, name: nameOf((xtream ? ready.server : ready.url)!) })
       firstRun.go('taste')
-    } catch (err) { setProblem(errMsg(err)) } finally { setBusy(false) }
+    } catch (err) { setProblem(addressHint(errMsg(err))) } finally { setBusy(false) }
   }
   return (
     <form onSubmit={submit} noValidate>
@@ -223,12 +228,7 @@ function Login ({ draft, onChange }: DraftProps) {
               </label>
               <label>
                 Password
-                <input
-                  value={draft.password ?? ''}
-                  onChange={(e) => up({ password: e.target.value })}
-                  type="password"
-                  autoComplete="off"
-                />
+                <SecretInput value={draft.password ?? ''} onChange={(password) => up({ password })} />
               </label>
             </div>
           </>
@@ -265,9 +265,10 @@ function Login ({ draft, onChange }: DraftProps) {
           </button>
         </p>
       )}
-      <div className="row first-run-end">
+      {/* (down from the boxes is always Continue, not whichever of the two is nearer) */}
+      <div className="row first-run-end" data-nav-group="first-run-end" data-nav-entry="always">
         <button type="button" className="btn ghost" data-nav-back onClick={() => firstRun.go('what')}>Back</button>
-        <button className="btn big" aria-disabled={busy}>{busy ? 'Checking…' : 'Continue'}</button>
+        <button className="btn big" aria-disabled={busy} data-nav-chosen>{busy ? 'Checking…' : 'Continue'}</button>
       </div>
     </form>
   )
@@ -285,6 +286,17 @@ function Taste ({ draft, onChange, problem }: DraftProps & { problem?: string })
     // told to this one, nobody saw it, only "Loading…" for a moment and the same step again
     try { await saveSource(draft, { refresh: true }) } catch (err) { firstRun.go('taste', errMsg(err)) }
   }
+  // On a TV at the top, where the highlight starts: at the end, the page opened there, and what it is about and
+  // what is picked already were out of sight
+  const couch = useCouch()
+  const end = (
+    <div className="row first-run-end stays">
+      <button className="btn ghost" data-nav-back onClick={() => firstRun.go('login')}>Back</button>
+      <button className="btn big" aria-disabled={busy} onClick={() => void load()} data-nav-default>
+        Load my channels
+      </button>
+    </div>
+  )
   return (
     <>
       <h1>What should it load?</h1>
@@ -292,6 +304,7 @@ function Taste ({ draft, onChange, problem }: DraftProps & { problem?: string })
         Providers often have thousands of channels in dozens of languages. Keep the ones you want: it loads
         faster and the lists stay short. You can change this later.
       </p>
+      {couch && end}
       <FilterPrefsEditor
         brief
         prefs={draft.filter ?? defaultPrefs()}
@@ -299,12 +312,7 @@ function Taste ({ draft, onChange, problem }: DraftProps & { problem?: string })
       />
       {draft.type === 'xtream' && <AskedOffers source={draft} />}
       {problem && <p className="error-text" role="alert">{problem}</p>}
-      <div className="row first-run-end">
-        <button className="btn ghost" data-nav-back onClick={() => firstRun.go('login')}>Back</button>
-        <button className="btn big" aria-disabled={busy} onClick={() => void load()} data-nav-default>
-          Load my channels
-        </button>
-      </div>
+      {!couch && end}
     </>
   )
 }

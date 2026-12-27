@@ -6,7 +6,8 @@ import { UNCATEGORIZED } from '@broadcastr/core/types'
 import {
   analyzeGroup, keepGroup, langName, regionName, COMMON_LANGS, COMMON_REGIONS, defaultPrefs, type FilterPrefs,
 } from '@broadcastr/core/lib/contentFilter'
-import { useApp } from '../../app/state'
+import { errMsg } from '@broadcastr/core/lib/util'
+import { toast, useApp } from '../../app/state'
 import { saveSource, runImport } from '../../app/actions'
 import { closeDialog } from '../../app/nav'
 import { OnOff } from './parts'
@@ -39,6 +40,34 @@ function Chips ({ all, selected, label, onChange }: {
         </button>
       )}
     </div>
+  )
+}
+
+/**
+ * Words separated by commas. The text stays as it is typed until the box is left: tidied with every key, a comma
+ * or a space was gone before the next letter came, and two words were one that is in no group's name.
+ */
+function Words ({ label, words, placeholder, onChange }: {
+  label: string
+  words: string[]
+  placeholder: string
+  onChange: (words: string[]) => void
+}) {
+  const [text, setText] = useState<string | null>(null)
+  return (
+    <label>
+      {label}
+      <input
+        value={text ?? words.join(', ')}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value)
+          onChange(e.target.value.split(',').map((w) => w.trim()).filter(Boolean))
+        }}
+        onBlur={() => setText(null)}
+      />
+    </label>
   )
 }
 
@@ -78,14 +107,14 @@ export function FilterPrefsEditor ({ prefs, onChange, brief }: {
           />
           <OnOff label="Keep adult groups" checked={prefs.adult} onChange={(v) => up({ adult: v })} />
           {!brief && <div className="two">
-            <label>
-              Always keep groups containing <input value={prefs.includeWords.join(', ')} placeholder="e.g. ppv, nhl"
-                onChange={(e) =>
-                  up({ includeWords: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) })} />
-              </label>
-            <label>Always hide groups containing <input value={prefs.excludeWords.join(', ')} placeholder="e.g. 4k, raw"
-              onChange={(e) => up({ excludeWords: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) })} />
-              </label>
+            <Words
+              label="Always keep groups containing" words={prefs.includeWords} placeholder="e.g. ppv, nhl"
+              onChange={(includeWords) => up({ includeWords })}
+            />
+            <Words
+              label="Always hide groups containing" words={prefs.excludeWords} placeholder="e.g. 4k, raw"
+              onChange={(excludeWords) => up({ excludeWords })}
+            />
           </div>}
         </>
       )}
@@ -98,6 +127,7 @@ export function FilterDialog ({ id }: { id: string }) {
   const source = useApp((s) => s.sources.find((x) => x.id === id))
   const [prefs, setPrefs] = useState<FilterPrefs>(() => source?.filter ?? { ...defaultPrefs(), enabled: false })
   const [q, setQ] = useState('')
+  const [busy, setBusy] = useState(false)
   const [show, setShow] = useState<'all' | 'kept' | 'hidden'>('all')
   const catalog = source?.catalog ?? []
 
@@ -139,7 +169,13 @@ export function FilterDialog ({ id }: { id: string }) {
 
   if (!source) return null
   const apply = async () => {
-    await saveSource({ ...source, filter: prefs })
+    if (busy) return
+    setBusy(true)
+    try { await saveSource({ ...source, filter: prefs }) } catch (e) {
+      toast(errMsg(e), 'error')
+      setBusy(false)
+      return
+    }
     closeDialog()
     if (source.type === 'xtream' || source.url) runImport(source.id)
   }
@@ -177,7 +213,10 @@ export function FilterDialog ({ id }: { id: string }) {
               />
               <div className="seg">
                 {(['all', 'kept', 'hidden'] as const).map((k) => (
-                  <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>
+                  <button
+                    key={k} aria-pressed={show === k} className={show === k ? 'on' : ''}
+                    onClick={() => setShow(k)}
+                  >
                     {k === 'all' ? 'All' : k === 'kept' ? 'Kept' : 'Hidden'}
                   </button>
                 ))}
@@ -230,7 +269,8 @@ export function FilterDialog ({ id }: { id: string }) {
           <button className="btn ghost" onClick={closeDialog}>Cancel</button>
           <button
             className="btn"
-            onClick={apply}
+            onClick={() => void apply()}
+            disabled={busy}
             title="Save the filter. The source is loaded again so hidden groups are left out; nothing is deleted at your provider."
           >
             {source.type === 'xtream' || source.url ? 'Save & reload' : 'Save'}

@@ -6,12 +6,11 @@ import { randomBytes, scrypt, timingSafeEqual, createHmac } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { User, Role } from '@broadcastr/core/types'
 import type { Db } from '../db/sqlite'
-import { HttpError, type Ctx } from './router'
+import { HttpError, partsOf, type Ctx } from './router'
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>
 
 const COOKIE = 'bcr_session'
-const OWNER_COOKIE = 'bcr_owner'
 const SESSION_DAYS = 120
 
 async function hashPassword (pw: string): Promise<string> {
@@ -29,6 +28,29 @@ async function checkPassword (pw: string, stored: string | null | undefined): Pr
   return got.length === want.length && timingSafeEqual(got, want)
 }
 
+/** The same words whichever limit it was: which one it was says something about the profile */
+export const TOO_MANY = 'Too many wrong passwords. Wait a few minutes and try again.'
+
+/**
+ * Passwords are looked at a few at a time: each keeps one of the threads busy that files are read on as well.
+ */
+class Turns {
+  private open = 0
+  private queue: (() => void)[] = []
+  constructor (private atOnce: number, private most: number) {}
+  async run<T> (fn: () => Promise<T>): Promise<T> {
+    if (this.open >= this.atOnce) {
+      if (this.queue.length >= this.most) throw new HttpError(429, TOO_MANY)
+      // (whoever is done hands its turn on, so `open` stays as it is)
+      await new Promise<void>((resolve) => this.queue.push(resolve))
+    } else this.open++
+    try { return await fn() } finally {
+      const next = this.queue.shift()
+      if (next) next(); else this.open--
+    }
+  }
+}
+
 /** Compares two secrets without giving away, by how long it takes, how much of a guess was right */
 function same (a: string, b: string) {
   const x = Buffer.from(a)
@@ -42,6 +64,13 @@ const linkSalt = (userId: string) => 'linkSalt:' + userId
 export const appPasswordKey = (userId: string) => 'apppw:' + userId
 
 const COLORS = ['#4f9cff', '#ff5c7a', '#2fbf71', '#f5a524', '#a970ff', '#18c1c1', '#ff8a3d', '#e5484d']
+
+/** What a page sends may be anything: a password that is a number can't be made into one */
+export function mustBeText (all: Record<string, unknown>) {
+  for (const [what, v] of Object.entries(all)) {
+    if (v !== undefined && v !== null && typeof v !== 'string') throw new HttpError(400, `The ${what} must be text.`)
+  }
+}
 
 function rowToUser (r: any): User {
   return {
@@ -62,7 +91,7 @@ export class Auth {
   /** HMAC key for stream tokens and signed proxy URLs (stable across restarts) */
   readonly secret: Buffer
 
-  constructor (private db: Db, private ownerToken?: string) {
+  constructor (private db: Db) {
     let s = db.kvGet<string>('secret')
     if (!s) { s = randomBytes(32).toString('base64'); db.kvSet('secret', s) }
     this.secret = Buffer.from(s, 'base64')
@@ -79,9 +108,14 @@ export class Auth {
 
   get hasUsers () { return !!this.db.get('SELECT 1 FROM users LIMIT 1') }
 
-  async createUser (name: string, role: Role, password?: string, kids = false): Promise<User> {
+  /** `first`: only as the first profile there is */
+  async createUser (name: string, role: Role, password?: string, kids = false, first = false): Promise<User> {
+    mustBeText({ name, password })
     name = name.trim()
     if (!name) throw new HttpError(400, 'A name is required.')
+    // (this takes a moment, in which somebody else may be asking for the same: so all that is looked up comes after)
+    const hash = password ? await hashPassword(password) : null
+    if (first && this.hasUsers) throw new HttpError(409, 'This server is already set up.')
     if (this.db.get('SELECT 1 FROM users WHERE name = ?', name)) {
       throw new HttpError(409, `There is already a profile called "${name}".`)
     }
@@ -90,7 +124,7 @@ export class Auth {
     this.db.run('INSERT INTO users (id, name, role, color, kids, pw_hash, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
       id, name, role, COLORS[count % COLORS.length], kids
         ? 1
-        : 0, password ? await hashPassword(password) : null, Date.now())
+        : 0, hash, Date.now())
     return this.user(id)!
   }
 
@@ -108,6 +142,8 @@ export class Auth {
     },
     keep?: string | null
   ) {
+    mustBeText({ name: patch.name, password: patch.password, color: patch.color, role: patch.role })
+    const hash = patch.password ? await hashPassword(patch.password) : null
     const u = this.user(id)
     if (!u) throw new HttpError(404, 'No such user')
     if (patch.role && patch.role !== 'admin' && u.role === 'admin' && this.adminCount() <= 1) {
@@ -136,7 +172,7 @@ export class Auth {
     if (patch.password !== undefined) {
       this.db.run(
         'UPDATE users SET pw_hash = ? WHERE id = ?',
-        patch.password ? await hashPassword(patch.password) : null,
+        hash,
         id
       )
       // Whoever knew the old one is out: other devices, and links handed to other players
@@ -154,24 +190,59 @@ export class Auth {
     return changed
   }
 
-  deleteUser (id: string) {
+  /**
+   * `heir`: whose the recordings and series rules of that profile are from now on, as the household may go on
+   * wanting them. Its reminders were for nobody else, and go.
+   */
+  deleteUser (id: string, heir: string) {
     const u = this.user(id)
     if (!u) return
     if (u.role === 'admin' && this.adminCount() <= 1) throw new HttpError(400, "The last admin can't be removed.")
-    this.db.run('DELETE FROM users WHERE id = ?', id)
+    this.db.tx(() => {
+      this.db.run(
+        `DELETE FROM schedules WHERE json_extract(data, '$.userId') = ? AND json_extract(data, '$.kind') = 'remind'`, id
+      )
+      for (const table of ['schedules', 'series_rules']) {
+        this.db.run(
+          `UPDATE ${table} SET data = json_set(data, '$.userId', ?) WHERE json_extract(data, '$.userId') = ?`, heir, id
+        )
+      }
+      for (const key of [appPasswordKey(id), linkSalt(id), 'notify:' + id]) {
+        this.db.run('DELETE FROM kv WHERE key = ?', key)
+      }
+      this.db.run('DELETE FROM users WHERE id = ?', id)
+    })
   }
 
   private adminCount () {
     return Number(this.db.get<{ c: number }>("SELECT COUNT(*) c FROM users WHERE role = 'admin'")?.c ?? 0)
   }
 
-  async login (userId: string, password: string | undefined, client: string): Promise<string> {
-    const r = this.db.get<{ pw_hash: string | null }>('SELECT pw_hash FROM users WHERE id = ?', userId)
-    if (!r) throw new HttpError(404, 'No such profile')
-    if (r.pw_hash && !(await checkPassword(password ?? '', r.pw_hash))) {
-      throw new HttpError(401, 'Wrong password.', 'bad_password')
-    }
-    return this.newSession(userId, client)
+  /**
+   * Strangers wait in a queue of their own: however many they are, whoever is at home, or in a browser that was
+   * signed in before, doesn't stand behind them.
+   */
+  private strangers = new Turns(1, 20)
+  private ours = new Turns(2, 50)
+  private nobody?: Promise<string>
+
+  /**
+   * Is it this profile's password? Without a profile, or for one that has none: no, and it takes as long to say so.
+   * `stranger`: somebody outside, in a browser nobody signed in from before.
+   */
+  async isPassword (userId: string | undefined, password: string, stranger: boolean): Promise<boolean> {
+    const hash = userId
+      ? this.db.get<{ pw_hash: string | null }>('SELECT pw_hash FROM users WHERE id = ?', userId)?.pw_hash
+      : undefined
+    const nobody = await (this.nobody ??= hashPassword(randomBytes(12).toString('hex')))
+    const right = await (stranger ? this.strangers : this.ours).run(() => checkPassword(password, hash ?? nobody))
+    return right && !!hash
+  }
+
+  /** The profile called that, however it is capitalised */
+  userNamed (name: string): User | undefined {
+    const r = this.db.get('SELECT * FROM users WHERE name = ? COLLATE NOCASE', name.trim())
+    return r ? rowToUser(r) : undefined
   }
 
   newSession (userId: string, client: string) {
@@ -232,20 +303,17 @@ export class Auth {
   sign (value: string) { return createHmac('sha256', this.secret).update(value).digest('base64url').slice(0, 16) }
   verify (value: string, sig: string) { return !!sig && same(this.sign(value), sig) }
 
-  isOwnerToken (t: string | undefined) {
-    if (!t || !this.ownerToken) return false
-    return same(t, this.ownerToken)
-  }
-
   /** Fills ctx.user from the cookie / header / query token. */
   authenticate (ctx: Ctx) {
     const cookies = parseCookies(ctx.req.headers.cookie)
-    ctx.owner = this.isOwnerToken(cookies[OWNER_COOKIE])
     const header = ctx.req.headers.authorization
     const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined
     const token = bearer || cookies[COOKIE]
+    // A profile without a password is nobody's from outside the home: not by a sign-in made at home on a
+    // device that has since left, and not by a link saved there
+    const here = (u: User | null | undefined) => u && (u.hasPassword || !ctx.outside) ? u : undefined
     if (token) {
-      const u = this.userForToken(token)
+      const u = here(this.userForToken(token))
       if (u) {
         ctx.user = u
         ctx.token = token
@@ -253,7 +321,7 @@ export class Auth {
       }
     }
     const st = ctx.query.get('st')
-    if (st && opensStream(ctx)) ctx.user = this.userForStreamToken(st)
+    if (st && opensStream(ctx)) ctx.user = here(this.userForStreamToken(st)) ?? null
   }
 }
 
@@ -263,12 +331,21 @@ export class Auth {
  * else of that profile (an admin's can download a backup with every provider login in it).
  */
 const STREAMS =
-  /^\/api\/(live\/|hls\/|vod\/|recordings\/[^/]+\/(file$|hls\/)|tuners\/[^/]+\/(stream|range)$|proxy$|proxy\/hls\/|playlist\.m3u$|out\/(playlist\.m3u|guide\.xml)$)/
+  /^\/api\/(live\/|hls\/|vod\/[^/]+\/[^/]+\/|recordings\/[^/]+\/(file$|hls\/)|tuners\/[^/]+\/(stream|range)$|proxy$|proxy\/hls\/|playlist\.m3u$)/
 /**
  * A path as the router reads it, which leaves out parts with nothing in them: "/api/vod/" is "/api/vod" there, the
- * list of every film, and looked like the beginning of a stream's address here.
+ * list of every film, and looked like the beginning of a stream's address here. (A "/" written inside a part stays
+ * in that part.)
  */
-const asRouted = (pathname: string) => '/' + pathname.split('/').filter(Boolean).join('/')
+const asRouted = (pathname: string) => '/' + partsOf(pathname).map(encodeURIComponent).join('/')
+/**
+ * What another player opens with such a token: a channel, a film or a recording, by a link copied for it or from a
+ * playlist saved long ago. (Our own players have the sign-in with them there. The parts of an iPhone's stream, which
+ * may be fetched by a TV it was sent to, have only the token and are none of these.)
+ */
+const FOR_OTHERS = /^\/api\/(live\/|vod\/[^/]+\/[^/]+\/(file|stream)$|recordings\/[^/]+\/(file|stream)$)/
+export const forOtherPlayer = (ctx: Ctx) =>
+  !!ctx.user && !ctx.token && FOR_OTHERS.test(asRouted(ctx.url.pathname))
 const opensStream = (ctx: Ctx) =>
   ['GET', 'HEAD'].includes(ctx.req.method ?? '') && STREAMS.test(asRouted(ctx.url.pathname))
 

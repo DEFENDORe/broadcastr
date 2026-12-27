@@ -9,7 +9,7 @@
 import { usePhoneSideways } from '../ui/PhoneOrientation'
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { player } from './controller'
-import { isTv, usePlayer, playerStore } from './state'
+import { isTv, usePlayer, playerStore, type PlayItem } from './state'
 import { SleepNote } from './SleepNote'
 import { StepNote } from './StepNote'
 import { isIos } from './engines'
@@ -24,7 +24,7 @@ import { parking, placeVideo } from './place'
 import { pipStore, usePip, wirePip, PipCard } from './pip'
 import { fillStore, setFill, isPhone, spread } from './fill'
 import { Osd } from './Osd'
-import { toggleFull } from './fullscreen'
+import { fullPlayerOnTop, toggleFull } from './fullscreen'
 import { Controls, type Variant, type Panel } from './Controls'
 import { MiniControls } from './MiniControls'
 import { ChannelsPanel } from './ChannelsPanel'
@@ -33,6 +33,8 @@ import { ZapCard } from './ZapCard'
 import { StatsColumn, StatsOver, usePlayingGame } from './StatsPanel'
 import { AboutColumn, AboutOver, usePlayingAbout } from './AboutPanel'
 import { isSide, type Side, type SideKeys } from './SidePanel'
+import { onScreen } from './onScreen'
+import { openProgramme } from '../views/programme/store'
 import { Subtitles } from './Subtitles'
 
 let wasPlaying = false
@@ -44,6 +46,20 @@ let wasPlaying = false
 const HIDE_AFTER = 3000
 const HIDE_ON_CONTROL = 5000
 
+/** After a skip, right is another one for this long (ms), also once the picture is live again */
+const SKIPPING = 1500
+
+/**
+ * What can be done with the channel that plays and what is on it, as in the guide: record, favourite, lock. The
+ * stream's own details are one step further. False: it isn't a channel.
+ */
+function channelOptions (item: PlayItem | null, details: () => void): boolean {
+  const at = onScreen(item)
+  if (!at) return false
+  openProgramme(at.ch, at.block, playerStore.get().lineup, null, undefined, details)
+  return true
+}
+
 /** What is beside the picture stays open from the small player to full screen and back, which are a frame each */
 let sideOpen: Side | null = null
 
@@ -51,11 +67,12 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   const host = useRef<HTMLDivElement>(null)
   const item = usePlayer((s) => s.item)
   const status = usePlayer((s) => s.status)
+  const failed = usePlayer((s) => !!s.error)
   const [idle, setIdle] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(sideOpen)
   useEffect(() => { sideOpen = isSide(panel) ? panel : null }, [panel])
   // The highlight is on one of the buttons: the hints are about those then
-  const [onBar, setOnBar] = useState(false)
+  const [onBar, setOnBar] = useState<'buttons' | 'seek' | null>(null)
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const pip = usePip()
   const fill = useStore(fillStore, (s) => s.fill)
@@ -188,15 +205,20 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   // it on the play button.) A hiccup in the stream brings back only the spinner.
   const buffering = status === 'buffering'
   const keepUp = (status !== 'playing' && !buffering) || (panel !== null && !isSide(panel))
-  const hidden = idle && !keepUp && shown !== 'mini'
+  // (the TV layout's player beside the guide is a picture: its buttons are out of a remote's reach, and showed for
+  // three seconds after every Back)
+  const hidden = (idle || (couch && shown === 'dock')) && !keepUp && shown !== 'mini'
   useEffect(() => { if (hidden && onControl()) host.current?.focus({ preventScroll: true }) }, [hidden])
   // (the highlight going back to the picture is not somebody touching something)
   const onFocusMoved = (to: EventTarget | null) => {
-    setOnBar(to instanceof Element && !!to.closest('.pc-bar, .pc-top'))
+    setOnBar(!(to instanceof Element) ? null : to.closest('.pc-bar, .pc-top') ? 'buttons'
+      : to.closest('.ptl') ? 'seek' : null)
     if (to !== host.current || shown !== 'full') poke()
   }
   // A browser also says the pointer moved when the page changed under it
   const pointer = useRef({ x: -1, y: -1 })
+  /** When somebody last skipped with the arrows */
+  const skipped = useRef(-Infinity)
   const onPointerMove = (e: React.PointerEvent) => {
     const was = pointer.current
     if (was.x === e.screenX && was.y === e.screenY) return
@@ -204,12 +226,31 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
     poke()
   }
 
+  // A finger on the full-screen picture while the controls are hidden only brings them. By the time it is a click they
+  // are there, with a button under the finger that nobody saw: the big one in the middle paused the picture. (The
+  // press before the click counts too: it is what the seek bar goes by.)
+  const unseen = useRef<string | null>(null)
+  const onPointerDownCapture = (e: React.PointerEvent) => {
+    unseen.current = !hidden || shown !== 'full' || e.pointerType !== 'touch' ? null
+      // (the skip button may be there by itself)
+      : '.pc-top, .pc-center, .pc-bottom' + (skipStore.get().fresh ? '' : ', .skip-part')
+  }
+  const notSeen = (e: React.MouseEvent) => {
+    if (!unseen.current || !(e.target as Element).closest(unseen.current)) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const onClickCapture = (e: React.MouseEvent) => { notSeen(e); unseen.current = null }
+
   // Keys on the player itself (the frame has the focus, not one of its buttons):
   //   small player   Enter opens it full screen; the arrows move on to what's around it
   //   full screen    left / right skip, up / down change channel (live) or volume (a movie),
   //                  Enter brings up the controls with the focus on play / pause.
   //                  On a control: arrows move between controls, Escape goes back to the picture.
   const onKey = (e: React.KeyboardEvent) => {
+    unseen.current = null
+    // (a dialog over the picture has the keys, also when the button that opened it still has the focus)
+    if (shown === 'full' && !fullPlayerOnTop()) return
     const self = e.target === e.currentTarget
     // (reading the numbers beside the picture doesn't bring the controls up over it)
     if (split && couch && self && !isTyping() && statsKeys.current?.(e.key)) {
@@ -255,10 +296,28 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
       return
     }
     if ((e.key === 'i' || e.key === 'I' || e.key === 'ContextMenu') && !panel) {
+      if (!failed && couch && channelOptions(item, () => setPanel('info'))) { took(); return }
       setPanel('info')
       took()
       return
     }
+    // It doesn't play: what can be done about it has the highlight and keeps the arrows (it is a scope of its own),
+    // but up and down still go on to another channel, and Back leaves at once
+    if (failed && (couch || e.key === 'Escape')) {
+      const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+      if (couch && by && item?.kind === 'live' && !host.current?.querySelector('.pc-busy-row')) {
+        player.channelStep(by, e.repeat)
+        took()
+      }
+      return
+    }
+    // At live there is nothing further on: right brings the channels there. (Not in the middle of skipping on.)
+    if (self && couch && !panel && e.key === 'ArrowRight' && item?.kind === 'live' && !e.repeat) {
+      const now = performance.now()
+      const skipping = now - skipped.current < SKIPPING
+      if (playerStore.get().atLive && !skipping) { setPanel('channels'); took(); return }
+    }
+    if (self && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) skipped.current = performance.now()
     const toBar = () => {
       const first = host.current?.querySelector<HTMLElement>('.pc-error-card button, .pc-bar .pbtn')
       if (first) { first.focus({ preventScroll: true }); took() }
@@ -290,6 +349,10 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
         : item && shown === 'full' ? { 'data-nav-scope': '' }
         : {})}
       onPointerMove={onPointerMove}
+      onPointerDownCapture={onPointerDownCapture}
+      onPointerCancel={() => { unseen.current = null }}
+      onMouseDownCapture={notSeen}
+      onClickCapture={onClickCapture}
       onPointerDown={poke}
       onKeyDown={onKey}
       onFocus={(e) => onFocusMoved(e.target)}

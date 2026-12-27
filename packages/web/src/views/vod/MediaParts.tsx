@@ -1,10 +1,13 @@
 // Building blocks for movie & series pages: ratings, facts, cast, reviews, trailers, "more like this", people.
 
-import { useEffect, useState, memo } from 'react'
+import { useEffect, useRef, useState, memo } from 'react'
 import type { Movie, Series } from '@broadcastr/core/types'
 import type { Details, Rec, Review, CastMember, Person } from '@broadcastr/core/lib/tmdb'
+import { isOwnSource } from '@broadcastr/core/lib/util'
 import { backend } from '../../backend'
 import type { Art } from '@broadcastr/core/lib/artInfo'
+import { useCouch } from '../../input/couch'
+import { isTopScope } from '../../input/spatial'
 import { useAsync } from '../../lib/hooks'
 import { openTitle } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
@@ -54,7 +57,9 @@ export function TitleMeta ({ item, art, d, extra }: {
   const year = item.year || art?.year || d?.release?.slice(0, 4)
   const runtime = d?.runtime || art?.runtime
   const genres = d?.genres.length ? d.genres.slice(0, 3).join(', ') : (art?.genre || item.group)
-  const provider = item.rating || art?.rating
+  const own = isOwnSource(item.sourceId)
+  // (only what whoever has the title says itself: of a title TMDB knows, what is kept is TMDB's, and there already)
+  const provider = item.rating || (art?.tmdbId ? undefined : art?.rating)
   return (
     <>
       {d?.tagline && <p className="tagline">{d.tagline}</p>}
@@ -73,9 +78,9 @@ export function TitleMeta ({ item, art, d, extra }: {
           : null}
         {provider
           ? (
-            <span className="rating" title="Rating from your provider">
+            <span className="rating" title={own ? 'The rating kept with your own copy' : 'Rating from your provider'}>
               <b>★ {(+provider).toFixed(1)}</b>
-              <small>provider</small>
+              <small>{own ? 'your library' : 'provider'}</small>
             </span>
           )
           : null}
@@ -225,6 +230,7 @@ export function Reviews ({ reviews }: { reviews: Review[] }) {
 /** Posters of TMDB titles; ones in your library open their page, others are dimmed. */
 export function RecRow ({ title, recs }: { title: string, recs: Rec[] }) {
   const [map] = useAsync(() => backend.inLibrary(recs), [recs], new Map<number, string>())
+  const couch = useCouch()
   if (!recs.length) return null
   const sorted = [...recs].sort((a, b) => (map.has(b.tmdbId) ? 1 : 0) - (map.has(a.tmdbId) ? 1 : 0))
   const have = recs.filter((r) => map.has(r.tmdbId)).length
@@ -249,7 +255,8 @@ export function RecRow ({ title, recs }: { title: string, recs: Rec[] }) {
               <span>{r.title}</span>
               <small className="muted">
                 {[r.year, r.vote ? '★ ' + r.vote.toFixed(1) : ''].filter(Boolean).join(' · ')}
-                {id ? ' · ▶ in library' : ''}
+                {/* (on a TV there was no room for it: every card said "▶ in li…". The frame round it says so.) */}
+                {id && !couch ? ' · ▶ in library' : ''}
               </small>
             </button>
           )
@@ -260,14 +267,17 @@ export function RecRow ({ title, recs }: { title: string, recs: Rec[] }) {
 }
 
 export function TrailerDialog ({ videoKey, onClose }: { videoKey: string, onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isTopScope(box.current)) { e.stopPropagation(); onClose() }
+    }
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
   }, [onClose])
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="trailer-box" data-nav-scope>
+      <div ref={box} className="trailer-box" data-nav-scope>
         <iframe
           src={`https://www.youtube-nocookie.com/embed/${videoKey}?autoplay=1&rel=0`}
           title="Trailer"
@@ -283,15 +293,18 @@ export function TrailerDialog ({ videoKey, onClose }: { videoKey: string, onClos
 }
 
 export function PersonDialog ({ id, onClose }: { id: number, onClose: () => void }) {
-  const [p] = useAsync(() => backend.person(id), [id], null as Person | null)
+  const [p, loading] = useAsync(() => backend.person(id), [id], null as Person | null)
   const [map] = useAsync(
     () => p ? backend.inLibrary(p.credits) : Promise.resolve(new Map<number, string>()),
     [p],
     new Map<number, string>()
   )
   const [bioOpen, setBioOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isTopScope(box.current)) { e.stopPropagation(); onClose() }
+    }
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
   }, [onClose])
@@ -302,9 +315,12 @@ export function PersonDialog ({ id, onClose }: { id: number, onClose: () => void
     : undefined
   return (
     <div className="dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="dialog person-dialog" data-nav-scope>
+      <div ref={box} className="dialog person-dialog" data-nav-scope>
         <CloseX onClose={onClose} />
-        {!p ? <div className="spinner inline" /> : (
+        {!p ? (loading
+          ? <div className="spinner inline" />
+          : <p className="muted">TMDB has nothing on this person right now. Try again later.</p>
+        ) : (
           <>
             <div className="person-head">
               <span className="person-photo">

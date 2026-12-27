@@ -74,7 +74,7 @@ export function Discover ({ kind, rows, resume, onAll }: {
     >
       {featured && <Featured kind={kind} title={featured} />}
       {genres.length > 0 && (
-        <div className="disc-genres" data-nav-group="disc-genres" role="group" aria-label="Genres">
+        <div className="disc-genres" data-nav-top data-nav-group="disc-genres" role="group" aria-label="Genres">
           {genres.map((g) => (
             <button key={g.key} className="chip" data-nav onClick={() => onAll(g)} title={`All ${g.name}`}>
               {g.name}
@@ -82,9 +82,11 @@ export function Discover ({ kind, rows, resume, onAll }: {
           ))}
         </div>
       )}
-      <div className="disc-rows">
-        <ContinueShelf items={resume} />
-        {shown.map((row) => <Strip key={row.key} kind={kind} row={row} onAll={onAll} />)}
+      <div className="disc-rows" data-nav-default>
+        {resume.length > 0 && <div data-nav-top><ContinueShelf items={resume} /></div>}
+        {shown.map((row, i) => (
+          <Strip key={row.key} kind={kind} row={row} onAll={onAll} top={i === 0 && !resume.length} />
+        ))}
       </div>
       <footer className="disc-credit">
         <TmdbNotice />
@@ -95,7 +97,11 @@ export function Discover ({ kind, rows, resume, onAll }: {
 }
 
 /** The picture at the top: one title, with what it is about */
-export function Featured ({ kind, title }: { kind: 'movie' | 'series', title: Title }) {
+export function Featured ({ kind, title, stop }: {
+  kind: 'movie' | 'series', title: Title
+  /** It has its button in the TV layout too: on Home nothing else leads to it from there */
+  stop?: boolean
+}) {
   const couch = useCouch()
   const art = useArt(kind, title)
   // (the picture of the last one stays until this one's is known, so nothing blinks while the highlight moves)
@@ -126,7 +132,7 @@ export function Featured ({ kind, title }: { kind: 'movie' | 'series', title: Ti
         </div>
         {art?.plot && <p>{art.plot}</p>}
         {/* (with a controller OK on the title itself opens it: a button up here would be a stop on every way down) */}
-        {!couch && (
+        {(!couch || stop) && (
           <button
             className="btn primary" data-nav onClick={() => openTitle(kind, title.id)}
             title={`Open ${name}: play it, its ${kind === 'movie' ? 'versions and cast' : 'seasons and episodes'}`}
@@ -190,11 +196,13 @@ export function ScrollRow ({ group, count, children }: {
 }
 
 /** One row: its name, which opens the whole of it, and its titles to scroll along */
-const Strip = memo(function Strip ({ kind, row, onAll }: {
+const Strip = memo(function Strip ({ kind, row, onAll, top }: {
   kind: 'movie' | 'series', row: Row, onAll: (row: Row) => void
+  /** The first one: the picture above stays in sight with it */
+  top: boolean
 }) {
   return (
-    <section className="shelf disc-row">
+    <section className="shelf disc-row" data-nav-top={top || undefined}>
       <h3>
         <button tabIndex={-1} onClick={() => onAll(row)} title={`All of ${row.name}, as a list`}>
           {row.name}<Icon name="right" size={14} />

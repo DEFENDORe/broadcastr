@@ -66,6 +66,19 @@ export function normalizeServer (server: string) {
   return s.replace(/\/+$/, '').replace(/\/(player_api\.php|get\.php).*$/i, '')
 }
 
+/** What providers answer to a mistyped login, in their own few words ("Invalid login", "Wrong password") */
+const JUST_WRONG = /\b(invalid|wrong|incorrect|bad|fail\w*|denied|unauthori[sz]ed|not found|no (such )?user)\b/i
+
+/**
+ * Why a provider didn't take a login. Its own words only say more than ours where they aren't just "wrong": that an
+ * account ran out, for one, or where a server of our own says where to look the login up.
+ */
+function turnedDown (message: unknown) {
+  const said = typeof message === 'string' ? message.trim().slice(0, 200) : ''
+  if (said && !(said.length <= 40 && JUST_WRONG.test(said))) return `Your provider turned this login down: “${said}”`
+  return "Your provider didn't accept that username or password. Check both for capitals and spaces."
+}
+
 export class XtreamClient {
   readonly base: string
   constructor (private src: Pick<Source, 'server' | 'username' | 'password'>, private getJson: JsonFetcher) {
@@ -84,7 +97,7 @@ export class XtreamClient {
   async auth () {
     const a = await this.account()
     const ok = a?.user_info && String(a.user_info.auth) === '1'
-    if (!ok) throw new Error(a?.user_info?.message || 'Login failed. Check the server, username and password.')
+    if (!ok) throw new Error(turnedDown(a?.user_info?.message))
     return a
   }
 

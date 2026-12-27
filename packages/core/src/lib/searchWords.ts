@@ -1,6 +1,7 @@
 // What makes a search forgiving. A title is found whatever its accents, apostrophes and punctuation, a number
 // whether it was typed in digits, in words or in Roman numerals ("Ocean's Eleven" by "oceans 11", "Rocky II" by
-// "rocky 2"), and a word that was mistyped by the nearest word there is ("intersteller"): `meant` says which.
+// "rocky 2"), a name whether or not its words were joined ("spiderman" is Spider-Man), and a word that was
+// mistyped by the nearest word there is ("intersteller"): `meant` says which.
 
 /** As it is compared: lower case, no accents, no apostrophes, everything else that isn't a letter or digit a space */
 export function fold (text: string): string {
@@ -32,13 +33,39 @@ const numberOf = new Map<string, number>([
  * The other ways a word of a search may be written in a title. `parts`: found anywhere in a title, as the word
  * itself is. `whole`: only as a word of its own, since "1" is in every year and "ii" in "hawaii".
  */
-export function otherWays (word: string): { parts: string[], whole: string[] } {
+function otherWays (word: string): { parts: string[], whole: string[] } {
   const n = /^\d{1,2}$/.test(word) ? Number(word) : numberOf.get(word)
   if (n === undefined) return { parts: [], whole: [] }
   const named = WORDS[n] ?? Object.keys(TENS).find((w) => TENS[w] === n)
   const parts = named && named !== word ? [named] : []
   const whole = [String(n), ROMAN[n] ?? ''].filter((w) => w && w !== word)
   return { parts, whole }
+}
+
+/** What only stands before a name, and isn't joined to it: "therapist" is no "The Rapist" */
+const ARTICLES = new Set(['the', 'an'])
+const SPACE = 32
+
+/** Do words of a title that stand next to each other, each of them whole, make this one ("wall e", "s w a t")? */
+function joined (name: string, word: string): boolean {
+  for (let start = 0; ;) {
+    let i = start
+    let n = 0
+    while (n < word.length && i < name.length) {
+      const c = name.charCodeAt(i)
+      if (c !== SPACE) {
+        if (c !== word.charCodeAt(n)) break
+        n++
+      }
+      i++
+    }
+    if (n === word.length && (i === name.length || name.charCodeAt(i) === SPACE)) {
+      const of = name.slice(start, i).split(' ')
+      if (of.length > 1 && !of.some((w) => ARTICLES.has(w))) return true
+    }
+    start = name.indexOf(' ', start) + 1
+    if (!start) return false
+  }
 }
 
 /** Does a title (folded) have every word of a search (folded and split), one way or another? */
@@ -52,17 +79,22 @@ export function hasWords (name: string, words: string[]): boolean {
       tokens ??= name.split(' ')
       if (whole.some((x) => tokens!.includes(x))) continue
     }
+    if (joined(name, w)) continue
     return false
   }
   return true
 }
 
+const tight = (text: string) => text.replaceAll(' ', '')
+
 /** How well a title answers a search, the best first: it is that, begins with it, has its words as words, or not */
 export function rank (name: string, query: string, words: string[]): number {
   if (name === query) return 0
-  if (name.startsWith(query)) return 1
   const tokens = name.split(' ')
-  return words.every((w) => tokens.some((t) => t.startsWith(w))) ? 2 : 3
+  // (it is that, too, when only the spaces are elsewhere: "spiderman" and "spider man")
+  if (tight(name) === tight(query) && ARTICLES.has(tokens[0]) === ARTICLES.has(words[0])) return 0
+  if (name.startsWith(query)) return 1
+  return words.every((w) => tokens.some((t) => t.startsWith(w)) || joined(name, w)) ? 2 : 3
 }
 
 /** How many letters apart two words are (one put in, left out, changed or swapped with its neighbour), up to `most` */

@@ -141,9 +141,11 @@ export class EventBus {
     return c.res
   }
 
-  /** To everyone, or only to one user's clients */
-  send (ev: ServerEvent, userId?: string | null) {
-    for (const c of this.clients.values()) if (!userId || c.userId === userId) this.write(c, ev)
+  /** To everyone, or only to one user's clients, or to those of that user on one device */
+  send (ev: ServerEvent, userId?: string | null, device?: string) {
+    for (const c of this.clients.values()) {
+      if ((!userId || c.userId === userId) && (!device || c.device === device)) this.write(c, ev)
+    }
   }
 
   /** To one page */

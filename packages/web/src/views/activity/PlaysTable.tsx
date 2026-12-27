@@ -36,7 +36,7 @@ export function PlaysTable () {
     <section className="card-section">
       <div className="section-head"><h3>Playback, last 7 days</h3></div>
       {!sums.length
-        ? <p className="muted small">Nothing has been played yet since this is kept.</p>
+        ? <p className="muted small">Nothing has been played yet.</p>
         : (
           <div className="plays-table">
             <table className="dash">

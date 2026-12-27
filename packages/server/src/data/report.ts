@@ -50,6 +50,11 @@ function namesOf (app: App): Names {
   for (const d of db.all<{ name: string | null }>('SELECT name FROM devices')) {
     if (d.name) exact.push([d.name, '<device>'])
   }
+  // Where this home is on the internet: whoever knows that is at the door
+  const { remoteDomain } = app.settings
+  const seen = [remoteDomain, remoteDomain?.toLowerCase(), db.kvGet<{ name?: string }>('remote.cert')?.name]
+  try { seen.push(new URL(db.kvGet<string>('remote.url') ?? '').hostname) } catch { /* it has no address yet */ }
+  for (const name of seen) if (name?.trim()) exact.push([name.trim(), '<address>'])
   const titles = new Set<string>()
   const add = (t: unknown) => { if (typeof t === 'string' && t.trim()) titles.add(titleKey(t)) }
   for (const [table, column] of [

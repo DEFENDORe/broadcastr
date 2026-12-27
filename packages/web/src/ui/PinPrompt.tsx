@@ -7,6 +7,8 @@ import { post, ApiError } from '../backend/http'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { Icon } from './Icon'
 import { CloseX } from './CloseX'
+import { padMode } from '../input/mode'
+import { openKeyboard } from '../input/keyboard'
 
 interface Ask {
   title: string
@@ -18,19 +20,38 @@ interface Ask {
 
 const store = createStore<{ ask: Ask | null }>({ ask: null })
 
-/** Shows the prompt; resolves true once `verify` accepts a PIN, false if cancelled */
-export function askPin (title: string, verify: (pin: string) => Promise<unknown>, body?: string): Promise<boolean> {
+/** Shows the prompt; resolves true once `verify` accepts a PIN, false if cancelled, or no longer wanted (`signal`) */
+export function askPin (
+  title: string, verify: (pin: string) => Promise<unknown>, body?: string, signal?: AbortSignal
+): Promise<boolean> {
   return new Promise((resolve) => {
+    if (signal?.aborted) { resolve(false); return }
     store.get().ask?.done(false)
-    store.set({ ask: { title, body, verify, done: (ok) => { store.set({ ask: null }); resolve(ok) } } })
+    const ask: Ask = {
+      title,
+      body,
+      verify,
+      done: (ok) => {
+        signal?.removeEventListener('abort', gone)
+        // (another prompt may have taken its place by the time a PIN has been checked)
+        if (store.get().ask === ask) store.set({ ask: null })
+        resolve(ok)
+      },
+    }
+    const gone = () => ask.done(false)
+    signal?.addEventListener('abort', gone)
+    store.set({ ask })
   })
 }
 
 /** True for the server's "this is locked, enter the PIN" answer */
 const isLocked = (e: unknown) => e instanceof ApiError && e.status === 423
 
-/** Runs `fn`; if it's refused because something is locked, asks for the PIN, unlocks and tries again */
-export async function withUnlock<T> (fn: () => Promise<T>, what?: string): Promise<T> {
+/**
+ * Runs `fn`; if it's refused because something is locked, asks for the PIN, unlocks and tries again. `signal`:
+ * something else was picked meanwhile. The prompt goes then, or it lay over the next channel and had its keys.
+ */
+export async function withUnlock<T> (fn: () => Promise<T>, what?: string, signal?: AbortSignal): Promise<T> {
   try {
     return await fn()
   } catch (e) {
@@ -38,9 +59,10 @@ export async function withUnlock<T> (fn: () => Promise<T>, what?: string): Promi
     const ok = await askPin(
       what ? `${what} is locked` : 'This is locked',
       (pin) => post('/api/parental/unlock', { pin }),
-      'Enter the parental PIN to watch. It stays unlocked on this device for an hour.'
+      'Enter the parental PIN to watch. It stays unlocked on this device for an hour.',
+      signal
     )
-    if (!ok) throw new ApiError('Locked: the PIN wasn\'t entered.', 423, 'locked')
+    if (!ok || signal?.aborted) throw new ApiError('Locked: the PIN wasn\'t entered.', 423, 'locked')
     return fn()
   }
 }
@@ -54,7 +76,8 @@ export function PinPrompt () {
   useEffect(() => {
     setPin('')
     setErr('')
-    setTimeout(() => input.current?.focus(), 30)
+    // (with a controller or a remote there is only one thing to do with it: the digits are there at once)
+    setTimeout(() => { input.current?.focus(); if (input.current && padMode()) openKeyboard(input.current) }, 30)
   }, [ask])
   if (!ask) return null
   const submit = async () => {
@@ -64,9 +87,12 @@ export function PinPrompt () {
       await ask.verify(pin)
       ask.done(true)
     } catch (e) {
+      if (store.get().ask !== ask) return
       setErr(errMsg(e))
       setPin('')
       input.current?.focus()
+      // (once the box has been emptied, and says what was wrong with the last one)
+      if (padMode()) setTimeout(() => { if (input.current) openKeyboard(input.current) }, 30)
     } finally {
       setBusy(false)
     }
@@ -88,7 +114,7 @@ export function PinPrompt () {
           inputMode="numeric"
           autoComplete="off"
           maxLength={8}
-          aria-label="Parental PIN"
+          aria-label={err || 'Parental PIN'}
           value={pin} placeholder="••••" onChange={(e) => { setPin(e.target.value.replace(/\D/g, '')); setErr('') }}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); ask.done(false) } }}
         />

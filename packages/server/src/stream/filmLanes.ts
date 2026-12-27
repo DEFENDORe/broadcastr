@@ -8,7 +8,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { App } from '../app'
 import type { Slot } from '../net/limiter'
 import { FilmReader } from './filmReader'
-import { guestSlot, readerFor } from './oneConnection'
+import { guestSlot, readerFor, readerOf } from './oneConnection'
+import { HandedOn } from './handedOn'
 
 /** While a provider says that all its streams are in use, it is asked for this much longer (ms, one after another) */
 const PATIENCE = [4000]
@@ -43,7 +44,28 @@ export class FilmLanes {
   /** …and whether that one is just now asking for this film */
   opening: (leader: string, id: string) => boolean = () => false
 
+  private handedOn = new HandedOn()
+
   constructor (private app: App) {}
+
+  /**
+   * A film was looked into over this stream because somebody pressed Play on it: it stays open for the player on that
+   * device. Not if there is nobody to keep it for, or somebody waits for a stream: then it goes back.
+   */
+  handOn (slot: Slot, device: string | undefined) {
+    const reader = readerOf(slot)
+    if (!device || !reader || reader.closed || this.app.limiter.wanted(slot.sourceId)) slot.release()
+    else this.handedOn.keep(device, slot, reader)
+  }
+
+  /** What was kept open for this device of this film, if anything; from now on it is `label` that has it */
+  handed (device: string | undefined, film: string, label: string) {
+    const h = this.handedOn.take(device, film)
+    if (!h) return undefined
+    h.slot.rename(label, 'vod')
+    h.reader.patience = PATIENCE
+    return h
+  }
 
   /** What another device that watches along reads this film through: its lane, or the reader its ffmpeg has */
   private shared (device: string | undefined, film: string): { lane?: Lane, reader: FilmReader } | undefined {
@@ -166,12 +188,14 @@ export class FilmLanes {
   }
 
   private newLane (key: string, sourceId: string, film: string, label: string, device?: string): Lane {
+    const handed = this.handed(device, film, label)
     const lane: Lane = {
       key,
       sourceId,
       device,
       open: new Map(),
-      reader: new FilmReader(film, async (signal) => {
+      slot: handed?.slot,
+      reader: handed?.reader ?? new FilmReader(film, async (signal) => {
         const slot = await this.app.limiter.acquire(sourceId, label, {
           timeout: 6000,
           kind: 'vod',
@@ -201,8 +225,9 @@ export class FilmLanes {
 
   /** Films no player is reading just now: their streams are for whoever asks (see Tuners.yielding) */
   readonly quietFilms = {
-    using: (sourceId: string) => this.quiet(sourceId).length > 0,
+    using: (sourceId: string) => this.handedOn.using(sourceId) || this.quiet(sourceId).length > 0,
     giveWay: (sourceId: string, login?: number) => {
+      if (this.handedOn.giveWay(sourceId, login)) return true
       const lane = this.quiet(sourceId, login)[0]
       lane?.end()
       return !!lane

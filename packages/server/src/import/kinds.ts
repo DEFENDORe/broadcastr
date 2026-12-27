@@ -1,12 +1,11 @@
 // What kind of programme a title is, for the guides that don't say: many have no categories at all, while another
 // guide here has the same shows with theirs. What TMDB said of a title (data/kinds.ts) is used where none does.
 
-import { setTimeout as sleep } from 'node:timers/promises'
 import {
   agreed, kindKey, kindOfTitle, longEnough, nothingOn, type Kind,
 } from '@broadcastr/core/lib/genre'
 import type { Db } from '../db/sqlite'
-import { BATCH } from './shared'
+import { inTurns } from './shared'
 
 const MINUTE = 60_000
 
@@ -54,9 +53,6 @@ export async function shareKinds (db: Db): Promise<number> {
     if (kind && kind !== r.genre) change.push([kind, r.id])
   }
   const set = db.stmt('UPDATE programmes SET genre = ? WHERE id = ?')
-  for (let i = 0; i < change.length; i += BATCH) {
-    db.tx(() => { for (const c of change.slice(i, i + BATCH)) set.run(...c) })
-    await sleep(15)
-  }
+  await inTurns(db, change, (c) => { set.run(...c) })
   return change.length
 }

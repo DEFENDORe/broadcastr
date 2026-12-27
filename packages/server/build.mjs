@@ -3,12 +3,14 @@
 // dist/web. Beside them go broadcastr's license and those of what is built in.
 
 import * as esbuild from 'esbuild'
-import { cpSync, existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { notices } from '../../scripts/notices.mjs'
 
 const watch = process.argv.includes('--watch')
-rmSync('dist', { recursive: true, force: true })
+// (emptied, not removed: scripts/dev.mjs is watching this very folder)
 mkdirSync('dist', { recursive: true })
+for (const f of readdirSync('dist')) rmSync(join('dist', f), { recursive: true, force: true })
 
 const opts = {
   bundle: true,

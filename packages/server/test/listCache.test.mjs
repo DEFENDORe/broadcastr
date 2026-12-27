@@ -59,3 +59,29 @@ test('a list that could not be made is asked for again', async () => {
   await assert.rejects(get(), /not now/)
   assert.deepEqual(await get(), [1])
 })
+
+test('a list made of newer data takes the place of the last one, and nothing else goes', async () => {
+  // (each import left another copy of every list: 57 MB of them after half an hour of imports)
+  const cache = new ListCache(400_000, (key) => { const [what, , who] = JSON.parse(key); return what + who })
+  const made = []
+  const get = (what, v, who) => {
+    const key = JSON.stringify([what, v, who])
+    return cache.get(key, () => { made.push(key); return Array(1000).fill(key) })
+  }
+  const all = (v) => Promise.all(['films', 'shows'].flatMap((what) => ['', 'kids'].map((who) => get(what, v, who))))
+  for (let v = 1; v <= 50; v++) { await all(v); await all(v) }
+  assert.equal(made.length, 200, 'each is made once for each version, as before')
+  assert.equal(cache.map.size, 4, 'and only the last of each is kept')
+  assert.equal(cache.newest.size, 4)
+  // One that is still being made when a newer is asked for: whoever waits for it gets it, and it isn't kept
+  let done
+  const slow = cache.get('["films",51,""]', () => new Promise((resolve) => { done = resolve }))
+  const next = await get('films', 52, '')
+  done([51])
+  assert.deepEqual(await slow, [51])
+  assert.equal(next[0], '["films",52,""]')
+  const before = made.length
+  await get('films', 52, '')
+  assert.equal(made.length, before)
+  assert.equal(cache.map.size, 4)
+})

@@ -1,19 +1,21 @@
 // A question with a few answers, each with a line on what it does: for when "are you sure?" isn't
 // enough (two recordings at once, a recording that needs the stream being watched). One look for
-// mouse, touch and controller. For a plain yes or no there is ask.ts.
+// mouse, touch and controller. For a plain yes or no there is ask.ts, which is this with two buttons side by side.
 
 import { useEffect, useRef } from 'react'
 import { createStore, useStore } from '../lib/store'
 import { Icon } from './Icon'
 import { CloseX } from './CloseX'
 
-export interface Answer<T> { value: T, label: string, hint?: string, icon: string }
+export interface Answer<T> { value: T, label: string, hint?: string, icon: string, danger?: boolean }
 interface Question<T> {
   title: string
   body: string
   answers: Answer<T>[]
   /** The answer the highlight starts on (the first) */
   first?: T
+  /** A yes or no that somebody's own press led to: two plain buttons */
+  short?: boolean
   /** Goes away by itself at this time, unanswered */
   until?: number
 }
@@ -21,6 +23,8 @@ interface Open extends Question<unknown> { done: (value: unknown) => void, since
 
 /** It can appear while someone is pressing buttons for something else: presses this soon aren't an answer (ms) */
 const TOO_SOON = 700
+/** Nor is the second half of a double click on what led to the question */
+const TWICE = 250
 
 const store = createStore<{ open: Open | null }>({ open: null })
 
@@ -50,7 +54,7 @@ export function QuestionBox () {
   useEffect(() => { first.current?.focus({ preventScroll: true }) }, [q])
   if (!q) return null
   const start = Math.max(0, q.answers.findIndex((a) => a.value === q.first))
-  const answer = (value: unknown) => { if (Date.now() - q.since > TOO_SOON) q.done(value) }
+  const answer = (value: unknown) => { if (Date.now() - q.since > (q.short ? TWICE : TOO_SOON)) q.done(value) }
   return (
     <div
       className="dialog-backdrop question-backdrop"
@@ -60,17 +64,19 @@ export function QuestionBox () {
         <CloseX onClose={() => answer(undefined)} />
         <h2>{q.title}</h2>
         {q.body && <p className="muted">{q.body}</p>}
-        <div className="question-answers">
+        <div className={q.short ? 'question-short' : 'question-answers'}>
           {q.answers.map((a, i) => (
             <button
               key={a.label}
               ref={i === start ? first : undefined}
               data-nav-default={i === start || undefined}
-              className="question-answer"
+              className={!q.short ? 'question-answer' : a.danger ? 'btn danger' : a.value ? 'btn' : 'btn ghost'}
               onClick={() => answer(a.value)}
             >
-              <Icon name={a.icon} size={18} />
-              <span><b>{a.label}</b>{a.hint && <small className="muted">{a.hint}</small>}</span>
+              {q.short ? a.label : <>
+                <Icon name={a.icon} size={18} />
+                <span><b>{a.label}</b>{a.hint && <small className="muted">{a.hint}</small>}</span>
+              </>}
             </button>
           ))}
         </div>

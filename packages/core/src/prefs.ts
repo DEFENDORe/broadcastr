@@ -1,4 +1,6 @@
-// Per-user preferences (stored per profile on the server).
+// Per-user preferences (stored per profile on the server), and what may be kept as one.
+
+import { leagueById } from './sports/espn'
 
 export type QualityPref = 'best' | 'hd' | 'low'
 
@@ -90,6 +92,90 @@ export const DEFAULT_PREFS: UserPrefs = {
   subPlace: 'bottom',
 }
 
+type Check<T> = (v: unknown) => T | undefined
+const yesNo: Check<boolean> = (v) => (typeof v === 'boolean' ? v : undefined)
+const oneOf = <T extends string>(...all: T[]): Check<T> => (v) => all.find((x) => x === v)
+const size = (least: number, most: number): Check<number> => (v) =>
+  (typeof v === 'number' && Number.isFinite(v) ? Math.min(most, Math.max(least, Math.round(v))) : undefined)
+/** A language's or a country's code, or a word in place of one ('auto') */
+const code: Check<string> = (v) => (typeof v === 'string' && /^[\w-]{0,12}$/.test(v) ? v : undefined)
+/** (cut from the front: what was added last is what somebody just chose) */
+const words = (good: (x: string) => boolean, most: number): Check<string[]> => (v) => (Array.isArray(v)
+  ? [...new Set(v.filter((x): x is string => typeof x === 'string' && good(x)))].slice(-most)
+  : undefined)
+const leagues = words((x) => !!leagueById(x), 100)
+
+/** What each setting may be. Every one has a line here, or a new one could not be saved. */
+const CHECKS: { [K in keyof UserPrefs]: Check<UserPrefs[K]> } = {
+  theme: oneOf('dark', 'light'),
+  guidePxPerHour: size(100, 1500),
+  guideRowHeight: size(30, 200),
+  hideAdult: yesNo,
+  hideNoGuide: yesNo,
+  showHidden: yesNo,
+  showHome: yesNo,
+  showPicks: yesNo,
+  homePicks: yesNo,
+  sportsEnabled: yesNo,
+  sportsLeagues: leagues,
+  sportsLeaguesSeen: leagues,
+  sportsTeams: words((x) => x.length > 0 && x.length <= 80, 500),
+  sportsScores: yesNo,
+  spoilerFree: yesNo,
+  spoilerDays: words((x) => /^\d{4}-\d\d-\d\d$/.test(x), 100),
+  guideKinds: yesNo,
+  combineVariants: yesNo,
+  qualityPref: oneOf('best', 'hd', 'low'),
+  homeCountry: code,
+  streamQuality: oneOf('original', '1080p', '720p', '480p'),
+  skipIntros: oneOf('button', 'auto', 'off'),
+  lang: code,
+  audioLang: code,
+  subtitles: oneOf('off', 'foreign', 'on'),
+  subLang: code,
+  subSize: oneOf('small', 'normal', 'large', 'largest'),
+  subBack: oneOf('none', 'shade', 'solid'),
+  subColour: oneOf('white', 'yellow'),
+  subPlace: oneOf('bottom', 'raised', 'higher', 'top'),
+}
+export const PREF_KEYS = Object.keys(CHECKS) as (keyof UserPrefs)[]
+
+/**
+ * Only the settings there are, each with a value it can have; anything else is left out. (One that was null locked
+ * its profile out for good: whatever read the settings failed on it, saving a better one included.)
+ */
+export function cleanPrefs (from: unknown): Partial<UserPrefs> {
+  const out: Record<string, unknown> = {}
+  if (!from || typeof from !== 'object') return out
+  for (const k of PREF_KEYS) {
+    const v = CHECKS[k]((from as Record<string, unknown>)[k])
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
+/**
+ * Settings that are lists are changed by what was put in and taken out. Sent whole, a device that hadn't heard of
+ * the teams added on another one wrote its old list back over them.
+ */
+export const LIST_PREFS = ['sportsLeagues', 'sportsTeams', 'spoilerDays'] as const
+export type ListPref = typeof LIST_PREFS[number]
+export interface ListChange { add: string[], remove: string[] }
+export type ListChanges = Partial<Record<ListPref, ListChange>>
+
+export const listChange = (before: string[], after: string[]): ListChange => ({
+  add: after.filter((x) => !before.includes(x)),
+  remove: before.filter((x) => !after.includes(x)),
+})
+/** `change` comes from a page, so it may be anything */
+export function withChange (list: string[], change: unknown): string[] {
+  const c = (change && typeof change === 'object' ? change : {}) as { add?: unknown, remove?: unknown }
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const add = strings(c.add)
+  const gone = new Set([...strings(c.remove), ...add])
+  return [...list.filter((x) => !gone.has(x)), ...add]
+}
+
 export interface GroupEntry {
   key: string
   name: string
@@ -146,5 +232,11 @@ export type ContinueItem =
     episode: import('./types').Episode
     progress?: import('./types').Progress
     next: boolean
+    updated: number
+  }
+  | {
+    kind: 'recording'
+    recording: import('./types').Recording
+    progress: import('./types').Progress
     updated: number
   }

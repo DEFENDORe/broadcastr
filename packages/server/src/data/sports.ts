@@ -117,14 +117,14 @@ export class Sports {
     return undefined
   }
 
-  private candidates (viewer: Viewer) {
+  private async candidates (viewer: Viewer) {
     const byEpgKey = this.queries.channelsByEpgKeyCached(viewer)
     const channels: Channel[] = []
     for (const list of byEpgKey.values()) for (const c of list) if (sportyChannel(c)) channels.push(c)
     // Sporty channels without a guide still match by team/event name
     for (const c of this.queries.sportyWithoutGuide(viewer)) channels.push(c)
     const now = Date.now()
-    const programmes = this.sportyProgrammes(now)
+    const programmes = (await this.sportyProgrammes(now))
       .filter((p) => byEpgKey.has(p.epgKey) && p.stop > now - 5 * HOUR && p.start < now + 36 * HOUR)
     return { channels, programmes, byEpgKey }
   }
@@ -134,7 +134,9 @@ export class Sports {
    * for once (until the guide or the channels change), and only on channels with an archive, so it costs nothing
    * where no provider has one.
    */
-  private findReplays (viewer: Viewer, games: Game[], lists: string, now: number): Map<string, WatchOption[]> {
+  private findReplays (
+    viewer: Viewer, games: Game[], sporty: Programme[], lists: string, now: number
+  ): Map<string, WatchOption[]> {
     const key = [lists, viewer.kids, viewer.prefs.hideAdult].join('|')
     let known = this.replays.get(viewer.id)
     if (known?.key !== key) {
@@ -152,7 +154,7 @@ export class Sports {
         byEpgKey.set(epgKey, kept)
         for (const c of kept) if (sportyChannel(c)) channels.push(c)
       }
-      const programmes = !byEpgKey.size ? [] : this.sportyProgrammes(now).filter((p) =>
+      const programmes = !byEpgKey.size ? [] : sporty.filter((p) =>
         byEpgKey.has(p.epgKey) && fresh.some((g) => p.stop > g.start && p.start < g.start + 7 * HOUR))
       const { options: found, progGame } = byEpgKey.size || channels.length
         ? matchGames({ games, only: new Set(fresh.map((g) => g.id)), programmes, byEpgKey, channels, now })
@@ -181,11 +183,11 @@ export class Sports {
    */
   private async findReruns (
     viewer: Viewer, leagues: string[], day: (offset: number) => Date, games: Game[],
-    known: Map<string, string>, lists: string, now: number
+    known: Map<string, string>, sporty: Programme[], lists: string, now: number
   ) {
     const byEpgKey = this.queries.channelsByEpgKeyCached(viewer)
     // (not further than the games to come are known: two teams often meet again within days)
-    const programmes = this.sportyProgrammes(now).filter((p) =>
+    const programmes = sporty.filter((p) =>
       p.stop > now - REPLAY_SPAN && p.start < now + 24 * HOUR && byEpgKey.has(p.epgKey)
       && !known.has(`${p.epgKey}|${p.start}`) && maybeRerun(p))
     const asked = leagues.filter((l) => programmes.some((p) => mayBeIn(p, l)))
@@ -205,37 +207,35 @@ export class Sports {
   }
 
   /** The programmes that may be a game, read for a whole hour's worth of the windows above at a time */
-  private sporty: { v: string, hour: number, list: Programme[] } | null = null
+  private sporty: { v: string, hour: number, list: Promise<Programme[]> } | null = null
 
   /**
    * Programmes from some days ago to 36 hours ahead whose genre, title or subtitle is about sport:
    * a superset for any moment of this hour (each caller narrows it to its own window). With
    * several guides that window is most of the programmes table, so it is read once, and in the
    * file's own order with only the columns that decide: through the index on when programmes end,
-   * the rows came from all over the file and took seconds whenever they weren't in memory, with
-   * the server waiting. Read again when the guides change or the hour does.
+   * the rows came from all over the file and took seconds whenever they weren't in memory. A little
+   * at a time (`Db.slowly`), as a second and more of it held up every stream. Read again when the
+   * guides change or the hour does.
    */
-  private sportyProgrammes (now: number): Programme[] {
+  private sportyProgrammes (now: number): Promise<Programme[]> {
     const v = this.app.v('programmes')
     const hour = Math.floor(now / HOUR)
     if (this.sporty?.v === v && this.sporty.hour === hour) return this.sporty.list
-    const from = hour * HOUR - REPLAY_SPAN
-    const to = (hour + 1) * HOUR + 36 * HOUR
+    const reading = { v, hour, list: this.readSporty(hour) }
+    this.sporty = reading
+    // (one that failed isn't kept: whoever asks next tries again)
+    reading.list.catch(() => { if (this.sporty === reading) this.sporty = null })
+    return reading.list
+  }
+
+  private async readSporty (hour: number): Promise<Programme[]> {
     const ids: number[] = []
-    const scan = this.app.db.stmt(
-      'SELECT id, title, sub, genre FROM programmes NOT INDEXED WHERE stop > ? AND start < ?'
+    await this.app.db.slowly<{ id: number, title: string, sub: string | null, genre: string | null }>(
+      'SELECT id, title, sub, genre FROM programmes NOT INDEXED WHERE stop > ? AND start < ?',
+      [hour * HOUR - REPLAY_SPAN, (hour + 1) * HOUR + 36 * HOUR],
+      ({ id, title, sub, genre }) => { if (sportyProgramme(title, sub, genre)) ids.push(id) }
     )
-    // Rows as plain arrays: making an object for each of a quarter of a million rows was most of
-    // the time (Node 22.16 and later can; older ones get the objects)
-    const quick = scan as unknown as { setReturnArrays?: (on: boolean) => void }
-    const arrays = typeof quick.setReturnArrays === 'function'
-    if (arrays) quick.setReturnArrays!(true)
-    type Scanned = [id: number, title: string, sub: string | null, genre: string | null]
-    for (const row of scan.all(from, to)) {
-      const r = row as unknown as Scanned & { id: number, title: string, sub: string | null, genre: string | null }
-      const [id, title, sub, genre] = arrays ? r : [r.id, r.title, r.sub, r.genre]
-      if (sportyProgramme(title, sub, genre)) ids.push(id)
-    }
     // Then all of the few that may be a game, descriptions included (matching reads them)
     const list: Programme[] = []
     for (let i = 0; i < ids.length; i += 500) {
@@ -245,12 +245,11 @@ export class Sports {
         ...some
       )
       list.push(...rows.map(toProgramme))
+      await soon()
     }
     // In the order the old query gave them (by end, then as stored): where a channel has two
     // programmes for one game, the first one is shown
-    list.sort((a, b) => a.stop - b.stop || Number(a.id) - Number(b.id))
-    this.sporty = { v, hour, list }
-    return list
+    return list.sort((a, b) => a.stop - b.stop || Number(a.id) - Number(b.id))
   }
 
   async get (viewer: Viewer, leagues: string[], tz: number, have?: string): Promise<SportsResult> {
@@ -297,7 +296,7 @@ export class Sports {
       + [viewer.kids, viewer.prefs.hideAdult, Math.floor(now / (5 * 60_000))].join()
     let m = this.matched.get(viewer.id)
     if (!m || m.key !== key) {
-      const found = unhurried(matchingGames({ games, ...this.candidates(viewer), now }))
+      const found = this.candidates(viewer).then((all) => unhurried(matchingGames({ games, ...all, now })))
       m = { key, found }
       this.matched.set(viewer.id, m)
       found.catch(() => { if (this.matched.get(viewer.id)?.found === found) this.matched.delete(viewer.id) })
@@ -307,8 +306,9 @@ export class Sports {
     const before = (await Promise.allSettled(leagues.flatMap((l) =>
       Array.from({ length: REPLAY_DAYS - 1 }, (_, i) => this.board(l, day(-2 - i), 12 * HOUR)))))
       .flatMap((r) => r.status === 'fulfilled' ? r.value : []).filter((g) => !all.has(g.id))
-    const replays = this.findReplays(viewer, [...before, ...yesterday, ...games], lists, now)
-    const reruns = await this.findReruns(viewer, leagues, day, [...yesterday, ...games], progGame, lists, now)
+    const sporty = await this.sportyProgrammes(now)
+    const replays = this.findReplays(viewer, [...before, ...yesterday, ...games], sporty, lists, now)
+    const reruns = await this.findReruns(viewer, leagues, day, [...yesterday, ...games], progGame, sporty, lists, now)
     const older = [...new Map([...before, ...reruns.old].map((g) => [g.id, g])).values()]
       .filter((g) => !all.has(g.id) && (replays.has(g.id) || reruns.options.has(g.id)))
       .sort((a, b) => b.start - a.start)

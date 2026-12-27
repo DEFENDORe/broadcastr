@@ -15,6 +15,7 @@ import { Icon } from '../../ui/Icon'
 import { shiftWords } from '../../ui/TimeShift'
 import { SearchField } from '../../ui/SearchField'
 import { ask } from '../../ui/ask'
+import { Failed } from '../../ui/Failed'
 import { programmeStore } from '../programme/store'
 import { Pick, Toggle } from './parts'
 
@@ -28,8 +29,8 @@ const KINDS: [ManagedFilter, string][] = [
   ['all', 'All'],
   ['hidden', 'Hidden'],
   ['guide', 'Custom guide'],
-  ['version', 'Custom default stream'],
-  ['joined', 'Merged'],
+  ['version', 'Custom default'],
+  ['joined', 'Several streams'],
   ['look', 'Custom name'],
 ]
 /** Putting everything of one kind back: what is asked, the button that does it, and what it is called */
@@ -147,7 +148,7 @@ function ChannelRow ({ c, admin, combined }: { c: ManagedChannel, admin: boolean
         </div>
       )}
       <Toggle
-        label={c.hidden ? `Show ${c.name}` : `Hide ${c.name}`}
+        label={`List ${c.name}`}
         checked={!c.hidden}
         onChange={(shown) => change(backend.setChannels(c.ids, { hidden: !shown }))}
       />
@@ -171,7 +172,9 @@ export function EachChannel () {
     const t = setTimeout(() => { setQ(typed.trim()); setLimit(STEP) }, 200)
     return () => clearTimeout(t)
   }, [typed])
-  const [list, loading] = useAsync(() => backend.manageChannels(q, show, limit), [q, show, limit, version], NONE)
+  const [list, loading, failed] = useAsync(
+    () => backend.manageChannels(q, show, limit), [q, show, limit, version], NONE
+  )
   const { rows, counts } = list
   const all = RESET[show]
   // (most are merged by their names: there is something to undo only where somebody did something)
@@ -217,10 +220,11 @@ export function EachChannel () {
         )}
       </div>
       <div className="cm-scroll" ref={box} onScroll={onScroll}>
+        {failed && !rows.length && <Failed failed={failed} what="The channels" />}
         <div className="cm-list">
           {rows.map((c) => <ChannelRow key={c.id} c={c} admin={admin} combined={combined} />)}
         </div>
-        {!rows.length && !loading && (
+        {!rows.length && !loading && !failed && (
           <p className="muted pad">
             {q ? `No channel is called “${q}”${show === 'all' ? '.' : ' here. Look under All.'}` : EMPTY[show]}
           </p>

@@ -36,6 +36,11 @@ const PLACES = [
   /^((?:\[\w+\] )?saving )(.+?)(: | from catch-up)/,
   /^(channel )(.+)(: (?:connecting|live|reconnecting|error|closing)\b)/,
   /^( +connection: .*? for [\d.]+ \w+ \()(.+)(\))$/,
+  /^((?:\[\w+\] )?)(.+?)(: \d+ new episodes?$)/,
+  /^((?:\[\w+\] )?)(.+?)( is on at another time: what was booked )/,
+  /^((?:\[\w+\] )?)(.+?)(: (?:not recorded|only a part was recorded) \()/,
+  /^((?:\[\w+\] )?)(.+?)(: (?:making the HDR picture SDR failed|provider refused the connection, retrying)\b)/,
+  /^((?:\[\w+\] )?)(.+?)(: the (?:graphics chip couldn't decode it|hardware encoder failed),)/,
   /(had no stream(?: free)? for )(.+?)( for [\d.]+ s$|\. In use by)/,
   /(In use by: )(?!nobody)(.+)(, for \d+ s)/,
 ]

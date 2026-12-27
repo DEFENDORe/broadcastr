@@ -4,8 +4,9 @@
 // client can't play the file as it is: audio converted (Dolby/DTS → AAC), container remuxed,
 // or the picture transcoded (HEVC on browsers without it, or a lower quality was asked for).
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { createHash } from 'node:crypto'
-import { access, constants } from 'node:fs/promises'
+import { access, constants, readFile, stat } from 'node:fs/promises'
 import { HOUR, MINUTE, isOwnSource } from '@broadcastr/core/lib/util'
 import { extname } from 'node:path'
 import type { ServerResponse } from 'node:http'
@@ -33,7 +34,8 @@ import {
 } from './encode'
 import type { Skip } from '@broadcastr/core/lib/skips'
 import { pickAudio, pickSubtitle, type TrackWishes } from '@broadcastr/core/lib/tracks'
-import { filesBeside, subsOf, vttFrom, type Sub } from './subs'
+import { filesBeside, oldText, subsOf, vttFrom, type Sub } from './subs'
+import { STRETCH, stretchOf } from './subStretch'
 import type { Skips } from './skips'
 import { LookAhead } from './ahead'
 import { ArchiveRoom } from './archiveRoom'
@@ -45,7 +47,7 @@ import type { Watched } from './tuners'
 import { sendFile } from './send'
 import {
   MIME, normVideo, plainColours, containerOf, inWords, notThere, langName, clientName,
-  serverSays, serverSaysOf, hopeless,
+  serverSays, serverSaysOf, hopeless, isDolby5, mayBeDolby5,
 } from './vodInfo'
 
 export type VodKind = 'movie' | 'episode'
@@ -82,6 +84,9 @@ export interface VodItem {
   duration?: number
 }
 
+/** A converted film that a plan promised is asked for within this long, or not at all (ms) */
+const PROMISED_MS = 10_000
+
 export class Vod {
   /** What each player reads of a provider's film, over one connection whatever it asks for at once */
   readonly films: FilmLanes
@@ -101,8 +106,10 @@ export class Vod {
   readonly stills = new Stills()
   readonly proxy: StreamProxy
   readonly ahead: LookAhead
-  /** May one more video be converted? (set by the server: channels make room too) */
-  roomToConvert: () => Promise<boolean> = () => Promise.resolve(true)
+  /** May one more video be converted? (set by the server: channels make room too.) It is counted from then on… */
+  roomToConvert: (promised?: string) => Promise<boolean> = () => Promise.resolve(true)
+  /** …until this is said */
+  promiseOver: (promised: string) => void = () => undefined
   /** Knows where intros and credits are (set by the server) */
   skipFinder?: Skips
   /** The media servers, as far as playing needs them: a name for a message, reading one again (set by the server) */
@@ -115,7 +122,7 @@ export class Vod {
   constructor (private app: App, private queries: Queries) {
     this.films = new FilmLanes(app)
     this.proxy = new StreamProxy(app)
-    this.ahead = new LookAhead(app, (id, m) => this.remember(id, m))
+    this.ahead = new LookAhead(app, (id, m) => this.remember(id, m), (slot, device) => this.films.handOn(slot, device))
   }
 
   // ---------------------------------------------------------------- items
@@ -144,7 +151,7 @@ export class Vod {
     return {
       kind,
       id,
-      title: `${s?.name ?? ''} S${e.season}E${e.episode}`,
+      title: `${s?.name ?? ''} S${e.season}E${numberOf(e)}`,
       input,
       local: !!e.path,
       sourceId: s?.sourceId ?? '',
@@ -160,7 +167,7 @@ export class Vod {
    */
   private known (it: VodItem): MediaProbe | undefined {
     const told = it.media?.video || it.media?.audio?.length ? it.media : undefined
-    return (told && !fromServer(it) ? told : this.looked(it.id)) ?? told
+    return (told && !fromServer(it) && !mayBeDolby5(told.video) ? told : this.looked(it.id)) ?? told
   }
 
   /** What a look into it found, if there was one */
@@ -181,7 +188,8 @@ export class Vod {
   /** Is there more to find out about this one than is known? */
   private worthALook (it: VodItem) {
     if ((this.closed.get(it.id) ?? 0) > Date.now()) return false
-    return fromServer(it) ? !this.looked(it.id) : !this.known(it)
+    const known = this.known(it)
+    return !known || (fromServer(it) && !this.looked(it.id)) || mayBeDolby5(known.video)
   }
 
   private remember (id: string, m: MediaProbe) {
@@ -198,11 +206,14 @@ export class Vod {
     return !!await this.ahead.look(it, page)
   }
 
-  /** What's in the file (cached; a provider file costs one connection to probe, once). */
-  async media (it: VodItem, gone?: AbortSignal): Promise<MediaProbe | undefined> {
+  /**
+   * What's in the file (cached; a provider file costs one connection to probe, once). `device`: about to play it, so
+   * that connection stays open for its player.
+   */
+  async media (it: VodItem, gone?: AbortSignal, device?: string): Promise<MediaProbe | undefined> {
     this.cant.delete(it.id)
     if (!this.worthALook(it) || kindOf(it.input) === 'hls' || !ff().probeOk) return this.known(it)
-    const found = await this.ahead.join(it.id, gone)
+    const found = await this.ahead.join(it.id, gone, device)
     if (gone?.aborted) throw superseded()
     if (found) return found
     // Two devices want the same film at once: one look is enough for both, and takes one stream
@@ -211,7 +222,7 @@ export class Vod {
       if (gone?.aborted) throw superseded()
       if (!this.worthALook(it)) return this.known(it)
     }
-    const look = this.lookInto(it, gone)
+    const look = this.lookInto(it, gone, device)
     const over = look.then(() => undefined, () => undefined)
     this.looking.set(it.id, over)
     try { return await look } finally { if (this.looking.get(it.id) === over) this.looking.delete(it.id) }
@@ -220,7 +231,7 @@ export class Vod {
   /** The looks into files going on right now, by the film's id */
   private looking = new Map<string, Promise<void>>()
 
-  private async lookInto (it: VodItem, gone?: AbortSignal): Promise<MediaProbe | undefined> {
+  private async lookInto (it: VodItem, gone?: AbortSignal, device?: string): Promise<MediaProbe | undefined> {
     const known = this.known(it)
     // A provider file costs a connection (or two, when ffprobe seeks); on a busy account try twice
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -238,6 +249,7 @@ export class Vod {
           signal: gone,
         })
         this.remember(it.id, m)
+        if (slot && device && !gone?.aborted) { this.films.handOn(slot, device); slot = null }
         return m
       } catch (e) {
         // (nobody waits for it any more: the stream goes to whatever that player asks for next)
@@ -299,8 +311,9 @@ export class Vod {
     resume?: number
     /** Aborted when the player wants something else before it is known how to play this */
     gone?: AbortSignal
-    /** The device it is for */
+    /** The device it is for, and whose: one that keeps no cookies is no device */
     device?: string
+    user?: string
   }): Promise<PlayPlan> {
     const base = `/api/vod/${it.kind}/${encodeURIComponent(it.id)}`
     const resume = opts.resume
@@ -315,7 +328,7 @@ export class Vod {
       throw new HttpError(404, inWords(said), 'missing')
     }
     if (!it.local) await this.films.leaderFirst(opts.device, it, opts.gone)
-    const media = await this.media(it, opts.gone)
+    const media = await this.media(it, opts.gone, opts.device)
     // (no other way of playing it will help)
     const cant = this.cant.get(it.id)
     if (cant) throw new HttpError(cant.status, cant.why, 'missing')
@@ -344,7 +357,7 @@ export class Vod {
       url: s.picture ? '' : `${base}/subs/${i}.vtt`,
       ...(s.picture ? { burn: true } : {}),
       // (a provider's film is never asked of the provider a second time for them: see serveSubs)
-      ...(!s.picture && !it.local && it.kind !== 'catchup' && keepsFilms() ? { kept: true } : {}),
+      ...(!s.picture && it.kind !== 'catchup' && (it.local ? spreadOut(s, media) : keepsFilms()) ? { kept: true } : {}),
     }))
     const audio = opts.audio ?? (opts.wishes ? pickAudio(media?.audio ?? [], opts.wishes.audioLang) : 0)
     // (by themselves only those that are text: one that is pictures converts the film, which somebody has to ask for.
@@ -411,7 +424,7 @@ export class Vod {
     }
 
     if (mode === 'transcode') {
-      if (!await this.roomToConvert()) {
+      if (!await this.letIn(opts.device ?? opts.user, it)) {
         if (!videoOk || burn !== undefined) throw this.noRoom()
         mode = 'remux'
         reason += ' (transcoding limit reached; picture unchanged)'
@@ -475,6 +488,28 @@ export class Vod {
     }
   }
 
+  /** What a plan said would be converted for a device, until the device asks for it */
+  private promised = new Map<string, ReturnType<typeof setTimeout>>()
+  /**
+   * May this be converted for that device? The place is its own until its ffmpeg runs (`began`), as somebody else's
+   * plan may be made in between, or for as long as a player may take to ask. One place a device: it plays one thing.
+   */
+  private async letIn (who: string | undefined, it: VodItem): Promise<boolean> {
+    const key = 'plan:' + (who ?? it.id)
+    this.began(key)
+    if (!await this.roomToConvert(key)) return false
+    clearTimeout(this.promised.get(key))
+    const timer = setTimeout(() => this.began(key), PROMISED_MS)
+    timer.unref?.()
+    this.promised.set(key, timer)
+    return true
+  }
+  private began (key: string) {
+    clearTimeout(this.promised.get(key))
+    this.promised.delete(key)
+    this.promiseOver(key)
+  }
+
   private noRoom () {
     const max = this.app.settings.maxTranscodes
     return new HttpError(
@@ -488,10 +523,12 @@ export class Vod {
    * `url`. What is in a recording is looked up; of catch-up that would cost a connection, so there the player says
    * so once it has found out (`force`). Undefined: it plays as it is.
    */
-  async converted (it: VodItem, caps: ClientCaps, force: boolean, url: string): Promise<PlayPlan | undefined> {
+  async converted (
+    it: VodItem, caps: ClientCaps, force: boolean, url: string, who?: string
+  ): Promise<PlayPlan | undefined> {
     const media = it.local ? await this.media(it) : undefined
     if ((!force && shows(media, caps)) || !ff().ok) return undefined
-    if (!await this.roomToConvert()) throw this.noRoom()
+    if (!await this.letIn(who, it)) throw this.noRoom()
     const codec = media?.video?.codec?.toUpperCase()
     const reason = `${codec ? codec + ' video' : 'Its picture format'} isn't supported by this player`
     const { duration } = it
@@ -533,7 +570,7 @@ export class Vod {
   }
 
   private checkBlocked (ctx: Ctx, it: VodItem) {
-    if (this.app.isBlocked(ctx.user?.id, it.id)) {
+    if (this.app.isBlocked(ctx.user?.id, it.id, ctx.device)) {
       throw new HttpError(403, 'An admin stopped this. Press play to start it again.', 'stopped')
     }
   }
@@ -577,15 +614,20 @@ export class Vod {
     }
   }
 
-  /** End a movie/episode stream (an admin, or a recording: `why`); its player is told not to reconnect */
+  /**
+   * End a movie/episode stream (an admin, or a recording: `why`); its player is told not to reconnect. Only that
+   * device's: another one of the profile may be playing the same film. A recording needs the stream they all play
+   * it from, so then all of them are told.
+   */
   stopSession (id: string, by: string, why?: string) {
     const sess = this.sessions.get(id)
     if (!sess) return false
+    const device = why ? undefined : sess.device
     if (sess.userId) {
-      this.app.blockFor(sess.userId, sess.itemId)
+      this.app.blockFor(sess.userId, sess.itemId, device)
       this.app.events.send(sess.itemKind === 'catchup'
         ? { type: 'stopped', kind: 'catchup', sourceId: sess.sourceId, by, why }
-        : { type: 'stopped', kind: 'vod', itemId: sess.itemId, by, why }, sess.userId)
+        : { type: 'stopped', kind: 'vod', itemId: sess.itemId, by, why }, sess.userId, device)
     }
     // Every open request of that player for that item (range requests, the ffmpeg stream)
     for (const res of this.requests.get(id) ?? []) res.destroy()
@@ -732,13 +774,16 @@ export class Vod {
       // skip back, a device that joins another): no connection, and the start is then known to the picture
       const kept = await keptAddress(it.input)
       const k = kept ? await keyframeAt(kept, t, {}).catch(() => undefined) : undefined
-      if (k) this.seekPoints.set(key, k)
+      if (k) this.pointAt(key, k)
       return k
     }
     const k = await keyframeAt(it.input, t, { userAgent: this.app.settings.userAgent }).catch(() => undefined)
-    if (this.seekPoints.size > 300) this.seekPoints.clear()
-    this.seekPoints.set(key, k ?? null)
+    this.pointAt(key, k ?? null)
     return k
+  }
+  private pointAt (key: string, k: { at: number, lead: number } | null) {
+    if (this.seekPoints.size > 300) this.seekPoints.clear()
+    this.seekPoints.set(key, k)
   }
 
   /** Why ffmpeg last gave nothing for someone's film (a stream that stays empty can't say so itself) */
@@ -801,9 +846,12 @@ export class Vod {
     if (!it.local) {
       if (it.kind !== 'catchup') await this.films.leaderFirst(ctx.device, it, gone.signal).catch(() => undefined)
       if (closed) return
-      slot = (it.kind !== 'catchup' && this.films.guest(ctx.device, it)) || await this.app.limiter.acquire(
+      const label = `${ctx.user?.name ?? 'someone'}: ${it.title}`
+      const ready = it.kind !== 'catchup' &&
+        (this.films.guest(ctx.device, it) || this.films.handed(ctx.device, it.input, label)?.slot)
+      slot = ready || await this.app.limiter.acquire(
         it.sourceId,
-        `${ctx.user?.name ?? 'someone'}: ${it.title}`,
+        label,
         { timeout: 6000, kind: 'vod', signal: gone.signal, soon: it.kind !== 'catchup' }
       ).catch((e) => closed ? null : this.refusedRoom(ctx, it, e))
     }
@@ -817,8 +865,12 @@ export class Vod {
     if (closed) return
     const copied = ['-c:v', 'copy', ...(hevc ? ['-tag:v', 'hvc1'] : [])]
     const burn = mode === 'transcode' ? this.drawn(it, ctx.query.get('burn')) : undefined
+    /** Dolby Vision's own colours couldn't be read: converted like any other picture, then */
+    let plainly = false
     const convert = (sdr: HdrKind | undefined) => mode === 'transcode'
-      ? videoEncodeArgs(s, quality, { hdr: sdr, video, id: it.id, burn })
+      ? videoEncodeArgs(s, quality, {
+        hdr: sdr, video: plainly && video ? { ...video, ...PLAIN } : video, id: it.id, burn,
+      })
       : undefined
     const http = /^https?:/i.test(it.input)
     // (catch-up is read from front to back: see serveHls)
@@ -914,6 +966,7 @@ export class Vod {
         throw e
       }
       current = p
+      if (mode === 'transcode') this.began('plan:' + (ctx.device ?? ctx.user?.id ?? it.id))
       p.stdout.on('data', (d: Buffer) => {
         if (lost) return
         // (said when something comes: until then it may turn out that nothing does, and that has a reason)
@@ -940,6 +993,11 @@ export class Vod {
       // The graphics chip would not do it (too many at once, a picture it doesn't know): the processor will
       if (enc && !refusal && !/No such file/i.test(err) && convertOtherwise(it.id, enc)) {
         this.app.log('warn', `${it.title}: ${chipFailed(enc)}`)
+        continue
+      }
+      if (isDolby5(video) && !plainly && !refusal && !/No such file/i.test(err)) {
+        this.app.log('warn', `${it.title}: its Dolby Vision colours couldn't be read, converting it as it is`)
+        plainly = true
         continue
       }
       // Washed-out colours are better than no picture
@@ -1025,9 +1083,12 @@ export class Vod {
       let slot: Slot | null = null
       if (!src.local) {
         if (src.item) await this.films.leaderFirst(ctx.device, src.item, signal)
-        slot = (src.item && this.films.guest(ctx.device, src)) || await this.app.limiter.acquire(
+        const label = `${user.name}: ${src.title}`
+        const ready = src.item &&
+          (this.films.guest(ctx.device, src) || this.films.handed(ctx.device, src.input, label)?.slot)
+        slot = ready || await this.app.limiter.acquire(
           src.sourceId,
-          `${user.name}: ${src.title}`,
+          label,
           { timeout: 6000, kind: 'vod', signal, soon: !!src.item }
         ).catch((e) => this.refusedRoom(ctx, src.item, e))
       }
@@ -1114,6 +1175,7 @@ export class Vod {
             kind: mode === 'transcode' ? 'transcode' : 'remux',
           })
           const proc = spawn()
+          if (mode === 'transcode') this.began('plan:' + (ctx.device ?? user.id))
           // Shows in Activity like any other movie stream
           this.sessions.set(vkey, {
             id: vkey,
@@ -1179,12 +1241,16 @@ export class Vod {
     const sub = this.subs(it, media)[index]
     if (!sub || sub.picture) throw new HttpError(404, 'No such subtitle track')
     if (ctx.res.destroyed) return
-    if (sub.file) { this.sendSubFile(ctx, it, sub.file); return }
+    if (sub.file) { await this.sendSubFile(ctx, it, sub.file, sub.lang); return }
+    if (it.local && ctx.query.get('kept') === '1' && spreadOut(sub, media)) return this.sendStretch(ctx, it, sub, media)
     // A provider's film, from what was read of it while it plays (filmKept.ts): the stretch from `t` on, as far
     // as it was read. The provider isn't asked, so a film on its one stream has subtitles too.
     if (!it.local && ctx.query.get('kept') === '1') {
       const from = Math.max(0, Number(ctx.query.get('t')) || 0)
-      const kept = await keptAddress(it.input)
+      // (the next minute or two: the player asks again in a moment. Asked for all of it, ffmpeg went through every
+      // gigabyte that was kept from there on, over and over, on the thread that has the channels too)
+      const length = media?.duration ?? it.duration
+      const kept = await keptAddress(it.input, length ? 2 * STRETCH / length : 1 / 40)
       ctx.res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' })
       if (!kept || ctx.res.destroyed) { ctx.res.end('WEBVTT\n\n'); return }
       const ff = spawnFfmpeg(
@@ -1242,13 +1308,55 @@ export class Vod {
     p.stdout.pipe(vttFrom(t)).pipe(ctx.res)
   }
 
+  /**
+   * The lines of the next minute of a film on this computer, with the film's own times, as with a provider's film.
+   * `x-subs-to`: how far that is (s), so the player knows when to ask for more.
+   */
+  private async sendStretch (ctx: Ctx, it: VodItem, sub: Sub, media: MediaProbe | undefined) {
+    const from = Math.max(0, Number(ctx.query.get('t')) || 0)
+    const part = await stretchOf(it.input, from, media?.duration ?? it.duration)
+    if (!part) throw new HttpError(404, 'The file is missing from disk.')
+    if (ctx.res.destroyed) { part.done(); return }
+    let p: FfProc
+    try {
+      p = spawnFfmpeg(
+        [
+          ...(from ? ['-ss', String(from)] : []), '-copyts', '-i', part.address,
+          '-map', `0:${sub.index}`, '-f', 'webvtt', 'pipe:1',
+        ],
+        { label: 'subtitles ' + it.title, kind: 'remux' }
+      )
+    } catch (e) { part.done(); throw e }
+    ctx.res.on('close', () => kill(p))
+    // (where the stretch ends the file does, for ffmpeg: what it had by then is the answer)
+    p.on('close', () => { part.done(); ctx.res.end() })
+    ctx.res.writeHead(200, {
+      'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store', 'x-subs-to': part.to.toFixed(1),
+    })
+    p.stdout.pipe(ctx.res, { end: false })
+  }
+
   /** A subtitle file beside a film, as WebVTT: from `?t=` on, counted from there, as a converted film is */
-  private sendSubFile (ctx: Ctx, it: VodItem, file: string) {
+  private async sendSubFile (ctx: Ctx, it: VodItem, file: string, lang?: string) {
     const t = Math.max(0, Number(ctx.query.get('t')) || 0)
+    // (nobody's subtitles are bigger than this: ffmpeg may see what it makes of such a file)
+    const small = await stat(file).then((f) => f.size < 20_000_000, () => false)
+    const text = small ? oldText(await readFile(file), lang) : undefined
+    if (ctx.res.destroyed) return
+    const kind = extname(file).slice(1).toLowerCase()
+    const input = text === undefined ? file : 'pipe:0'
+    const format = text === undefined ? [] : ['-f', kind === 'vtt' ? 'webvtt' : kind === 'ssa' ? 'ass' : kind]
     const p = spawnFfmpeg(
-      [...(t ? ['-ss', String(t)] : []), '-copyts', '-i', file, '-map', '0:s:0', '-f', 'webvtt', 'pipe:1'],
-      { label: 'subtitles ' + it.title, kind: 'remux' }
+      [
+        ...(t ? ['-ss', String(t)] : []), '-copyts', ...format, '-i', input,
+        '-map', '0:s:0', '-f', 'webvtt', 'pipe:1',
+      ],
+      { label: 'subtitles ' + it.title, kind: 'remux' },
+      text !== undefined
     )
+    // (it may end before it has read all of it)
+    p.stdin?.on('error', () => undefined)
+    p.stdin?.end(text)
     ctx.res.on('close', () => kill(p))
     ctx.res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' })
     p.stdout.pipe(vttFrom(t)).pipe(ctx.res)
@@ -1264,10 +1372,22 @@ const fromServer = (it: VodItem) => !it.local && isOwnSource(it.sourceId)
  */
 function shows (media: MediaProbe | undefined, caps: ClientCaps) {
   if (!media?.video) return true
+  // (converted where that can be done properly; else it is played as it is, as ever)
+  if (isDolby5(media.video) && ff().filters.has('tonemapx')) return false
   const v = normVideo(media.video.codec)
   return caps.video.includes(v) && plainColours(v, media.video.pixFmt, caps.video)
     && (!caps.hls || v === 'h264' || v === 'hevc')
 }
+
+/** A picture that is to be taken for one like any other */
+const PLAIN = { dolby5: false }
+
+/**
+ * Are these subtitles spread out over the whole of a file (Matroska), so that all of it has to be read for them?
+ * Then they are asked for a stretch at a time. (An MP4 has a list of where each line is.)
+ */
+const spreadOut = (s: Sub, media: MediaProbe | undefined) =>
+  s.index !== undefined && !s.picture && /matroska|webm/.test(media?.container ?? '')
 
 /** Files that don't say when each picture is due (AVI): ffmpeg has to work it out, or it gives up on them */
 const timed = (it: VodItem) =>

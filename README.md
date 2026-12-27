@@ -20,6 +20,7 @@ broadcastr comes with no channels, playlists or logins, and doesn't link to any.
 - **A real TV guide.** Your provider's guide, free guides for 32 countries one click away, and careful matching of guides to channels.
 - **Recordings.** One-off recordings, series rules, programmes you missed saved from your provider's catch-up, and warnings when two recordings need more streams than your provider allows.
 - **Your own library.** Movie and TV folders with artwork from TMDB, plus your Plex, Jellyfin and Emby servers.
+- **Away from home.** One switch opens your router's port, gets a certificate and answers over https. From out there every profile needs a password.
 - **Your phone is the remote.** Browse on the phone and play it on the TV, move what you're watching between devices, and type searches on the phone's keyboard.
 - **For the whole household.** Profiles with optional passwords, kids profiles, parental controls, and favourites, history and resume that follow you between devices.
 - **A source for other apps.** An Xtream Codes login for IPTV apps, an HDHomeRun tuner for Plex, Jellyfin and Emby, and M3U and XMLTV links.
@@ -61,7 +62,9 @@ See [Installation](docs/install.md) for every option, including Docker Compose, 
 | | |
 | --- | --- |
 | [Installation](docs/install.md) | Docker, the desktop app, Node.js, server options, hardware encoding and decoding |
+| [Updating from 0.2.0](docs/upgrading.md) | What works differently, and how to go back |
 | [Getting started](docs/getting-started.md) | First run, IPTV sources, guides, profiles, other devices |
+| [Watching away from home](docs/remote-access.md) | Remote access with one switch, what is different from outside, reverse proxies |
 | [Watching](docs/watching.md) | Live TV and the guide, recordings, movies and series, the player, controllers |
 | [Your media](docs/media.md) | Media folders, Plex, Jellyfin and Emby |
 | [Other apps](docs/other-apps.md) | IPTV apps, Plex/Jellyfin/Emby live TV, M3U and XMLTV |

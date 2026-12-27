@@ -2,20 +2,27 @@
 // reads file names, .nfo files and local artwork, and ffprobes new files. Items show up in Movies
 // and Series next to your IPTV content, under a virtual source per library.
 
-import { open, readdir, stat, readFile } from 'node:fs/promises'
-import { existsSync, type Stats } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
-import type { Library, Movie, Series, Episode, Source } from '@broadcastr/core/types'
+import type { Library, MediaProbe, Movie, Series, Episode, Source } from '@broadcastr/core/types'
+import type { Art } from '@broadcastr/core/lib/artInfo'
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { hash, uid } from '@broadcastr/core/lib/util'
 import type { App } from '../app'
 import type { Catalog } from '../data/catalog'
+import { tmdbOn } from '../data/tmdbKey'
 import { HttpError } from '../http/router'
 import { probe } from '../stream/probe'
-import { movieParams, seriesParams, episodeParams, MOVIE_COLS, SERIES_COLS, EPISODE_COLS } from '../db/rows'
+import {
+  movieParams, seriesParams, episodeParams, toEpisode, toMovie, MOVIE_COLS, SERIES_COLS, EPISODE_COLS,
+} from '../db/rows'
+import { carryOver, renumbered, showIdOf, type Move } from './carry'
+import { isUnder, look, statsOf, unfinished, withoutPieces, type KnownFile } from './look'
 import { FolderWatch } from './watch'
 import {
-  VIDEO_EXT, IMAGE_EXT, isSample, parseMovieName, parseEpisodeName, showFolderOf, seasonFolderOf, readNfo,
-  idHints,
+  IMAGE_EXT, READ_BY, discOf, idHints, movieNameOf, parseEpisodeName, parseMovieName, readNfo, seasonOf, showOf,
 } from './names'
 
 const ph = (cols: string) => cols.split(',').map(() => '?').join(', ')
@@ -24,25 +31,13 @@ const ph = (cols: string) => cols.split(',').map(() => '?').join(', ')
 const QUIET = 3000
 /** …but no longer than this, for a folder in which something is always going on */
 const PATIENCE = 60_000
-/** A new file has to stay the same for this long, or it is still being copied */
-const SETTLED = 2000
 /** One that was still being copied is looked at again after this */
 const AGAIN = 20_000
 /** How often watched folders are looked through anyway: network drives rarely say that something changed */
 const LOOK_EVERY = 15 * 60_000
+/** Files looked into at a time: on a disk most of it is waiting for ffprobe to start */
+const PROBES = Math.min(4, Math.max(1, availableParallelism() >> 1))
 
-interface KnownFile { path: string, item_id: string, size: number, mtime: number }
-/**
- * What is in a library's folders. `lost`: folders that couldn't be read, so nothing is known about what is in them.
- * `gone`: folders that were listed a moment before and weren't there when they were opened
- */
-interface Found {
-  files: { path: string, root: string }[]
-  dirs: string[]
-  lost: string[]
-  gone: string[]
-  problem?: string
-}
 interface Watched {
   watch: FolderWatch
   /** posters and .nfo files that came or changed since the last scan */
@@ -51,14 +46,12 @@ interface Watched {
   since?: number
 }
 
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const isUnder = (path: string, dir: string) => path.startsWith(dir.endsWith(sep) ? dir : dir + sep)
 /** A poster or .nfo: says something about the videos beside it */
 const isBeside = (path: string) => ['nfo', ...IMAGE_EXT].includes(extname(path).slice(1).toLowerCase())
-const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code
-const sameFile = (a: Stats, b: Stats) => a.size === b.size && a.mtimeMs === b.mtimeMs
-/** Can it be read, and is anything in it? (a drive that is taken out often leaves its folder behind, empty) */
-const hasSomething = (dir: string) => readdir(dir).then((names) => names.length > 0, () => false)
+/** What is in each folder, in small letters → as it is written */
+type Listings = Map<string, Promise<Map<string, string>>>
+
+const showId = (sourceId: string, key: string) => `${sourceId}:s:${hash(key.toLowerCase())}`
 
 export class MediaLibrary {
   /** Scan progress per library */
@@ -132,6 +125,9 @@ export class MediaLibrary {
     }, Math.max(0, Math.min(wait, w.since + Math.max(PATIENCE, wait) - now)))
     w.timer.unref?.()
   }
+
+  /** Is something being watched or recorded? Then files are looked into one at a time (set by the server) */
+  busy: () => boolean = () => false
 
   /** Other modules (media servers) add their own virtual source */
   extraVirtual: () => Source[] = () => []
@@ -252,76 +248,6 @@ export class MediaLibrary {
 
   // ---------------------------------------------------------------- scanning
 
-  private async walk (dir: string, root: string, found: Found, tv: boolean, depth = 0) {
-    if (depth > 8) return
-    let entries
-    try { entries = await readdir(dir, { withFileTypes: true }) } catch (e) {
-      // (a folder that was removed just now is gone; any other may be back in a moment)
-      if (depth && codeOf(e) === 'ENOENT') { found.gone.push(dir); return }
-      found.lost.push(dir)
-      if (!depth) found.problem = `${root} can't be reached. Its titles are kept until it is back.`
-      return
-    }
-    found.dirs.push(dir)
-    for (const e of entries) {
-      if (e.name.startsWith('.') || e.name.startsWith('@')) continue
-      const p = join(dir, e.name)
-      if (e.isDirectory()) await this.walk(p, root, found, tv, depth + 1)
-      else if (e.isFile() && VIDEO_EXT.has(extname(e.name).slice(1).toLowerCase())) {
-        if (!isSample(relative(root, p), tv)) found.files.push({ path: p, root })
-      }
-    }
-  }
-
-  /** Everything in the library's folders */
-  private async look (lib: Library, known: Map<string, KnownFile>, auto: boolean): Promise<Found> {
-    const found: Found = { files: [], dirs: [], lost: [], gone: [] }
-    for (const root of lib.paths) {
-      await this.walk(root, root, found, lib.kind === 'tv')
-      // A folder that went while its library was looked through may be the drive going: then every folder after
-      // it answers the same, and what is in those would be taken for deleted
-      const went = found.gone.some((dir) => isUnder(dir, root)) && !found.lost.includes(root)
-      if (went && !await hasSomething(root)) {
-        found.lost.push(root)
-        found.problem = `${root} can't be reached. Its titles are kept until it is back.`
-      }
-      // A drive that isn't connected is often an empty folder. Nobody asked for this scan, so
-      // it doesn't take that for "everything was deleted"
-      const empty = auto && !found.lost.includes(root) && !found.files.some((f) => isUnder(f.path, root))
-      if (empty && [...known.keys()].some((p) => isUnder(p, root))) {
-        found.lost.push(root)
-        found.problem =
-          `${root} is empty. Its titles are kept in case the drive isn't connected. If you removed them, press Scan.`
-      }
-    }
-    return found
-  }
-
-  private async stats (paths: string[]): Promise<Map<string, Stats | null>> {
-    const out = new Map<string, Stats | null>()
-    // (a few at a time: each is a round trip on a network drive)
-    for (let i = 0; i < paths.length; i += 16) {
-      await Promise.all(paths.slice(i, i + 16).map(async (p) => out.set(p, await stat(p).catch(() => null))))
-    }
-    return out
-  }
-
-  /** Which of these files are still being written */
-  private async unfinished (paths: string[], before: Map<string, Stats | null>): Promise<Set<string>> {
-    const out = new Set<string>()
-    if (!paths.length) return out
-    await pause(SETTLED)
-    const now = await this.stats(paths)
-    for (const p of paths) {
-      const a = before.get(p), b = now.get(p)
-      if (!a || !b || !sameFile(a, b)) { out.add(p); continue }
-      // Windows gives a file its full size at once, and keeps others out until the copy is done
-      if (process.platform !== 'win32') continue
-      try { await (await open(p, 'r')).close() } catch (e) { if (codeOf(e) === 'EBUSY') out.add(p) }
-    }
-    return out
-  }
-
   /**
    * Called after a scan (the server fetches metadata and artwork for the library). `fresh`: the
    * titles that are new or changed, when only those are worth looking at.
@@ -357,10 +283,13 @@ export class MediaLibrary {
     if (w) w.touched = new Set()
     try {
       const known = new Map(this.db.all<KnownFile>(
-        'SELECT path, item_id, size, mtime FROM library_files WHERE library_id = ?',
+        `SELECT path, item_id, size, mtime, COALESCE(n.read_by, 0) AS names
+         FROM library_files LEFT JOIN library_names n USING (library_id, path) WHERE library_id = ?`,
         id
       ).map((r) => [r.path, r]))
-      const found = await this.look(lib, known, auto)
+      const fresh = new Set<string>()
+      for (const show of this.readAnew(lib, known)) fresh.add(show)
+      const found = await look(lib, known, auto)
       // (something may have landed in a new folder before it was watched)
       const watching = this.isWatching(id)
       const more = w?.watch.sync(found.dirs)
@@ -373,12 +302,15 @@ export class MediaLibrary {
         for (const t of touched) if (dirname(t) === folder && (own || basename(t).startsWith(base))) return true
         return false
       }
-      const stats = await this.stats(found.files.map((f) => f.path))
+      const stats = await statsOf(found.files.map((f) => f.path))
+      if (lib.kind === 'movies') withoutPieces(found, stats, known)
       const isUnchanged = (path: string) => {
         const prev = known.get(path), st = stats.get(path)
         return !!prev && !!st && prev.size === st.size && prev.mtime === Math.round(st.mtimeMs) && !isTouched(path)
       }
       const changed = found.files.map((f) => f.path).filter((p) => !isUnchanged(p))
+      // Its name was read by an earlier version: read again, but what is in the file is known
+      const isStale = (path: string) => isUnchanged(path) && known.get(path)!.names !== READ_BY
       const there = new Set(found.files.map((f) => f.path))
       /** It is in the database, and that says where it is (the same film in two folders is one, also when one goes) */
       const isKept = (table: 'movies' | 'episodes', itemId: string) => {
@@ -390,18 +322,18 @@ export class MediaLibrary {
       const missing = [...known.values()].filter((r) => !there.has(r.path))
       const kept = missing.filter((r) => found.lost.some((dir) => isUnder(r.path, dir)))
       // (not watched: nobody would come back for them)
-      const unfinished = w ? await this.unfinished(changed, stats) : new Set<string>()
-      if (unfinished.size) this.soon(id, AGAIN)
-      if (quiet && changed.length === unfinished.size && missing.length === kept.length && !touched.size) {
+      const growing = w ? await unfinished(changed, stats) : new Set<string>()
+      if (growing.size) this.soon(id, AGAIN)
+      if (quiet && changed.length === growing.size && missing.length === kept.length && !touched.size
+        && !found.files.some((f) => isStale(f.path))) {
         if (lib.status !== found.problem) this.patch(id, { status: found.problem })
         return
       }
-      const files = found.files.filter((f) => !unfinished.has(f.path))
-      for (const p of unfinished) { const r = known.get(p); if (r) kept.push(r) }
+      const files = found.files.filter((f) => !growing.has(f.path))
+      for (const p of growing) { const r = known.get(p); if (r) kept.push(r) }
       // (listed, but it can't be looked at: removed this moment, or its drive is going. What is known of it stays)
       for (const f of files) { const r = stats.get(f.path) ? undefined : known.get(f.path); if (r) kept.push(r) }
       const seenFiles = new Set<string>()
-      const fresh = new Set<string>()
       const seenItems = { movies: new Set<string>(), series: new Set<string>(), episodes: new Set<string>() }
       let done = 0
       const insMovie = this.db.raw.prepare(`INSERT OR REPLACE INTO movies (${MOVIE_COLS}) VALUES (${ph(MOVIE_COLS)})`)
@@ -414,6 +346,7 @@ export class MediaLibrary {
       const insFile = this.db.raw.prepare(
         'INSERT OR REPLACE INTO library_files (path, library_id, item_id, kind, size, mtime) VALUES (?, ?, ?, ?, ?, ?)'
       )
+      const insNames = this.db.raw.prepare('INSERT INTO library_names (library_id, path, read_by) VALUES (?, ?, ?)')
       const seriesDone = new Map<string, Series>()
       const group = lib.name
       /**
@@ -433,8 +366,19 @@ export class MediaLibrary {
           continue
         }
         seenItems.episodes.add(r.item_id)
-        seenItems.series.add(r.item_id.slice(0, r.item_id.lastIndexOf(':')))
+        seenItems.series.add(showIdOf(r.item_id))
       }
+
+      const lists: Listings = new Map()
+      const media = this.prober(files.map((f) => f.path).filter((p) => stats.get(p) && !isUnchanged(p)))
+      /** The other videos in a film's folder: with several films in it, it isn't called after one of them */
+      const beside = new Map<string, string[]>()
+      for (const f of files) {
+        const folder = dirname(f.path)
+        const l = beside.get(folder)
+        if (l) l.push(basename(f.path)); else beside.set(folder, [basename(f.path)])
+      }
+      const rowOf = (table: string, itemId: string) => this.db.get(`SELECT * FROM ${table} WHERE id = ?`, itemId)
 
       for (const f of files) {
         if (removed()) return
@@ -448,20 +392,18 @@ export class MediaLibrary {
         if (lib.kind === 'movies') {
           const itemId = `${sid}:m:${hash(rel)}`
           seenItems.movies.add(itemId)
-          if (unchanged && isKept('movies', itemId)) continue
-          fresh.add(itemId)
-          const folder = dirname(f.path)
-          const base = basename(f.path, extname(f.path))
-          // "Movie (1999)/Movie (1999).mkv": the folder name is usually the cleanest
-          const folderName = folder !== f.root ? basename(folder) : ''
-          const parsed = folderName && /\b(19|20)\d{2}\b/.test(folderName)
-            ? parseMovieName(folderName)
-            : parseMovieName(base)
+          const isKnown = unchanged && isKept('movies', itemId)
+          if (isKnown && !isStale(f.path)) continue
+          const row = rowOf('movies', itemId)
+          const was = row && toMovie(row)
+          // (the film on a copied disc is called what the disc's folder is, not "00001")
+          const disc = discOf(rel)
+          const folder = disc === undefined ? dirname(f.path) : join(f.root, disc)
+          const base = disc === undefined ? basename(f.path, extname(f.path)) : basename(folder)
+          const parsed = movieNameOf(folder === f.root ? '' : basename(folder), base, beside.get(dirname(f.path)))
           const nfo = await this.nfo([join(folder, base + '.nfo'), join(folder, 'movie.nfo')])
-          const media = await this.probe(f.path)
-          const art = folder !== f.root
-            ? await this.findImages(folder, base)
-            : await this.findImages(folder, base, true)
+          const probed = isKnown ? was!.media : await media(f.path)
+          const art = await this.findImages(lists, folder, base, folder === f.root)
           const hints = idHints(rel)
           const m: Movie & { path: string } = {
             id: itemId,
@@ -475,37 +417,42 @@ export class MediaLibrary {
             rating: nfo?.rating,
             added: Math.round(st.mtimeMs),
             ext: extname(f.path).slice(1).toLowerCase(),
-            duration: media?.duration,
-            media,
+            duration: probed?.duration,
+            media: probed,
             path: f.path,
           }
+          const isOther = !!was && (was.name !== m.name || was.year !== m.year)
+          if (!isKnown || isOther) fresh.add(itemId)
           this.db.tx(() => {
             insMovie.run(...movieParams(m))
             insFile.run(f.path, id, itemId, 'movie', st.size, Math.round(st.mtimeMs))
+            insNames.run(id, f.path, READ_BY)
           })
-          if (nfo?.tmdbId || hints.tmdb) this.seedArt(itemId, nfo?.tmdbId ?? hints.tmdb!)
+          this.matchAgain(itemId, isOther, nfo?.tmdbId ?? hints.tmdb)
         } else {
-          const showDir = showFolderOf(rel)
-          const ep = parseEpisodeName(f.path, seasonFolderOf(rel))
-          const showName = showDir ?? ep?.show ?? basename(f.path, extname(f.path))
-          const seriesId = `${sid}:s:${hash(showName.toLowerCase())}`
+          const ep = parseEpisodeName(rel)
+          const { key: showKey, name: showName, depth } = showOf(rel, f.root)
+          const seriesId = showId(sid, showKey)
           if (!seriesDone.has(seriesId)) {
-            const showPath = showDir ? join(f.root, showDir) : dirname(f.path)
+            const showPath = join(f.root, ...rel.split(sep).slice(0, depth))
             const parsed = parseMovieName(showName)
             const nfo = await this.nfo([join(showPath, 'tvshow.nfo')])
-            const art = await this.findImages(showPath, '', true)
+            const art = await this.findImages(lists, showPath, '', true)
             const s: Series & { extra?: Record<string, unknown> } = {
               id: seriesId, sourceId: sid, name: nfo?.title || parsed.title, group, year: nfo?.year || parsed.year,
               poster: art.poster, plot: nfo?.plot, rating: nfo?.rating, added: Math.round(st.mtimeMs),
               extra: art.fanart ? { backdrop: art.fanart } : undefined,
             }
-            const existing = this.db.get<{ added: number | null }>('SELECT added FROM series WHERE id = ?', seriesId)
+            const existing = this.db.get<{ added: number | null, name: string, year: string | null }>(
+              'SELECT added, name, year FROM series WHERE id = ?', seriesId
+            )
             if (existing?.added && existing.added > (s.added ?? 0)) s.added = existing.added
             insSeries.run(...seriesParams(s))
             seriesDone.set(seriesId, s)
             seenItems.series.add(seriesId)
-            const hints = idHints(showName)
-            if (nfo?.tmdbId || hints.tmdb) this.seedArt(seriesId, nfo?.tmdbId ?? hints.tmdb!)
+            const isOther = !!existing && (existing.name !== s.name || (existing.year ?? undefined) !== s.year)
+            const again = this.matchAgain(seriesId, isOther, nfo?.tmdbId ?? idHints(showName).tmdb)
+            if (again || isOther) fresh.add(seriesId)
           } else {
             // Newest episode decides "recently added"
             this.db.run(
@@ -515,21 +462,28 @@ export class MediaLibrary {
           }
           const epId = `${seriesId}:${hash(rel)}`
           seenItems.episodes.add(epId)
-          if (unchanged && isKept('episodes', epId)) continue
-          fresh.add(seriesId)
+          const isKnown = unchanged && isKept('episodes', epId)
+          if (isKnown && !isStale(f.path)) continue
+          const row = rowOf('episodes', epId)
+          const was = row && toEpisode(row)
+          if (!isKnown) fresh.add(seriesId)
           const base = basename(f.path, extname(f.path))
           const nfo = await this.nfo([join(dirname(f.path), base + '.nfo')])
-          const media = await this.probe(f.path)
-          const thumb = await this.findImages(dirname(f.path), base)
+          const probed = isKnown ? was!.media : await media(f.path)
+          const thumb = await this.findImages(lists, dirname(f.path), base)
+          const first = nfo?.episode ?? ep?.episode ?? 0
+          const sameSeason = nfo?.season === undefined || nfo.season === ep?.season
+          const last = sameSeason && ep?.episodeEnd && ep.episodeEnd > first ? ep.episodeEnd : undefined
           const e: Episode & { path: string } = {
             id: epId,
             seriesKey: seriesId,
-            season: nfo?.season ?? ep?.season ?? 1,
-            episode: nfo?.episode ?? ep?.episode ?? 0,
-            title: nfo?.title || ep?.title || (ep ? `Episode ${ep.episode}` : base),
+            season: nfo?.season ?? ep?.season ?? seasonOf(rel) ?? 1,
+            episode: first,
+            last,
+            title: nfo?.title || ep?.title || (ep ? `Episode ${numberOf({ episode: first, last })}` : base),
             plot: nfo?.plot,
-            duration: media?.duration,
-            media,
+            duration: probed?.duration,
+            media: probed,
             image: thumb.thumb ?? thumb.poster,
             ext: extname(f.path).slice(1).toLowerCase(),
             airDate: nfo?.aired ?? ep?.date,
@@ -537,7 +491,9 @@ export class MediaLibrary {
           }
           this.db.tx(() => {
             insEp.run(...episodeParams(e))
+            if (was) renumbered(this.db, seriesId, was, e)
             insFile.run(f.path, id, epId, 'episode', st.size, Math.round(st.mtimeMs))
+            insNames.run(id, f.path, READ_BY)
           })
         }
         if (done % 25 === 0) {
@@ -550,7 +506,7 @@ export class MediaLibrary {
       this.db.tx(() => {
         for (const [p, r] of known) {
           if (seenFiles.has(p)) continue
-          this.db.run('DELETE FROM library_files WHERE path = ?', p)
+          this.db.run('DELETE FROM library_files WHERE library_id = ? AND path = ?', id, p)
           // (moved to another of the library's folders, it is the same title still)
           if (lib.kind === 'movies' ? seenItems.movies.has(r.item_id) : seenItems.episodes.has(r.item_id)) continue
           if (lib.kind === 'movies') this.db.run('DELETE FROM movies WHERE id = ?', r.item_id)
@@ -622,6 +578,51 @@ export class MediaLibrary {
     return out
   }
 
+  /**
+   * Which shows files are of may be read differently than before: what people have of them goes along, before anything
+   * is looked at. The shows that got something.
+   */
+  private readAnew (lib: Library, known: Map<string, KnownFile>): Set<string> {
+    const moves: Move[] = []
+    if (lib.kind === 'tv') {
+      for (const r of known.values()) {
+        if (r.names === READ_BY) continue
+        const tail = r.item_id.slice(r.item_id.lastIndexOf(':') + 1)
+        const root = lib.paths.find((p) => isUnder(r.path, p) && hash(relative(p, r.path)) === tail)
+        if (!root) continue
+        const { key, name } = showOf(relative(root, r.path), root)
+        const to = `${showId('lib:' + lib.id, key)}:${tail}`
+        if (to !== r.item_id) moves.push({ path: r.path, from: r.item_id, to, show: parseMovieName(name) })
+      }
+    }
+    if (moves.length) {
+      carryOver(this.db, lib.id, moves, !tmdbOn(this.app.settings))
+      for (const m of moves) known.get(m.path)!.item_id = m.to
+      this.app.onNumbersMoved()
+      this.app.changed(['series', 'episodes', 'matches', 'art', 'favorites', 'progress', 'mygroups'])
+    }
+    return new Set(moves.map((m) => showIdOf(m.to)))
+  }
+
+  /** Looks into these files, the next few while one is waited for */
+  private prober (paths: string[]) {
+    const ahead = new Map<string, Promise<MediaProbe | undefined>>()
+    const asked = new Set<string>()
+    let at = 0
+    return (path: string) => {
+      const job = ahead.get(path) ?? this.probe(path)
+      ahead.delete(path)
+      asked.add(path)
+      const most = this.busy() ? 1 : PROBES
+      while (ahead.size < most - 1 && at < paths.length) {
+        const next = paths[at++]
+        if (asked.has(next) || ahead.has(next)) continue
+        ahead.set(next, this.probe(next))
+      }
+      return job
+    }
+  }
+
   private async probe (path: string) {
     try {
       return await probe(path, { timeout: 60_000 })
@@ -637,10 +638,14 @@ export class MediaLibrary {
   }
 
   /** poster.jpg / folder.jpg / <name>-poster.jpg, fanart / backdrop, <name>-thumb.jpg */
-  private async findImages (dir: string, base: string, folderLevel = false) {
-    let names: string[] = []
-    try { names = await readdir(dir) } catch { return {} as { poster?: string, fanart?: string, thumb?: string } }
-    const lower = new Map(names.map((n) => [n.toLowerCase(), n]))
+  private async findImages (lists: Listings, dir: string, base: string, folderLevel = false) {
+    // (each folder is listed once in a scan: a thousand films in one had it listed a thousand times)
+    let list = lists.get(dir)
+    if (!list) {
+      list = readdir(dir).then((names) => new Map(names.map((n) => [n.toLowerCase(), n])), () => new Map())
+      lists.set(dir, list)
+    }
+    const lower = await list
     const find = (stems: string[]) => {
       for (const s of stems) {
         for (const ext of IMAGE_EXT) {
@@ -672,13 +677,21 @@ export class MediaLibrary {
     return Buffer.from(p, 'base64url').toString()
   }
 
-  /** An id from an .nfo or the file name lets TMDB matching skip the search */
-  private seedArt (id: string, tmdbId: number) {
+  /**
+   * After its name was read: an id from an .nfo or the file name says which title it is, and what is called something
+   * else now is looked up again. A match chosen by hand stays, whatever the file says. True: it is to be looked up.
+   */
+  private matchAgain (id: string, isOther: boolean, tmdbId: number | undefined) {
     const cur = this.db.get<{ data: string }>('SELECT data FROM art WHERE id = ?', id)
-    const art = cur ? JSON.parse(cur.data) : { id }
-    if (art.tmdbId === tmdbId || art.manual) return // a match fixed by hand wins over the file's hint
-    this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', id, JSON.stringify({ ...art, tmdbId }))
+    const art: Art = cur ? JSON.parse(cur.data) : { id }
+    if (art.manual !== undefined || (tmdbId && art.tmdbId === tmdbId)) return false
+    if (!tmdbId && !(isOther && cur && tmdbOn(this.app.settings))) return false
+    // Nothing of the other title may stay, or this one has its poster (but the age rating, until there is another:
+    // a kids profile goes by it)
+    const next: Art = { id, ...(art.cert ? { cert: art.cert } : {}), ...(tmdbId ? { tmdbId } : {}) }
+    this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', id, JSON.stringify(next))
     this.app.changed(['matches'])
+    return true
   }
 
   close () {

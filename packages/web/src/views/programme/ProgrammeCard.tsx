@@ -19,7 +19,7 @@ import {
   OnTvCast, OnTvCastWaiting, OnTvFacts, OnTvFactsWaiting, OnTvPoster, OnTvPosterWaiting, useOnTvKnown,
 } from './OnTv'
 import { programmeStore } from './store'
-import { lockTip, moveFavourite, toggleLock, useProgramme, whenIs } from './useProgramme'
+import { lockTip, moveFavourite, useLock, useProgramme, useSeriesRule, whenIs } from './useProgramme'
 
 /** Between the card and the edge of the screen */
 const EDGE = 8
@@ -79,8 +79,10 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
 }) {
   const a = useProgramme({ ch, block, lineup })
   const { p, live, past, archive, state, here, behind } = a
+  const series = useSeriesRule(ch, p?.title)
   const isAdmin = useIsAdmin()
   const pinSet = useApp((s) => !!s.server?.parentalPin)
+  const [locked, toggleLock] = useLock(ch)
   const whole = !onMore
   const go = async (fn: () => unknown) => { try { await fn() } catch (e) { toast(errMsg(e), 'error') } }
   /** Chosen: the card goes, and it is done */
@@ -159,6 +161,15 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
             run={act(a.fromStart)}
           />
         )}
+        {live && p && a.recordingHere && (
+          <Item
+            icon="record"
+            name="Recording now"
+            on
+            tip="The server is recording this. Go to Recordings to stop it, or to record for longer."
+            run={() => { if (onMore) onDone(); a.showRecording() }}
+          />
+        )}
         {live && p && !a.recordingHere && (
           <Item
             icon="record"
@@ -205,9 +216,12 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
         {!past && p && (
           <Item
             icon="series"
-            name="Record every new episode"
-            tip="Record every new episode of this programme on this channel from now on. Change or stop it under Recordings → Series."
-            run={act(a.recordSeries)}
+            name={series.rule ? 'Stop recording the series' : 'Record every new episode'}
+            on={!!series.rule}
+            tip={series.rule
+              ? 'Every new episode is recorded. Stop that: recordings already made are kept.'
+              : 'Record every new episode of this programme on this channel from now on. Change or stop it under Recordings → Series.'}
+            run={act(series.rule ? series.stop : a.recordSeries)}
           />
         )}
         {!live && p && (
@@ -264,11 +278,11 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
         )}
         {whole && isAdmin && (
           <Item
-            icon={ch.locked ? 'lock' : 'unlock'}
-            name={ch.locked ? 'Unlock channel' : 'Lock channel'}
-            on={ch.locked}
-            tip={lockTip(!!ch.locked, pinSet)}
-            run={act(() => toggleLock({ kind: 'channel', id: ch.id, name: ch.name, locked: !!ch.locked }))}
+            icon={locked ? 'lock' : 'unlock'}
+            name={locked ? 'Unlock channel' : 'Lock channel'}
+            on={locked}
+            tip={lockTip(locked, pinSet)}
+            run={act(toggleLock)}
           />
         )}
         {whole && isAdmin && (

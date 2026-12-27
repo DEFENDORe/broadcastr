@@ -63,6 +63,11 @@ function videoButton (): (down: boolean) => boolean {
   }
 }
 
+/** Keys that turn something on or off, or do a thing once: a held one says so over and over */
+const ONCE = new Set([
+  'k', 'f', 'p', 'm', 'r', 'LastChannel', 'Backspace', 'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop',
+])
+
 /** Player shortcuts that work anywhere (when not typing). */
 export function installShortcuts () {
   const video = videoButton()
@@ -108,6 +113,12 @@ export function installShortcuts () {
     const onPicture = t.tagName !== 'BUTTON' && !(t instanceof HTMLInputElement) && !t.closest?.('.sp')
     // The list of channels over the picture has pages of its own
     const inList = !!t.closest?.('.chp')
+    // (once is once: held a little long, K paused and played by turns, and R began recording after recording. A
+    // held space or Enter on a button is the button's own business.)
+    if (e.repeat && (ONCE.has(e.key) || (e.key === ' ' && inPlayer && t.tagName !== 'BUTTON'))) {
+      e.preventDefault()
+      return
+    }
     let handled = true
     switch (e.key) {
       case 'k': player.togglePlay(); break
@@ -115,7 +126,7 @@ export function installShortcuts () {
       // (a remote with play and pause as buttons of their own)
       case 'MediaPlay': if (firstPress() && still) player.togglePlay(); break
       case 'MediaPause': if (firstPress() && !still) player.togglePlay(); break
-      case 'MediaStop': player.stop(); break
+      case 'MediaStop': closeVideo(); break
       case ' ': if (inPlayer && t.tagName !== 'BUTTON') player.togglePlay(); else handled = false; break
       case 'f': toggleBrowserFullscreen(); break
       case 'p': if (pipSupported()) togglePip(); else handled = false; break

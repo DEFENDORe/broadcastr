@@ -3,13 +3,13 @@
 
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
-import net from 'node:net'
+import { freePort } from './freePort'
 
 interface StartMsg {
   type: 'start'
   serverDir: string
   ports: number[]
-  opts: { dataDir: string, ownerToken: string, ownerName: string, bundledFfmpeg?: string, webDir?: string }
+  opts: { dataDir: string, ownerName: string, bundledFfmpeg?: string, webDir?: string }
 }
 
 type RunningServer = {
@@ -17,7 +17,7 @@ type RunningServer = {
   port: number
   close: () => Promise<void>
   activity: () => { tuners: number, viewers: number, recordings: number }
-  app: { settings: { allowRemote: boolean } }
+  app: { settings: { allowRemote: boolean, recordingsDir: string } }
 }
 
 const port = (process as unknown as {
@@ -32,7 +32,9 @@ let srv: RunningServer | null = null
 let timer: NodeJS.Timeout | null = null
 
 const report = () => {
-  if (srv) send({ type: 'activity', ...srv.activity(), allowRemote: srv.app.settings.allowRemote })
+  if (!srv) return
+  const { allowRemote, recordingsDir } = srv.app.settings
+  send({ type: 'activity', ...srv.activity(), allowRemote, recordingsDir: recordingsDir || undefined })
 }
 
 port.on('message', async ({ data }) => {
@@ -68,17 +70,3 @@ port.on('message', async ({ data }) => {
     report()
   }
 })
-
-/**
- * The first of the preferred ports nothing else is using (so other devices get a stable address), else any free
- * one.
- */
-async function freePort (ports: number[]) {
-  const tryPort = (p: number) => new Promise<number | null>((resolve) => {
-    const s = net.createServer()
-    s.once('error', () => resolve(null))
-    s.listen(p, '0.0.0.0', () => { const got = (s.address() as net.AddressInfo).port; s.close(() => resolve(got)) })
-  })
-  for (const p of ports) { const ok = await tryPort(p); if (ok) return ok }
-  return (await tryPort(0)) ?? 0
-}

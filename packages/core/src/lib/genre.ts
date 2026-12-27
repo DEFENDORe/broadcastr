@@ -10,7 +10,8 @@ export const KINDS: [Kind, string][] = [
   ['docs', 'Documentaries'], ['music', 'Music'],
 ]
 
-const words = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}])(${list})(?![\\p{L}\\p{N}])`, 'iu')
+/** (what comes before is matched along with it: Safari before 16.4 can't look back, and the app didn't start there) */
+const words = (list: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(${list})(?![\\p{L}\\p{N}])`, 'iu')
 
 const MOVIE = words('(tv |feature )?(movies?|films?)|cin[eé]ma|(spiel|speel)film|pel[ií]culas?|filme')
 const SPORT = words('sports?|sporting event|sports event|football|soccer|hockey|basketball|baseball|softball|tennis'

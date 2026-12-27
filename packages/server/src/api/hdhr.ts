@@ -7,20 +7,77 @@ import os from 'node:os'
 import { crc32 } from 'node:zlib'
 import type { Channel, User } from '@broadcastr/core/types'
 import type { App } from '../app'
+import type { Viewer } from '../data/queries'
 import { HttpError, type Ctx } from '../http/router'
+import { numberChannels, type OldTuner } from './channelNumbers'
 import type { Outputs, OutputServices } from './outputs'
 import { open, xmlEsc } from './format'
+import { onlyHead } from './longAnswer'
 
 export class HdHomeRun {
   constructor (private app: App, private s: OutputServices, private out: Outputs) {}
 
-  /** Whose channels the tuner has: it can't ask who is there, so an admin picks */
+  /**
+   * The tuner has the server's lineup, every channel of it: it can't ask who is there, so it is nobody's own
+   * (no favourites, no profile's limits), and what plays is in nobody's history. The first admin answers for it:
+   * is asked before a recording takes its stream.
+   */
   private user (): User | null {
-    const st = this.app.settings
-    if (!st.hdhrEnabled) return null
-    return (st.hdhrUserId && this.app.auth.user(st.hdhrUserId))
-      || this.app.auth.users().find((u) => u.role === 'admin')
-      || null
+    if (!this.app.settings.hdhrEnabled) return null
+    return this.app.auth.users().find((u) => u.role === 'admin') ?? null
+  }
+
+  /** The lineup as nobody's own: what is locked or left out of it stays away, and nothing else */
+  private viewer (user: User): Viewer {
+    const v = this.s.userdata.viewer(user)
+    return { ...v, kids: false, maxRating: undefined, allowUnrated: true, prefs: { ...v.prefs, hideAdult: false } }
+  }
+
+  /** The number each channel was once given (it stays: channelNumbers.ts) */
+  private numbers?: Map<string, number>
+  private async numbered (list: Channel[], user: User) {
+    const { db } = this.app
+    const own = (id: string) => this.out.num(id)
+    let first: Channel[] = []
+    if (!this.numbers) {
+      const kept = db.kvGet<Record<string, number>>('hdhrNumbers')
+      // The first time they stay what other apps know, and those were given to what the tuner had until then: a
+      // profile's channels (the first admin's, if none was chosen), or its favourites
+      if (!kept) {
+        const was = db.kvGet<OldTuner>('hdhrWas')
+        const mine = this.s.userdata.viewer((was?.userId && this.app.auth.user(was.userId)) || user)
+        first = open(await this.s.queries.channelsFor(mine, was?.favorites ? 'fav' : 'all'))
+      }
+      // (somebody else may have asked meanwhile)
+      this.numbers ??= new Map(Object.entries(kept ?? {}))
+    }
+    const given = this.numbers
+    const changed = [first, list].filter((l) => numberChannels(l, given, own)).length > 0
+    // Channels come and go by the thousand (one for each game): once most are gone, those give their numbers back
+    if (changed && given.size > 2 * list.length + 5000) {
+      const there = new Set(db.all<{ id: string }>('SELECT id FROM channels').map((r) => r.id))
+      for (const id of given.keys()) if (!there.has(id)) given.delete(id)
+    }
+    if (changed) {
+      db.kvSet('hdhrNumbers', Object.fromEntries(given))
+      db.run("DELETE FROM kv WHERE key = 'hdhrWas'")
+    }
+    return given
+  }
+
+  /** The first numbers are given as the server starts: a playlist that is read again may count its channels anew */
+  async begin () {
+    const user = this.user()
+    if (!user || this.app.db.kvGet('hdhrNumbers')) return
+    const list = open(await this.s.queries.channelsFor(this.viewer(user), 'all'))
+    await this.out.numberAll(list.map((c) => c.id))
+    await this.numbered(list, user)
+  }
+
+  /** How many channels it has, while it is on (some apps can't take very many) */
+  async size (): Promise<number | undefined> {
+    const user = this.user()
+    return user ? open(await this.s.queries.channelsFor(this.viewer(user), 'all')).length : undefined
   }
 
   deviceId () {
@@ -34,10 +91,12 @@ export class HdHomeRun {
 
   /** One of the addresses an HDHomeRun tuner answers at */
   async serve (ctx: Ctx, p: string) {
+    // A tuner has no sign-in: it is for the home network, and there is no setting that makes it otherwise
+    if (ctx.outside) throw new HttpError(403, 'The HDHomeRun tuner only answers on the home network.', 'off')
     const user = this.user()
     if (!user) throw new HttpError(404, 'The HDHomeRun tuner is turned off (Settings → Devices & apps).')
     const base = this.out.base(ctx) + '/hdhr'
-    const viewer = this.s.userdata.viewer(user)
+    const viewer = this.viewer(user)
     const tuners = this.app.settings.hdhrTuners || 4
     if (p === '/discover.json') {
       return ctx.json({
@@ -67,19 +126,17 @@ export class HdHomeRun {
       ctx.res.end(`<?xml version="1.0" encoding="UTF-8"?><root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major><minor>0</minor></specVersion><URLBase>${xmlEsc(base)}</URLBase><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><friendlyName>broadcastr</friendlyName><manufacturer>Silicondust</manufacturer><modelName>HDTC-2US</modelName><modelNumber>HDTC-2US</modelNumber><serialNumber></serialNumber><UDN>uuid:${this.deviceId()}</UDN></device></root>`)
       return
     }
-    const list = open(await this.s.queries.channelsFor(viewer, this.app.settings.hdhrFavoritesOnly ? 'fav' : 'all'))
-    this.out.numberAll(list.map((c) => c.id))
-    // (every playlist counts from 1, and an app takes two channels with one number for the same one)
-    const numbers = new Map<string, number>()
-    const taken = new Set<number>()
-    const give = (c: Channel, n: number) => { taken.add(n); numbers.set(c.id, n) }
-    for (const c of list) if (c.num !== undefined && !taken.has(c.num)) give(c, c.num)
-    for (const c of list) {
-      if (numbers.has(c.id)) continue
-      let n = this.out.num(c.id)
-      while (taken.has(n)) n += 10_000
-      give(c, n)
+    const m = /^\/auto\/v([\d.]+)$/.exec(p)
+    if (m) {
+      const id = this.out.idOf(Number(m[1]))
+      if (!id) throw new HttpError(404, 'No such channel')
+      this.out.allowed(viewer, 'live', id)
+      return this.out.liveStream(ctx, id, user, 'HDHomeRun client', true)
     }
+    if (p === '/guide.xml' && onlyHead(ctx, 'application/xml; charset=utf-8')) return
+    const list = open(await this.s.queries.channelsFor(viewer, 'all'))
+    await this.out.numberAll(list.map((c) => c.id))
+    const numbers = await this.numbered(list, user)
     const guideNumber = (c: Channel) => String(numbers.get(c.id))
     if (p === '/lineup.json') {
       return ctx.json(list.map((c) => ({
@@ -89,14 +146,8 @@ export class HdHomeRun {
         HD: /\bHD|FHD|UHD|4K\b/i.test(c.name) ? 1 : 0,
       })))
     }
-    if (p === '/guide.xml') return this.out.lists.xmltv(ctx, list, guideNumber)
-    const m = /^\/auto\/v([\d.]+)$/.exec(p)
-    if (m) {
-      const id = this.out.idOf(Number(m[1]))
-      if (!id) throw new HttpError(404, 'No such channel')
-      this.out.allowed(this.s.userdata.viewer(user), 'live', id)
-      return this.out.liveStream(ctx, id, user, 'HDHomeRun client')
-    }
+    // (with the number the tuner gives it: its provider's own may be another channel's here)
+    if (p === '/guide.xml') return this.out.lists.xmltv(ctx, list, guideNumber, (c) => numbers.get(c.id))
     throw new HttpError(404, 'Not found')
   }
 

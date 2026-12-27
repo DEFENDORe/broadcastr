@@ -1,5 +1,6 @@
 // The small player along the bottom while you browse.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { fmtTime } from '@broadcastr/core/lib/util'
 import { useNow, useEpgVersion } from '../lib/hooks'
 import { useCouch } from '../input/couch'
@@ -59,7 +60,7 @@ export function MiniControls () {
   const [ink, inked] = useInk(logo)
   const sub = s.error ? s.error
     : isLive ? (programme ? `${programme.title} · ${fmtTime(programme.start)}–${fmtTime(programme.stop)}` : 'Live TV')
-      : item.kind === 'episode' ? `S${item.episode.season} · E${item.episode.episode}  ${item.episode.title}`
+      : item.kind === 'episode' ? `S${item.episode.season} · E${numberOf(item.episode)}  ${item.episode.title}`
         : item.kind === 'catchup' ? `${item.programme.title} · catch-up`
           : item.kind === 'movie' ? [item.movie.year, 'Movie'].filter(Boolean).join(' · ')
             : item.kind === 'recording' ? `Recording · ${item.recording.channelName ?? ''}` : ''

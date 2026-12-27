@@ -21,6 +21,8 @@ let dir, provider, FilmReader
 let asked = [], open = 0, breaks = 0, films = 0
 /** So much a second (bytes), in one go: some send a film little faster than it plays. 0: all there is */
 let portion = 0
+/** This many answers begin and then stop coming, with the connection still open */
+let silent = 0
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'bcr-reader-'))
@@ -48,6 +50,7 @@ before(async () => {
       send()
       return
     }
+    if (silent) { silent--; res.write(FILM.subarray(from, from + 2 * MB)); return }
     if (!breaks) { res.end(FILM.subarray(from)); return }
     breaks--
     res.write(FILM.subarray(from, from + 2 * MB), () => setTimeout(() => res.destroy(), 20))
@@ -57,7 +60,7 @@ before(async () => {
 beforeEach(async () => {
   while (open) await sleep(10)
   asked = []
-  breaks = portion = 0
+  breaks = portion = silent = 0
 })
 after(() => {
   provider.close()
@@ -102,6 +105,22 @@ test('read from front to back, also over connections that break off', async () =
   await take(reader, t, 40 * MB)
   assert.equal(t.at, FILM.length)
   assert.ok(asked.length <= 4, `asked at ${asked}`)
+  reader.close()
+})
+
+test('a provider that holds the connection and sends nothing more is hung up on, and asked for the rest', async () => {
+  silent = 1
+  const reader = await reading()
+  const t = reader.enter(0)
+  const began = Date.now()
+  await take(reader, t, 2 * MB)
+  // (nobody waits: it is left alone)
+  assert.deepEqual(asked, [0])
+  await reader.more(t)
+  assert.ok(Date.now() - began >= 9000, 'given its time')
+  await take(reader, t, 4 * MB)
+  assert.deepEqual(asked, [0, 2])
+  assert.ok(lags.at(-1) >= 1000, 'and longer than usual to notice the hang-up')
   reader.close()
 })
 

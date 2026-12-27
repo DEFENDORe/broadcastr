@@ -4,6 +4,8 @@
 import { EventEmitter } from '../lib/emitter'
 import { SaxesParser, SaxesTagPlain } from 'saxes'
 import { parseXmltvDate } from './XmltvDate'
+import { Decoder } from './decode'
+import { XmlCleaner } from './xmlClean'
 
 interface TV {
   date?: string
@@ -253,13 +255,16 @@ export class XmltvParser extends EventEmitter {
   private channelsParsed: number = 0
   private programmesParsed: number = 0
   private reader: ReadableStreamDefaultReader<Uint8Array>
-  private decoder = new TextDecoder()
+  private decoder = new Decoder(true)
+  private cleaner = new XmlCleaner()
   private parser: SaxesParser
   private bytesRead = 0
   private size = 0
   private lastProgress = 0
   private simplify: boolean
   private abort: boolean = false
+  /** Waited for after each piece, so that whoever writes down what is read can pause the reading */
+  public throttle: (() => Promise<void> | void) | null = null
 
   constructor (input: ReadableStream<Uint8Array>, size: number = 0, simplify: boolean = false) {
     super()
@@ -284,7 +289,7 @@ export class XmltvParser extends EventEmitter {
         }
         const chunk = await this.reader.read()
         if (chunk.done) {
-          const tail = this.decoder.decode()
+          const tail = this.cleaner.push(this.decoder.text(), true)
           if (tail) this.parser.write(tail)
           this.parser.close()
           return
@@ -300,7 +305,8 @@ export class XmltvParser extends EventEmitter {
             fileSize: this.size,
           })
         }
-        this.parser.write(this.decoder.decode(chunk.value, { stream: true }))
+        this.parser.write(this.cleaner.push(this.decoder.text(chunk.value)))
+        if (this.throttle) await this.throttle()
       }
     } catch (err) {
       this.onError(err)

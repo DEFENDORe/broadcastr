@@ -17,6 +17,7 @@ import { getJson } from '../net/fetch'
 import { fromXtreamInfo, merge, type Art } from '@broadcastr/core/lib/artInfo'
 import { BATCH, upserts, GroupCollector, GroupFilter, activeFilter, hasAny, prune, type Reporter } from './shared'
 import { importEvents } from './xmltv'
+import { letOthers } from '../db/turns'
 
 const catMap = (cats: XtreamCategory[]) => {
   const m = new Map<string, { name: string, order: number }>()
@@ -179,10 +180,10 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
       percent: Math.min(100, ((i + BATCH) / liveArr.length) * 100),
       detail: `${Math.min(i + BATCH, liveArr.length).toLocaleString()} channels`,
     })
-    await new Promise((r) => setImmediate(r))
+    await letOthers()
   }
   counts.live = liveSeen.size
-  prune(db, 'channels', sid, liveSeen)
+  await prune(db, 'channels', sid, liveSeen)
 
   // ---- Movies
   report.progress({ phase: 'Loading movies' })
@@ -227,13 +228,13 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
         percent: Math.min(100, ((i + BATCH) / arr.length) * 100),
         detail: `${Math.min(i + BATCH, arr.length).toLocaleString()} movies`,
       })
-      await new Promise((r) => setImmediate(r))
+      await letOthers()
     }
   } catch (e) {
     movieSeen = await keepAsItWas('movie', vodGroups, e)
   }
   counts.movie = movieSeen.size
-  prune(db, 'movies', sid, movieSeen)
+  await prune(db, 'movies', sid, movieSeen)
 
   // ---- Series (episodes load when a show is opened)
   report.progress({ phase: 'Loading series' })
@@ -277,13 +278,13 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
         percent: Math.min(100, ((i + BATCH) / arr.length) * 100),
         detail: `${Math.min(i + BATCH, arr.length).toLocaleString()} shows`,
       })
-      await new Promise((r) => setImmediate(r))
+      await letOthers()
     }
   } catch (e) {
     seriesSeen = await keepAsItWas('series', seriesGroups, e)
   }
   counts.series = seriesSeen.size
-  prune(db, 'series', sid, seriesSeen)
+  await prune(db, 'series', sid, seriesSeen)
 
   groups.flush(db, true)
   importEvents(db)

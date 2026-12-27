@@ -76,7 +76,7 @@ select { width: auto; }
 .seg.wide { display: flex; margin-bottom: 14px; }
 .seg.wide button { flex: 1; justify-content: center; }
 .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; background: var(--panel2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 4px; color: var(--muted); }
-.badge { font-size: 9px; font-weight: 800; background: var(--accent); color: #fff; padding: 1px 4px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
+.badge { font-size: 9px; font-weight: 800; background: var(--accent-strong); color: #fff; padding: 1px 4px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
 .bar { height: 3px; background: rgba(127, 127, 127, .25); border-radius: 3px; overflow: hidden; margin-top: 5px; }
 .bar > div { height: 100%; background: var(--accent); border-radius: 3px; }
 .bar.indeterminate > div { width: 30% !important; animation: indet 1.2s ease-in-out infinite; }
@@ -196,7 +196,7 @@ select { width: auto; }
 .g-ch-num { font-size: 11px; color: var(--muted); }
 .g-ch-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
 .g-ch-marks { position: absolute; right: 6px; top: 6px; display: inline-flex; align-items: center; gap: 4px; }
-.playing-mark { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--accent); color: #fff; padding-left: 1px; }
+.playing-mark { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--accent-strong); color: #fff; padding-left: 1px; }
 .g-ch-rec { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--live); animation: pulse 1.2s infinite; }
 .g-grid { position: absolute; }
 .g-row { position: absolute; left: 0; right: 0; contain: layout style; }
@@ -241,8 +241,9 @@ select { width: auto; }
 .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .logo span { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; color: #fff; border-radius: 6px; }
 .poster { aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--panel2); position: relative; width: 100%; }
-.poster.loading { background: linear-gradient(90deg, var(--panel) 0, var(--panel2) 40%, var(--panel) 80%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
-@keyframes shimmer { to { background-position: -200% 0; } }
+/* (still, on purpose: a poster out of sight isn't fetched and stays like this for good, and a hundred of them
+   moving kept a page nobody touched busy all the time) */
+.poster.loading { background: var(--panel2); }
 .poster img { width: 100%; height: 100%; object-fit: cover; }
 .poster-name { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 10px; font-weight: 700; font-size: 14px; color: #fff; }
 
@@ -269,7 +270,7 @@ select { width: auto; }
 .detail-body h1 { font-size: clamp(24px, 3vw, 38px); }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 18px 0 10px; }
 .tabs button { padding: 7px 14px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); }
-.tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tabs button.on { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 .episodes { display: flex; flex-direction: column; gap: 6px; }
 .episode { display: flex; gap: 14px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
 .episode:hover { background: var(--panel2); }
@@ -381,7 +382,12 @@ label.num input { width: 100px; color: var(--text); }
   .dialog .two { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { transition-duration: .01ms !important; }
+  /* (once: one that never ends is somewhere else in it with every frame, which is flicker. What turns or runs
+     along while something is on its way goes on as it was, or it would look stuck.) */
+  *:not(.spinner, .pspin, .pspin *, .bar.indeterminate *), *::before, *:not(.zap-wait)::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  }
 }
 
 /* ---------- Content filter ---------- */
@@ -415,7 +421,7 @@ label.num input { width: 100px; color: var(--text); }
 .sports-head h1 { margin: 0; }
 .league-chips { margin-bottom: 18px; }
 .sports section { margin-bottom: 26px; }
-.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 14px; }
 .game { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
 .game.in { border-color: color-mix(in srgb, var(--live) 55%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--live) 25%, transparent); }
 .game-top { display: flex; align-items: center; gap: 8px; }
@@ -465,7 +471,7 @@ label.num input { width: 100px; color: var(--text); }
 .g-digits { position: fixed; top: 90px; right: 30px; z-index: 50; font-size: 42px; font-weight: 800; padding: 8px 18px; border-radius: 12px; background: rgba(0,0,0,.78); color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; line-height: 1; }
 .jump-select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
 .sports-toggle.on { background: color-mix(in srgb, #2fbf71 25%, var(--panel)); border-color: #2fbf71; }
-.tv-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 6px; }
+.tv-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
 .tv-hit { display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 10px; text-align: left; background: var(--panel); border: 1px solid var(--line); }
 .tv-hit:hover, .tv-hit:focus-visible { background: var(--panel2); }
 .tv-hit .logo { width: 56px; height: 34px; }
@@ -532,7 +538,7 @@ label.num input { width: 100px; color: var(--text); }
 }
 .card-title { font-weight: 800; font-size: 16px; }
 .team.fighter img { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; }
-.win-tag { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: #2fbf71; color: #fff; }
+.win-tag { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: #2fbf71; color: #04140b; }
 .fight-list { display: flex; flex-direction: column; gap: 4px; }
 .fight { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .fight:last-child { border-bottom: 0; }
@@ -757,7 +763,7 @@ table.dash .tag { margin-left: 6px; }
 .player-video::cue { background: rgba(0, 0, 0, .7); font-size: 1.1em; }
 
 /* status pills, ffmpeg diagnostics */
-.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--surface-2, #1d2330); color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--panel3); color: var(--muted); }
 .pill.ok { background: rgba(52, 199, 89, .15); color: #4cd471; }
 .pill.bad { background: rgba(255, 107, 107, .15); color: #ff7b7b; }
 .pill.live { background: rgba(255, 69, 58, .16); color: #ff6b61; }
@@ -1001,7 +1007,9 @@ ul.tried code { word-break: break-all; }
   --text: #eef1f6;
   --muted: #8f9aab;
   --accent: #5b9dff;
-  --accent-strong: #3d86ff;
+  /* (behind white words: dark enough for them. --accent is for words and marks on the page) */
+  --accent-strong: #2c70e8;
+  --accent-hover: #2462d0;
   --live: #ff3d55;
   --ok: #3ccf8e;
   --warn: #f5b546;
@@ -1021,6 +1029,10 @@ h3 { font-size: 12px; font-weight: 700; letter-spacing: .07em; }
 /* buttons: white primary like the big streaming apps, quiet secondary */
 .btn { font-weight: 650; padding: 9px 18px; letter-spacing: -.005em; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset; }
 .btn:not(.ghost):not(.danger) { background: var(--accent-strong); }
+/* (under the pointer darker, not lighter, or its words would be lost; a button of another colour keeps that) */
+.btn:not(.ghost):not(.danger):hover:not(:disabled) { --accent-strong: var(--accent-hover); --accent-top: var(--accent-hover); filter: none; }
+.btn.danger:hover:not(:disabled) { background: #ab2c42; filter: none; }
+.game.in .btn.game-play:hover:not(:disabled) { filter: brightness(.9); }
 .btn.ghost { background: rgba(255,255,255,.06); border: 1px solid var(--line2); box-shadow: none; }
 .btn.ghost:hover:not(:disabled) { background: rgba(255,255,255,.1); filter: none; }
 [data-theme="light"] .btn.ghost { background: var(--panel); }
@@ -1231,7 +1243,7 @@ input.pin-input { width: 200px; text-align: center; font-size: 28px; letter-spac
 
 /* Picture in picture: our own tile where the picture was (Chromium's built-in text is hidden) */
 .mb-pip { flex: none; width: 108px; height: 61px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--panel3); color: var(--text); font-weight: 700; font-size: 13px; letter-spacing: .06em; border: 1px solid var(--line); }
-.mb-pip:hover { background: var(--accent); color: #fff; border-color: transparent; }
+.mb-pip:hover { background: var(--accent-strong); color: #fff; border-color: transparent; }
 @media (max-width: 620px) { .mb-pip { width: 84px; height: 47px; } }
 .pip-card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #0b0d12; color: rgba(255,255,255,.75); z-index: 0; }
 .pip-card .pip-label { font-weight: 800; letter-spacing: .12em; font-size: 15px; color: #fff; }
@@ -1255,9 +1267,9 @@ input.pin-input { width: 200px; text-align: center; font-size: 28px; letter-spac
 .stats-scope h2 { margin: 0; font-size: 18px; }
 .who-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--panel3); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
 .who-filter:hover { border-color: var(--accent); }
-.who-chip { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 700; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-chip { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--accent-strong); color: #fff; font-size: 11.5px; font-weight: 700; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-client { flex: none; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; white-space: nowrap; }
-.who-avatar { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 800; }
+.who-avatar { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-strong); color: #fff; font-weight: 800; }
 .top-row.on { background: var(--panel3); }
 .top-who { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-row.who-row { grid-template-columns: 34px 1fr auto; }
@@ -1565,7 +1577,7 @@ html.keys .continue-item:focus-within .continue-x, html.gamepad .continue-item:f
 .now-card { flex-wrap: wrap; }
 .now-card .now-main { flex: 1 1 200px; }
 .now-card .now-side { flex-direction: row; align-items: center; justify-content: space-between; flex-basis: 100%; padding-left: 58px; }
-.now-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+.now-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
 .now-cols .now-sub { margin: 0; }
 @media (max-width: 700px) { .now-list { grid-template-columns: 1fr; } .now-card .now-side { padding-left: 0; } }
 
@@ -1674,7 +1686,7 @@ button.vers-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(
 .vq { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--panel3); color: var(--muted); font-weight: 600; }
 .vq.strong { background: color-mix(in srgb, var(--text) 12%, var(--panel3)); color: var(--text); }
 .vers-check { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line2); color: transparent; }
-.vers-check.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.vers-check.on { border-color: var(--accent-strong); background: var(--accent-strong); color: #fff; }
 @media (min-width: 901px) {
   /* beside the poster (not pushed down below it) */
   .detail-body > .vers { clear: none; display: flow-root; padding-top: 0; }
@@ -1778,7 +1790,7 @@ button.vers-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(
   --bg: #f2f5fb; --bg2: #e9eef7; --panel: #ffffff; --panel2: #f1f5fc; --panel3: #e1e8f5;
   --line: rgba(22, 42, 88, .10); --line2: rgba(22, 42, 88, .19);
   --text: #0e1626; --muted: #52607a;
-  --accent: #2f6fed; --accent-strong: #2563eb;
+  --accent: #2f6fed; --accent-strong: #2563eb; --accent-hover: #1d55d0;
   --live: #e5243f; --ok: #0f9d58; --warn: #b7791f; --focus: #f08c00;
   --shadow: 0 14px 34px rgba(22, 42, 88, .18);
   --lift: 0 1px 2px rgba(22, 42, 88, .06), 0 6px 20px rgba(22, 42, 88, .07);
@@ -1816,7 +1828,7 @@ button.vers-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(
 
 /* Buttons: a primary with some depth; a quiet one whose hover shows (it was white on white) */
 [data-theme="light"] .btn:not(.ghost):not(.danger) {
-  background: linear-gradient(180deg, #3d7df6, #2563eb);
+  background: linear-gradient(180deg, var(--accent-top, var(--accent)), var(--accent-strong));
   box-shadow: 0 1px 0 rgba(255, 255, 255, .28) inset, 0 4px 12px rgba(37, 99, 235, .26);
 }
 [data-theme="light"] .btn.ghost { box-shadow: 0 1px 2px rgba(22, 42, 88, .06); }
@@ -2116,7 +2128,7 @@ html.couch .pc-error-card p { font-size: 18px; }
 .osk-key.side { background: color-mix(in srgb, var(--text) 10%, var(--panel2)); font-size: 16px; }
 .osk-key.side.on { color: var(--accent); }
 .osk-key.space { grid-column: span 5; font-size: 14px; color: var(--muted); }
-.osk-key.go { background: var(--accent); color: #fff; font-size: 16px; }
+.osk-key.go { background: var(--accent-strong); color: #fff; font-size: 16px; }
 .osk-panel:not(.digits) .osk-key.go { grid-column: span 2; }
 .osk-key:focus { background: var(--ring); color: #0b0f15; }
 [data-theme="light"] .osk-key:focus { color: #fff; }
@@ -2176,9 +2188,9 @@ html.couch .app:has(.sheet) .toast { left: calc((100vw - min(468px, 92vw)) / 2 +
 .sheet-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .sheet-text b { font-size: 16.5px; font-weight: 600; }
 .sheet-text small { color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-line.main .sheet-icon { background: var(--accent); color: #fff; }
+.sheet-line.main .sheet-icon { background: var(--accent-strong); color: #fff; }
 .sheet-line.on .sheet-icon { background: color-mix(in srgb, var(--accent) 24%, var(--panel2)); color: var(--accent); }
-.sheet-on { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; }
+.sheet-on { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-strong); color: #fff; }
 :is(html.keys, html.gamepad) .sheet-line:focus { background: var(--lit); }
 :is(html.keys, html.gamepad) .sheet-line:focus small { color: inherit; opacity: .8; }
 
@@ -2216,7 +2228,7 @@ html.couch .player-frame.mini > video { position: absolute; inset: 0; width: 100
 html.couch .player-frame.mini .mb-progress { position: absolute; left: 0; right: 0; top: auto; bottom: 0; z-index: 1; height: 4px; background: rgba(255, 255, 255, .22); }
 
 /* ==================== Activity: devices (DevicesTab.tsx) ==================== */
-.device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; margin: 16px 0; }
+.device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 14px; margin: 16px 0; }
 .device-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); text-align: left; transition: border-color .15s; }
 .device-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .device-card.on { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
@@ -2393,9 +2405,9 @@ html.couch .dialog.stream-menu { width: 680px; }
 .game-toggle { flex: none; min-width: 34px; height: 34px; padding: 0; border: 1px solid var(--line2); color: var(--muted); }
 .game-toggle:hover:not(:disabled) { color: var(--text); }
 .game-toggle.record { color: color-mix(in srgb, var(--live) 75%, var(--muted)); }
-.game-toggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.game-toggle.on { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 .game-toggle.record.on { background: var(--live); border-color: var(--live); color: #fff; }
-.game-toggle.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, #fff); }
+.game-toggle.on:hover:not(:disabled) { background: var(--accent-hover); }
 .game-toggle.record.on:hover:not(:disabled) { background: color-mix(in srgb, var(--live) 85%, #fff); }
 .game-set { color: var(--accent); font-weight: 650; }
 .game-set.record { color: var(--live); }
@@ -2482,7 +2494,7 @@ html.couch .dialog.game-stats { width: 760px; }
 .dialog .offers ul { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 
 /* New episodes of a favourite series: on its poster, and beside the season they are in */
-.card-fresh { position: absolute; top: 6px; left: 6px; z-index: 1; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 6px; background: var(--accent); color: #fff; pointer-events: none; }
+.card-fresh { position: absolute; top: 6px; left: 6px; z-index: 1; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 6px; background: var(--accent-strong); color: #fff; pointer-events: none; }
 .card-fresh.beside-lock { left: 42px; top: 11px; }
 .badge.ep-new { margin: 0 0 0 6px; }
 
@@ -2543,7 +2555,7 @@ button.rk:active { background: var(--panel3); transform: scale(.95); }
 .rk-arrow.right { clip-path: polygon(100% 0, 100% 100%, 50% 50%); justify-content: flex-end; align-items: center; padding-right: 15px; }
 .rk-arrow:active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .rk-ok { position: absolute; z-index: 1; inset: 60px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line2); font-size: 17px; font-weight: 750; }
-.rk-ok:active { background: var(--accent); color: #fff; }
+.rk-ok:active { background: var(--accent-strong); color: #fff; }
 .remote-row { display: flex; align-items: center; justify-content: space-between; }
 .rk-volume { display: flex; border-radius: 999px; background: var(--panel2); }
 .remote-foot { display: flex; justify-content: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -3055,9 +3067,9 @@ html.couch .pc-error-title { font-size: 24px; }
 }
 
 /* ---- Another device is controlled from here: said in the app's own colour, on every page ---- */
-.remote-bar { background: var(--accent); color: #fff; border-top: 0; }
+.remote-bar { background: var(--accent-strong); color: #fff; border-top: 0; }
 .remote-bar .device-icon { background: rgba(255,255,255,.18); color: #fff; }
-.remote-bar .device-name small { color: rgba(255,255,255,.85); }
+.remote-bar .device-name small { color: #fff; }
 .remote-bar button.rk-round:hover { background: rgba(255,255,255,.16); }
 .remote-bar button.btn.small, .remote-bar button.btn.small:hover { background: #fff; color: #16181d; margin-left: 4px; }
 .rail-cast.on { color: var(--accent); }
@@ -3078,9 +3090,9 @@ html.phone-sideways-playing .remote-back { z-index: 310; }
 
 /* ---- The small player while it shows what another device shows: one bar for both, in the remote bar's colour
    (player/MiniControls.tsx) ---- */
-.player-frame.mini.mirrors { background: var(--accent); color: #fff; border-top: 0; }
+.player-frame.mini.mirrors { background: var(--accent-strong); color: #fff; border-top: 0; }
 .mirrors .device-icon { flex: none; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: rgba(255,255,255,.18); color: #fff; }
-.mirrors .mb-sub, .mirrors .mb-sub.err, .player-frame.mini.mirrors .pc-time { color: rgba(255,255,255,.88); }
+.mirrors .mb-sub, .mirrors .mb-sub.err, .player-frame.mini.mirrors .pc-time { color: #fff; }
 .player-frame.mini.mirrors .pbtn { color: #fff; }
 .player-frame.mini.mirrors .pbtn:hover { background: rgba(255,255,255,.16); }
 .player-frame.mini.mirrors .mb-play, .player-frame.mini.mirrors .mb-play:hover,
@@ -3562,7 +3574,7 @@ html.couch .dialog.about-prog { width: 680px; }
 .osk-offers { display: flex; gap: 8px; margin-bottom: 10px; }
 .osk-offers:empty { display: none; }
 .osk-key.offer { flex: 1 1 0; min-width: 0; padding: 0 12px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.osk-key.side.lock { background: var(--accent); color: #fff; }
+.osk-key.side.lock { background: var(--accent-strong); color: #fff; }
 .osk-key.side.lock:focus { background: var(--ring); color: #0b0f15; }
 
 /* What TMDB knows, as a dialog (a programme's card, the small player on a page): the poster large beside the title,
@@ -3711,3 +3723,210 @@ html.couch .continue-info, html.couch .continue-x { display: none; }
 
 /* A title at the top that has no wide picture (TMDB off, or it knows none): what is said of it, without the room */
 .disc-hero.plain, .home .disc-hero.plain, html.couch .disc-hero.plain { height: auto; padding-top: 10px; padding-bottom: 18px; }
+
+/* Settings → Remote access: the address for away from home, beside its QR code */
+.remote-address { display: flex; gap: 18px; align-items: center; padding: 14px; margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); }
+.remote-address .qr { flex: none; border-radius: 8px; }
+.remote-address > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.remote-url { font-size: 17px; overflow-wrap: anywhere; user-select: text; }
+.notice > .btn { flex: none; margin-left: auto; }
+@media (max-width: 600px) { .remote-address { flex-direction: column; align-items: flex-start; } }
+
+/* Activity → Sign-ins: devices connected from outside, and the list of sign-ins */
+.away-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.away-list li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--panel2); border-radius: 10px; }
+.away-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.away-name small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.away-now { flex: none; text-align: right; }
+.away-now .pill { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
+.signins .section-head { flex-wrap: wrap; }
+.signin-table td { white-space: nowrap; }
+.signin-table td:is(:last-child, :nth-child(4)) { white-space: normal; }
+.signin-table td:last-child { min-width: 170px; }
+.signin-table td:nth-child(4) .tag { white-space: nowrap; }
+.signin-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; background: var(--muted); }
+.signin-ip { margin-left: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.signin-times { margin-left: 8px; font-weight: 600; }
+.pill.away { background: rgba(255, 176, 32, .16); color: #f0a93a; }
+html.couch .signin-table td { font-size: 15px; }
+
+/* A list that could not be fetched (ui/Failed.tsx), and more of the sign-ins */
+.load-failed { margin: 16px; }
+.page .load-failed { margin: 12px 0; }
+.load-failed .btn { margin-top: 4px; }
+.signins-more { margin: 12px 0 4px; }
+/* A note with a button: on a narrow screen the button goes under the words */
+@media (max-width: 600px) {
+  .notice { flex-wrap: wrap; }
+  .notice > span { flex: 1 1 200px; }
+  .notice > .btn { margin-left: 24px; }
+}
+
+/* What lies over everything is on the body, not in the app (`OnTop` in app/App.tsx). Over the player of a phone held
+   upright it is turned with the picture, as "Messages and dialogs over the turned player" above has it. */
+html.couch body:has(.sheet) > .toast { left: calc((100vw - min(468px, 92vw)) / 2 + var(--side) / 2); max-width: min(560px, calc(92vw - 560px)); }
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  html.picture-full body > .toast {
+    left: 92px; top: 50%; bottom: auto;
+    width: max-content; max-width: min(640px, 86vh); max-width: min(640px, 86dvh);
+    transform-origin: 0 0; transform: rotate(90deg) translate(-50%, -100%);
+    animation: fade .25s;
+  }
+  html.picture-full body > .dialog-backdrop {
+    inset: auto; top: 0; left: 100%; width: 100vh; width: 100dvh; height: 100vw;
+    transform-origin: 0 0; transform: rotate(90deg);
+    padding: 12px calc(16px + var(--sa-bottom)) 12px calc(16px + var(--sa-top));
+  }
+  html.ios-standalone.picture-full body > .dialog-backdrop { width: 100lvh; }
+  html.picture-full body > .dialog-backdrop > .dialog { max-height: 100%; }
+}
+/* (its white is for a picture: on a light page the button that copies the address was not to be seen) */
+[data-theme="light"] .lan-addr .pbtn { color: var(--text); }
+
+/* ---- Light theme: pills, marks and hints whose colours were made for a dark page, in ones that can be read here.
+   (The list of channels over the picture and the panel beside it are dark in both themes, and keep theirs.) ---- */
+[data-theme="light"] :is(.pill.ok, .status.ok, .rating.tmdb b, .review-rating, .cc.local, .offers li.yes .offers-mark) { color: #0a5f35; }
+[data-theme="light"] .cc.local { border-color: #0a5f35; }
+[data-theme="light"] :is(.pill.bad, .pill.live, .g-ch-watch.rec, .ff-stat.bad b) { color: #a8162b; }
+[data-theme="light"] :is(.pill.warn, .pill.away, .hint, .rating.link b, .lock-badge, .pin-ico, .team-mine, .notice.warn .icon) { color: #7a4a00; }
+[data-theme="light"] :is(.device-nums .bad b, .plays-table .bad, .ontv-vote .icon) { color: #7a4a00; }
+[data-theme="light"] :is(.pill.info, .g-ch-watch:not(.rec)) { color: #1a4fb8; }
+[data-theme="light"] .chp .lock-badge { color: #f5a524; }
+[data-theme="light"] .gs-side .ontv-vote .icon { color: #f5c518; }
+/* (the light theme's button is a gradient, which took the place of these two buttons' own colours) */
+[data-theme="light"] .game.in .btn.game-play:not(.ghost) { background: var(--live); box-shadow: none; }
+[data-theme="light"] .remote-bar .btn.small:not(.ghost):not(.danger) { background: #fff; color: #16181d; box-shadow: none; }
+[data-theme="light"] .player-frame.mini.mirrors .mb-remote:not(.ghost):not(.danger) { background: #fff; color: #16181d; }
+/* Settings → Profile: a new password, and the one there is now */
+.own-password { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 320px; max-width: 100%; }
+.own-password small { max-width: 320px; }
+.own-password label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.set-ctl .own-password input { min-width: 0; width: 100%; }
+.own-password .btn { align-self: flex-end; }
+/* (white is for a picture: in the small player's light bar "LIVE" and how far behind it is were not to be seen.
+   The TV layout's small player is a picture, and the bar of another device's picture is dark) */
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip { color: var(--text); }
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at) { background: var(--panel3); }
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at):hover { background: var(--line2); }
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at) .dot { background: var(--muted); }
+/* (a poster without a picture has its title on it: whole in the rows of Home too, where it was cut off) */
+.shelf-item .poster > .poster-name { white-space: normal; overflow: hidden; }
+/* A recording somebody is in the middle of: how far, under what is said of it */
+.rec-left { display: flex; align-items: center; gap: 10px; max-width: 420px; margin-top: 6px; }
+.rec-left > .bar { flex: 1; margin-top: 0; }
+.rec-left > small { white-space: nowrap; }
+
+/* ---- The TV layout, after a walk through it with a remote */
+/* (the poster grows under the highlight, and with the ring around it covered the top of the title below) */
+html.couch :is(.shelf-item, .card, .continue-play) > .poster + * { margin-top: 7px; }
+/* Movies and Series browsed: the picture, the genres and the first row are to be seen together, whole */
+html.couch .discover > .disc-hero { height: clamp(196px, 30vh, 300px); padding-bottom: 14px; }
+html.couch .discover > .disc-hero.plain { height: auto; padding-bottom: 14px; }
+html.couch .discover .disc-genres { padding-bottom: 8px; }
+html.couch .discover .disc-genres .chip { padding: 8px 18px; font-size: 15px; }
+html.couch .discover .disc-strip .shelf-item { width: 150px; }
+/* (the switch between browsing and the categories: nothing else led to the categories from here) */
+html.couch .toolbar .mode-seg { display: flex; }
+/* Subtitles make way for the controls while those show */
+.player-frame.full:not(.idle) > .subs-over:not(.place-top) { bottom: max(var(--subs-up, 118px), 7%); }
+html.couch .player-frame.full:not(.idle) > .subs-over:not(.place-top) { --subs-up: 142px; }
+/* An address box has no space bar, and its keyboard's last line a key fewer */
+.osk-panel:not(.digits) .osk-key.go:nth-last-child(1):nth-child(48) { grid-column: span 3; }
+/* The seasons, and saying of one that it was seen, on one line above the episodes */
+.ep-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 18px 0 10px; }
+.ep-head > .tabs { margin: 0; }
+.ep-head > .btn { margin-left: auto; }
+
+/* ---- After a walk through the app as a person with a phone, a tablet and a computer does ---- */
+/* (what is typed is text: it had taken its label's grey, and looked like an example of what to type) */
+:is(.dialog, .signin-card, .first-run-card) label :is(input, select, textarea) { color: var(--text); }
+.pin-form input::placeholder { letter-spacing: normal; }
+.dialog:focus { outline: none; }
+/* A box to search in keeps its height where a dialog has more in it than fits */
+.dialog > .sfield, .dialog > label { flex: none; }
+/* White on the red of "live" was too pale to read as small as this */
+[data-theme="dark"] :is(.live-tag, .game.in .btn.game-play:not(.ghost)) { background: #d92341; }
+[data-theme="light"] .g-day-chip { color: #1a4fb8; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.settings-group-title, .settings-tab small, .settings-tab.active small { opacity: 1; }
+.settings-tab:not(.active) b { color: color-mix(in srgb, var(--text) 86%, transparent); }
+[data-theme="light"] :is(.settings-tab small, .settings-group-title) { color: #414d63; }
+.rec-stop > .icon { color: var(--live); }
+/* A provider's password, and the button that shows it */
+.secret { position: relative; display: block; }
+.secret > input { width: 100%; padding-right: 62px; }
+.secret > .link-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 8px 10px; }
+
+@media (max-width: 700px) {
+  /* Lists put in order: the name has a line, and what moves it the next */
+  .arr-list .arr-row, .gd-line { flex-wrap: wrap; row-gap: 2px; }
+  .arr-list .arr-row { padding: 8px 2px; }
+  .arr-list .arr-name { flex: 1 1 calc(100% - 100px); white-space: normal; overflow-wrap: anywhere; }
+  .arr-list .arr-name + .ib, .gd-main + .ib { margin-left: auto; }
+  .gd-main { flex: 1 1 100%; }
+  .gd-name > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+  /* Who signed in: a line each, with how it went at the end of the first */
+  .signin-table thead { display: none; }
+  .signin-table, .signin-table tbody { display: block; }
+  table.dash.signin-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  table.dash.signin-table td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; }
+  table.dash.signin-table td:nth-child(2) { order: -2; flex: 1 1 40%; font-weight: 600; }
+  table.dash.signin-table td:last-child { order: -1; min-width: 0; max-width: 60%; text-align: right; }
+  table.dash.signin-table td:not(:nth-child(2), :last-child) { color: var(--muted); font-size: 13px; }
+  .signins > .stat-tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .signins .stat-tile { padding: 10px; }
+  .signins .stat-tile .small { font-size: 11.5px; line-height: 1.3; }
+  /* A recording: what it is, then what can be done with it */
+  .rec-item:not(.sched) > .rec-main { flex: 1 1 100%; }
+  /* The IPTV Manager's tabs: one line, that a finger moves along where it doesn't fit */
+  .gmg-tabs > .seg { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .gmg-tabs > .seg::-webkit-scrollbar { display: none; }
+  .gmg-tabs > .seg button { flex: none; padding: 7px 9px; }
+  /* A switch stays at the end of its line, as everywhere on a phone; what is wider goes under the words */
+  .set-row:has(> .set-ctl > .switch:only-child) { grid-template-columns: minmax(0, 1fr) auto; gap: 14px; }
+  .set-row > .set-ctl:has(> .switch:only-child) { width: auto; justify-self: end; }
+}
+@media (max-width: 350px) {
+  .toolbar .groups-toggle > .icon { display: none; }
+  .groups-toggle > span { word-break: normal; overflow-wrap: normal; }
+  .remote-pad .rk { width: 48px; font-size: 11px; }
+}
+/* A tablet held upright has the groups beside the guide: its bar keeps room for the group's name */
+@media (min-width: 700px) and (max-width: 900px) and (min-height: 600px) {
+  html:not(.couch) .live-view .toolbar .jump { width: 38px; height: 36px; align-items: center; justify-content: center; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+  html:not(.couch) .live-view .toolbar .jump > .icon { display: block; }
+  html:not(.couch) .live-view .toolbar > .toolbar-title { flex: 1 1 auto; }
+  html:not(.couch) .live-view .toolbar .jump > .jump-select { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; padding: 0; opacity: 0; cursor: pointer; }
+}
+.rotate-hint > .btn { margin-top: 10px; }
+.g-prog.cut > .g-prog-in[data-sliver] > * { visibility: hidden; }
+/* Nothing smaller than what reads from across the room: 13.3 here is 20 on a screen of 1080 lines. (Only what was
+   smaller is named: some of these words are larger in one place or another, and stay so.) */
+html.couch :is(.small, .shelf-item small, .continue-play small, .shelf-item.rec > span, .home-card small, .badge, .tag,
+  .live-tag, .count-pill, .ver-pill, .pill, .cert, .rating small, .media-section > h3, .cast-name, .cast small,
+  .ep-file, .group-src, .group-heading, .g-now-time, .g-tick, .g-day-chip, .g-ch-num, .game-status, .game-streams,
+  .sports h3, .vital-top, .vital-sub, .now-sub h3, .device-name small, .device-nums small, .section-head h3,
+  .srv-legend, .srv-legend b, .srv-path, .log-t, .log-msg, .log-lvl, .settings-group-title, .sh-text small,
+  .num-input small, .gd-place, .arr-place, .cm-count, .cm-name small, .cm-cell small, .copy-label, .set-ctl code,
+  .fact dt, .facts dt, .remote-sub, .act-tab, .plays-table th) { font-size: 13.3px; }
+html.couch .pad-btn { font-size: 13px; }
+html.couch :is(.tchart-ytick, .tchart-xtick) { font-size: 12.5px; }
+html.couch .badge { padding: 1px 5px; }
+/* A note is as wide as its words want: placed from the middle, it was given half the screen at most */
+.toast { width: max-content; }
+/* (a line that may be broken: on a phone it made the whole page wider than the screen) */
+.parental-row .grow > div { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 350px) { .source-main .muted, .source-row code { overflow-wrap: anywhere; } }
+/* The first run: the way on is always in reach, however long what is above it */
+@media (max-width: 700px), (max-height: 900px) {
+  html:not(.couch) .first-run-end.stays { position: sticky; bottom: -14px; z-index: 3; margin: 0 -10px; padding: 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+}
+[data-theme="light"] .g-prog.past .g-prog-title { color: #414d63; }
+[data-theme="light"] .seg button.on { color: #1a4fb8; }
+/* (an open list of the player's has the corner: "Skip intro" lay across its lines) */
+.player-frame:has(> .pc > .sp) .skip-part { display: none; }
+/* A yes or no (ui/ask.ts): two buttons side by side, or one under the other where their words need the room */
+.question-short { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.question-short .btn { justify-content: center; min-width: 120px; min-height: 44px; }
+.question:has(.question-short) { width: min(440px, 100%); }
+html.couch .question:has(.question-short) { width: 520px; }
+@media (max-width: 480px) { .question-short .btn { flex: 1 1 auto; } }

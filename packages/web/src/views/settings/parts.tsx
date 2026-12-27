@@ -1,7 +1,7 @@
 // Building blocks every settings panel uses: a labelled row, a titled group, a switch (by itself, or with its
-// words in a form or a dialog), a number box, a choice that opens a dialog, and the folder picker.
+// words in a form or a dialog), boxes for a text and a number, a choice that opens a dialog, and the folder picker.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../../app/state'
 import { useAsync } from '../../lib/hooks'
 import { get } from '../../backend/http'
@@ -11,6 +11,9 @@ import { CloseX } from '../../ui/CloseX'
 
 /** Who a setting is for: whoever is signed in, the device in hand, or everybody who uses this server */
 export type Scope = 'you' | 'device' | 'all'
+/** The id of a row's name: what a box in it is called, for a screen reader */
+const RowName = createContext<string | undefined>(undefined)
+
 /** `scope`: for a row that is for somebody else than the rows around it */
 export function Row ({ label, hint, children, scope }: {
   label: string
@@ -18,12 +21,13 @@ export function Row ({ label, hint, children, scope }: {
   children: ReactNode
   scope?: Scope
 }) {
+  const id = useId()
   return (
-    <div className="set-row">
+    <div className="set-row" role="group" aria-labelledby={id}>
       <div className="set-label">
-        <b>{label}{scope && <ScopeTag scope={scope} />}</b>{hint && <small>{hint}</small>}
+        <b><span id={id}>{label}</span>{scope && <ScopeTag scope={scope} />}</b>{hint && <small>{hint}</small>}
       </div>
-      <div className="set-ctl">{children}</div>
+      <div className="set-ctl"><RowName.Provider value={id}>{children}</RowName.Provider></div>
     </div>
   )
 }
@@ -100,22 +104,119 @@ export function Pick ({ children, title, none, onClick }: {
     </button>
   )
 }
+/**
+ * A text that is saved as a whole: on Enter, on Done of the on-screen keyboard, or on leaving the box. (Saved with
+ * every letter, half a word was put to use, and the answer to one letter took away the next.) `onSave` says false
+ * when it came to nothing: the box then shows what is really set.
+ */
+function useTyped (value: string, onSave: (v: string) => unknown) {
+  const [v, setV] = useState(value)
+  const box = useRef<HTMLInputElement>(null)
+  /** Asked for, and not heard back as the value yet: leaving the box after Enter is not another wish */
+  const sent = useRef<string | null>(null)
+  const gone = useRef(false)
+  useEffect(() => { sent.current = null; setV(value) }, [value])
+  const send = (text: string) => {
+    if (text === (sent.current ?? value)) { if (sent.current === null && !gone.current) setV(value); return }
+    sent.current = text
+    void Promise.resolve(onSave(text)).then((ok) => {
+      if (ok !== false || sent.current !== text) return
+      sent.current = null
+      if (!gone.current) setV(value)
+    })
+  }
+  const save = () => send((box.current?.value ?? v).trim())
+  const latest = useRef(save)
+  latest.current = save
+  useEffect(() => {
+    // (Done says so with a change that no browser made: input/keyboard.ts)
+    const done = (e: Event) => { if (!e.isTrusted) latest.current() }
+    const el = box.current
+    el?.addEventListener('change', done)
+    gone.current = false
+    return () => {
+      el?.removeEventListener('change', done)
+      // (the page was left with the box still in use, by Back: a box that is taken away isn't told that it was left)
+      gone.current = true
+      latest.current()
+    }
+  }, [])
+  const props = {
+    ref: box,
+    value: v,
+    onChange: (e: { target: HTMLInputElement }) => setV(e.target.value),
+    onBlur: () => save(),
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' && e.nativeEvent.isTrusted) save() },
+    spellCheck: false,
+    autoComplete: 'off',
+  }
+  return { v, setV, send, props }
+}
+export function TextInput ({ value, onSave, placeholder, label, inputMode, clean }: {
+  value: string
+  onSave: (v: string) => unknown
+  placeholder?: string
+  /** What a screen reader calls it, where no row does */
+  label?: string
+  inputMode?: 'url' | 'numeric'
+  /** Leaves out what doesn't belong in it, while it is typed */
+  clean?: (v: string) => string
+}) {
+  const { setV, props } = useTyped(value, onSave)
+  const row = useContext(RowName)
+  return (
+    <input
+      {...props}
+      onChange={(e) => setV(clean ? clean(e.target.value) : e.target.value)}
+      placeholder={placeholder}
+      inputMode={inputMode}
+      autoCapitalize={inputMode === 'url' ? 'none' : undefined}
+      aria-label={label}
+      aria-labelledby={label ? undefined : row}
+    />
+  )
+}
 export function NumInput ({ value, min, max, step = 1, onChange, suffix }: {
   value: number
   min: number
   max: number
   step?: number
-  onChange: (v: number) => void
+  /** (it may say false: it came to nothing, and the box shows what is really set) */
+  onChange: (v: number) => unknown
   suffix?: string
 }) {
   const [v, setV] = useState(String(value))
+  const row = useContext(RowName)
   useEffect(() => setV(String(value)), [value])
+  /** Sent, and not heard back as the value yet */
+  const asked = useRef(false)
+  useEffect(() => { asked.current = false }, [value])
+  // (a page left by Back takes the box away without telling it that it was left)
+  const leave = useRef(() => {})
+  leave.current = () => {
+    const n = Number(v)
+    if (v !== '' && n >= min && n <= max && n !== value && !asked.current) onChange(n)
+  }
+  useEffect(() => () => leave.current(), [])
   return (
     <span className="num-input">
-      <input type="number" value={v} min={min} max={max} step={step} onChange={(e) => setV(e.target.value)}
+      <input
+        type="number" value={v} min={min} max={max} step={step} aria-labelledby={row}
+        onChange={(e) => setV(e.target.value)}
         onBlur={() => {
           const n = Number(v)
-          if (n >= min && n <= max && n !== value) onChange(n); else setV(String(value))
+          if (v !== '' && n >= min && n <= max) {
+            setV(String(n === value ? value : n))
+            if (n !== value) {
+              asked.current = true
+              void Promise.resolve(onChange(n)).then((ok) => {
+                if (ok === false) { asked.current = false; setV(String(value)) }
+              })
+            }
+            return
+          }
+          setV(String(value))
+          toast(`This has to be between ${min} and ${max}.`, 'error')
         }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
       {suffix && <small>{suffix}</small>}
@@ -126,20 +227,14 @@ export function NumInput ({ value, min, max, step = 1, onChange, suffix }: {
 export function FolderInput ({ value, placeholder, onChange }: {
   value: string
   placeholder?: string
-  onChange: (v: string) => void
+  onChange: (v: string) => unknown
 }) {
-  const [v, setV] = useState(value)
+  const { v, setV, send, props } = useTyped(value, onChange)
   const [browse, setBrowse] = useState(false)
-  useEffect(() => setV(value), [value])
+  const row = useContext(RowName)
   return (
     <span className="row nowrap">
-      <input
-        value={v}
-        placeholder={placeholder}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => { if (v !== value) onChange(v) }}
-        spellCheck={false}
-      />
+      <input {...props} placeholder={placeholder} aria-labelledby={row} />
       <button
         title="Pick a folder on the server's computer"
         className="btn ghost small"
@@ -153,7 +248,7 @@ export function FolderInput ({ value, placeholder, onChange }: {
           onPick={(p) => {
             setBrowse(false)
             setV(p)
-            onChange(p)
+            send(p)
           }}
           onClose={() => setBrowse(false)}
         />

@@ -10,7 +10,7 @@ import { useApp, useSettings, toast } from '../app/state'
 import { Guide, type GuideHandle } from '../guide/Guide'
 import type { Block } from '../guide/blocks'
 import { openDialog } from '../app/nav'
-import { listIs } from '../player/listGroup'
+import { listIs, withList } from '../player/listGroup'
 import { GuideSkeleton } from '../ui/Skeleton'
 import { GroupPanel } from '../ui/GroupPanel'
 import { PlayerFrame } from '../player/PlayerFrame'
@@ -21,6 +21,7 @@ import { isTv, playerStore, usePlayer } from '../player/state'
 import { streamsOf } from '../player/streams'
 import { playingGuide } from '../player/channelGuide'
 import { epg, findAt, findNext } from '../guide/epg'
+import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { Logo } from '../ui/Logo'
 import { LOCKED_TIP, versionsTip } from '../ui/tips'
@@ -30,7 +31,7 @@ import { useStore } from '../lib/store'
 import { openProgrammeMenu } from './programme/ProgrammeMenu'
 import { ProgrammeActions, GameBadge } from './programme/ProgrammeActions'
 import { OnTvBackdrop, OnTvFacts, OnTvPeople, OnTvPoster, useOnTv } from './programme/OnTv'
-import { openProgramme } from './programme/store'
+import { litStore, openProgramme } from './programme/store'
 import { scheduleIndex } from '../app/scheduler'
 import { useSports } from '../sports/store'
 import { liveReveal } from '../app/nowPlaying'
@@ -38,7 +39,8 @@ import { useChannelPlaying } from '../app/playing'
 import { playsIn, type Playing } from '../player/whatPlays'
 import { PlayingMark } from '../ui/PlayingMark'
 import { rowIdFor } from '@broadcastr/core/lib/variants'
-import { isCategoryKey } from '@broadcastr/core/prefs'
+import { isCategoryKey, type GroupEntry } from '@broadcastr/core/prefs'
+import { useHold } from '../input/hold'
 import { useCouch, isCouch } from '../input/couch'
 import { useNowData } from '../data/now'
 import { outOfReach } from '../data/outOfReach'
@@ -83,17 +85,29 @@ function jumpTargets (now: number) {
   return out.filter((x) => x.t < now + 70 * HOUR)
 }
 
+/** Where Live TV opens until somebody picks a group: the first there is, unless that is next to nothing */
+function firstGroup (groups: GroupEntry[]) {
+  const first = groups.find((g) => isCategoryKey(g.key))
+  const all = first && (first.count ?? 0) < 5 ? groups.find((g) => g.key === 'all') : undefined
+  return (all ?? first ?? groups[0])?.key ?? null
+}
+
 export function LiveView () {
   const version = useDataVersion('groups', 'channels', 'sources', 'favorites', 'epg', 'mygroups')
   const playsVersion = useDataVersion('plays')
   const loadingChannels = useApp((s) => Object.values(s.imports).some((i) => i.kind === 'content'))
-  const [groups, groupsComing] = useAsync(() => groupsFor('live'), [version, playsVersion], [])
+  const [groups, groupsComing, groupsFailed] = useAsync(() => groupsFor('live'), [version, playsVersion], [])
   const [groupKey, setGroupKey] = useState<string | null>(() => localStorage.getItem('broadcastr.liveGroup'))
   const [modeChoice, setMode] = useState<'guide' | 'list'>(() =>
     (localStorage.getItem('broadcastr.liveMode') as 'guide' | 'list') || 'guide')
   const [sort, setSort] = useState(channelOrder)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selected, setSelected] = useState<{ ch: Channel, block: Block | null } | null>(null)
+  // (for the hints: OK watches what is on now, and opens what can be done with anything else)
+  useEffect(() => {
+    const b = selected?.block
+    litStore.set({ now: !b?.p || (b.start <= Date.now() && b.stop > Date.now()) })
+  }, [selected])
   const pxPerHour = useSettings((s) => s.guidePxPerHour)
   const rowHeight = useSettings((s) => s.guideRowHeight)
   const streams = usePlayer(streamsOf)
@@ -123,15 +137,17 @@ export function LiveView () {
   // Pick a sensible default group once groups load
   const activeKey = groupKey && groups.some((g) => g.key === groupKey)
     ? groupKey
-    : (groups.find((g) => isCategoryKey(g.key))?.key ?? groups[0]?.key ?? null)
-  const [loaded] = useAsync(
+    : firstGroup(groups)
+  const [loaded, , channelsFailed] = useAsync(
     async () => ({ key: activeKey, list: activeKey ? await channelsFor(activeKey, sort) : [] as Channel[] }),
     [activeKey, sort, version, activeKey === 'recent' ? playsVersion : 0],
     { key: null as string | null, list: [] as Channel[] }
   )
   const allChannels = loaded.list
   // Neither the groups nor a first list of channels are here yet: the guide's shape, and no word of there being none
-  const coming = !allChannels.length && (activeKey ? loaded.key !== activeKey : groupsComing)
+  // Asked for in vain. (A group whose list is here already keeps it: only another group's is not to stand in for it)
+  const failed = !groups.length ? groupsFailed : loaded.key !== activeKey ? channelsFailed : null
+  const coming = !failed && !allChannels.length && (activeKey ? loaded.key !== activeKey : groupsComing)
   const sportsOn = useSettings((s) => s.sportsEnabled)
   // Only the channels with one kind of programme on right now, if somebody chose a kind (kept while away)
   const [kind, setKind] = useSticky<Kind | ''>('live.kind', '')
@@ -261,7 +277,8 @@ export function LiveView () {
   }
 
   const play = useCallback((ch: Channel) => {
-    if (ch.id === playing && playerMode !== 'full') { player.setMode('full'); return }
+    // (up and down go through the list it was picked from now, though the channel isn't opened again)
+    if (ch.id === playing && playerMode !== 'full') { withList(ch, channels); player.setMode('full'); return }
     player.play({ kind: 'live', channel: ch }, {
       lineup: channels,
       mode: hasItem && playerMode === 'full' ? 'full' : 'dock',
@@ -313,6 +330,7 @@ export function LiveView () {
         sought={reveal.n}
         soughtKey={reveal.groupKey}
         loading={groupsComing && !groups.length}
+        failed={!!groupsFailed}
       />
       <section className="live-main" data-nav-section="main">
         <div className={'hero' + (couch && !tvPlaying ? ' no-player' : '')}>
@@ -346,14 +364,14 @@ export function LiveView () {
             <span>{groupName}</span>
           </button>
           <h2 className="toolbar-title">
-            {groupName} <span className="muted">{channels.length.toLocaleString()}</span>
+            {groupName} {!failed && <span className="muted">{channels.length.toLocaleString()}</span>}
           </h2>
           {couch && tvPlaying ? <Browsing sel={selected} playing={marked} /> : <span className="grow" />}
           {/* (favourites are a profile's own, so their order is set here and not in the IPTV Manager) */}
           {favIds && favIds.length > 1 && !couch && (
             <button
-              className="btn ghost small" title="Put your favorites in order"
-              onClick={() => openDialog({ kind: 'arrange', list: 'fav', name: 'Favorites' })}
+              className="btn ghost small" title="Put your favourites in order"
+              onClick={() => openDialog({ kind: 'arrange', list: 'fav', name: 'Favourites' })}
             >
               <Icon name="sort" size={16} />
               {compact ? '' : 'Arrange'}
@@ -412,8 +430,10 @@ export function LiveView () {
               </select>
             </label>
           )}
-          <div className="seg" role="tablist">
+          <div className="seg" role="tablist" aria-label="How the channels are shown">
             <button
+              role="tab"
+              aria-selected={mode === 'guide'}
               title="Guide: channels down the side, time across the top"
               className={mode === 'guide' ? 'on' : ''}
               onClick={() => { setMode('guide'); localStorage.setItem('broadcastr.liveMode', 'guide') }}
@@ -422,6 +442,8 @@ export function LiveView () {
               <Icon name="guide" size={18} />
             </button>
             <button
+              role="tab"
+              aria-selected={mode === 'list'}
               title="List: each channel with what is on now and next"
               className={mode === 'list' ? 'on' : ''}
               onClick={() => { setMode('list'); localStorage.setItem('broadcastr.liveMode', 'list') }}
@@ -433,7 +455,9 @@ export function LiveView () {
           <GuideOptions order={sort} onOrder={(order) => { setSort(order); setChannelOrder(order) }} />
         </div>
         <div className="live-body">
-          {coming
+          {failed
+            ? <Failed failed={failed} what={groups.length ? 'The channels of this group' : 'The channels'} />
+            : coming
             ? <GuideSkeleton rowHeight={compact ? Math.min(rowHeight, 56) : rowHeight} />
             : mode === 'guide'
             ? (
@@ -457,7 +481,9 @@ export function LiveView () {
                     : 'No channels yet. Add a source in Settings.'}
               />
             )
-            : <ChannelList channels={channels} playing={marked} onPlay={play} scrollTo={listScrollTo} />}
+            : <ChannelList
+                channels={channels} playing={marked} onPlay={play} onOpen={onOpen} scrollTo={listScrollTo}
+              />}
         </div>
       </section>
     </div>
@@ -562,10 +588,12 @@ function ProgrammeAbout ({ ch, block, lineup, favIds, tag, now }: {
   )
 }
 
-const ChannelList = memo(function ChannelList ({ channels, playing, onPlay, scrollTo }: {
+const ChannelList = memo(function ChannelList ({ channels, playing, onPlay, onOpen, scrollTo }: {
   channels: Channel[]
   playing: Playing | null
   onPlay: (c: Channel) => void
+  /** What can be done with a channel: a right click, a finger held on it, or `i` */
+  onOpen: (c: Channel, block: Block | null) => void
   scrollTo?: { id: string, n: number } | null
 }) {
   const parent = useRef<HTMLDivElement>(null)
@@ -589,6 +617,13 @@ const ChannelList = memo(function ChannelList ({ channels, playing, onPlay, scro
     const t = setTimeout(() => setFlashId(null), 2200)
     return () => clearTimeout(t)
   }, [scrollTo?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+  const open = (id: string) => {
+    const ch = channels.find((c) => c.id === id)
+    if (!ch) return
+    const p = findAt(ch.epgKey ? epg.get(ch.epgKey) : undefined, Date.now())
+    onOpen(ch, p ? { start: p.start, stop: p.stop, p } : null)
+  }
+  const hold = useHold(open)
   return (
     <div className="ch-list" ref={parent} data-nav-group="channels" data-nav-default>
       <div style={{ height: v.getTotalSize(), position: 'relative' }}>
@@ -607,6 +642,13 @@ const ChannelList = memo(function ChannelList ({ channels, playing, onPlay, scro
               data-nav
               data-nav-id={ch.id}
               style={{ transform: `translateY(${vi.start}px)`, height: vi.size }} onClick={() => onPlay(ch)}
+              onKeyDown={(e) => {
+                if (e.key !== 'i' && e.key !== 'ContextMenu') return
+                e.preventDefault()
+                e.stopPropagation()
+                open(ch.id)
+              }}
+              {...hold(ch.id)}
             >
               <Logo src={ch.logo} name={ch.name} />
               <div className="ch-row-text">

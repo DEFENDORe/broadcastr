@@ -32,6 +32,7 @@ const paths: Record<string, string> = {
   play: 'M8 5v14l11-7z',
   pause: 'M7 5h3v14H7zM14 5h3v14h-3z',
   stop: 'M6 6h12v12H6z',
+  next: 'M6 5v14l10-7zM16.5 5h2.5v14h-2.5z',
   back10: 'M11 7 6 12l5 5M18 7l-5 5 5 5',
   fwd10: 'M13 7l5 5-5 5M6 7l5 5-5 5',
   fullscreen: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
@@ -143,7 +144,7 @@ export function Icon ({ name, size = 20, filled, className, title }: {
   /** a tooltip, for an icon that is a mark by itself and not inside a labelled button */
   title?: string
 }) {
-  const fill = filled || name === 'play' || name === 'pause' || name === 'stop' || name === 'record'
+  const fill = filled || name === 'play' || name === 'pause' || name === 'stop' || name === 'record' || name === 'next'
   const sw = name === 'rewind' || name === 'forward' ? 2 : 1.8
   return (
     <svg

@@ -26,7 +26,8 @@ export function carryOnWith<E extends Place & { id: string }> (
   progress: ReadonlyMap<string, Progress>
 ): { episode: E, started: boolean } | undefined {
   const all = [...episodes].sort(inOrder)
-  const last = all.map((e) => progress.get(e.id)).filter((p) => !!p).sort((a, b) => b.updated - a.updated)[0]
+  // (of several seen at the same moment, a season marked at once, the furthest)
+  const last = all.map((e) => progress.get(e.id)).filter((p) => !!p).reverse().sort((a, b) => b.updated - a.updated)[0]
   if (last) {
     const i = all.findIndex((e) => e.id === last.itemId)
     const episode = isFinished(last) ? all[i + 1] : all[i]

@@ -16,10 +16,12 @@ export function Spinner ({ big }: { big?: boolean }) {
 }
 
 /** Errors with something to do about them: retry, the next channel, or (provider full) a channel already playing */
-export function ErrorCard ({ item, message, busy }: {
+export function ErrorCard ({ item, message, busy, full }: {
   item: NonNullable<ReturnType<typeof playerStore.get>['item']>
   message: string
   busy: { channelId: string, name: string, viewers: number, recording: boolean }[]
+  /** Over the full-screen picture: then the highlight stays on what is here, not on the buttons behind it */
+  full: boolean
 }) {
   const join = async (id: string) => {
     try {
@@ -30,7 +32,7 @@ export function ErrorCard ({ item, message, busy }: {
     } catch { toast("Couldn't open that channel.", 'error') }
   }
   return (
-    <div className="pc-error" onClick={(e) => e.stopPropagation()}>
+    <div className="pc-error" onClick={(e) => e.stopPropagation()} data-nav-scope={full || undefined}>
       <CloseX onClose={() => closeVideo()} label="Close the player" />
       <div className="pc-error-card">
         <div className="pc-error-icon"><Icon name="info" size={26} /></div>
@@ -57,7 +59,7 @@ export function ErrorCard ({ item, message, busy }: {
           </div>
         )}
         <div className="row center">
-          <button title="Ask for the stream again" className="btn" onClick={() => player.tryAgain()}>
+          <button title="Ask for the stream again" className="btn" data-nav-default onClick={() => player.tryAgain()}>
             <Icon name="refresh" size={16} />
             Try again
           </button>

@@ -38,6 +38,10 @@ interface Film {
   begun?: boolean
   itself?: boolean
 }
+/** What each stream is read through: one that is handed on from ffprobe to a player brings what it has read */
+const readers = new WeakMap<Slot, FilmReader>()
+export const readerOf = (slot: Slot): FilmReader | undefined => readers.get(slot)
+
 /** By the key in their address here, which nobody can guess */
 const films = new Map<string, Film>()
 let port: Promise<number> | undefined
@@ -56,12 +60,14 @@ export async function overOneConnection (
   device?: string
 ): Promise<string> {
   const shared = guestReader(slot)
+  const had = readerOf(slot)
   const film: Film = {
     address: slot.url(address),
     slot,
     device,
     guest: !!shared,
-    reader: shared ?? new FilmReader(address, () => Promise.resolve(slot)),
+    reader: shared ?? (had?.film === address && !had.closed ? had
+      : new FilmReader(address, () => Promise.resolve(slot))),
     stays: t > 0 ? STAYS.middle : STAYS.start,
     lost,
   }
@@ -69,6 +75,7 @@ export async function overOneConnection (
   if (!at) return film.address
   const key = randomBytes(16).toString('hex')
   films.set(key, film)
+  if (!shared) readers.set(slot, film.reader)
   slot.onRelease(() => { films.delete(key); film.open?.abort(); if (!film.guest) film.reader.close() })
   // (the name of the file helps ffmpeg to tell what it is)
   const name = new URL(film.address).pathname.split('/').pop() || 'film'
@@ -101,6 +108,7 @@ export function guestSlot (reader: FilmReader, of: { sourceId: string, label: st
     full: () => undefined,
     wasFull: () => false,
     url: (address) => address,
+    rename: () => undefined,
   }
 }
 const guestReader = (slot: Slot) => (slot as Partial<GuestSlot>).reader

@@ -35,6 +35,11 @@ const TABS: [Tab, string, string][] = [
 ]
 const KINDS: [ItemKind, string][] = [['live', 'Live TV'], ['movie', 'Movies'], ['series', 'Series']]
 
+/** The tab the page opens on next (it keeps the one that was open: useSticky below) */
+export const openTab = (tab: Tab) => {
+  try { sessionStorage.setItem('bcr.iptv.tab', JSON.stringify(tab)) } catch { /* storage off: it opens on the first */ }
+}
+
 /** How channels and titles are listed, everywhere */
 function Lineup () {
   const { s, save } = useServerSettings()
@@ -261,7 +266,7 @@ function Groups () {
                       ? <span className="gmg-nohide" />
                       : (
                         <Toggle
-                          label={l.hidden ? `Show ${l.name}` : `Leave ${l.name} out`}
+                          label={`List ${l.name}`}
                           checked={!l.hidden}
                           onChange={(shown) => change(backend.hideGroup(l.id, !shown))}
                         />
@@ -287,7 +292,11 @@ export function IptvManager () {
   return (
     <>
       <div className="gmg-tabs">
-        <div className="seg" role="tablist" aria-label="IPTV Manager">
+        {/* (on a phone they are a line to scroll along: the one that is open is in sight) */}
+        <div className="seg" role="tablist" aria-label="IPTV Manager" ref={(box) => {
+          const on = box?.querySelector<HTMLElement>('.on')
+          if (box && on) box.scrollLeft = Math.max(0, on.offsetLeft - box.offsetLeft - 40)
+        }}>
           {TABS.map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''}

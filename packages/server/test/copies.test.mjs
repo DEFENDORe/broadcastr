@@ -18,7 +18,7 @@ buildSync({
   outfile: out,
   logLevel: 'silent',
 })
-const { mergeVod } = await import(pathToFileURL(out).href)
+const { displayTitle, mergeVod } = await import(pathToFileURL(out).href)
 
 const copy = (id, name, sourceId = 'lib:1') => ({ id, name, sourceId, group: 'Films' })
 /** Each title as the ids of its copies */
@@ -50,4 +50,14 @@ test('given the same match as the others, it is one title with them again', () =
   assert.deepEqual(merged(LIST, { a: 1, b: 1 }, ['a', 'b']), ['a+b', 'p'])
   // Two of one name, each by itself and neither matched: two titles
   assert.deepEqual(merged(LIST, {}, ['a', 'b']), ['a', 'b', 'p'])
+})
+
+test('a year in a title is part of it, and copies with and without the one it was made in are one', () => {
+  const list = [
+    copy('a', 'Blade Runner 2049 (2017)'), copy('b', 'EN - Blade Runner 2049'), copy('c', 'Blade Runner 2049 (2017) 4K'),
+    copy('d', 'Blade Runner (1982)'), copy('e', 'Dune 2021'), copy('f', 'Dune (2021) FHD'),
+  ]
+  assert.deepEqual(merged(list), ['a+b+c', 'd', 'e+f'])
+  assert.equal(displayTitle('EN - Blade Runner 2049'), 'Blade Runner 2049')
+  assert.equal(displayTitle('Dune 2021 4K'), 'Dune (2021)')
 })

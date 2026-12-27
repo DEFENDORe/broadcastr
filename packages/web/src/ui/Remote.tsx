@@ -52,6 +52,7 @@ export function RemoteDialog () {
       <div
         className="dialog remote"
         role="dialog"
+        aria-modal="true"
         aria-label={!list ? `Remote for ${driven.name}` : 'Devices'}
         data-nav-scope
       >

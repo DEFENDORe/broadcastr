@@ -6,12 +6,14 @@ import { app } from 'electron'
 import { APP_NAME } from './common'
 
 // Electron handles this on Windows and macOS; Linux desktops use an XDG autostart entry
+// (on Windows an entry is only found again by the arguments it was made with)
+const HIDDEN = { args: ['--hidden'] }
 const autostartFile = () => join(app.getPath('appData'), 'autostart', 'broadcastr.desktop')
 export function openAtLogin () {
-  return process.platform === 'linux' ? existsSync(autostartFile()) : app.getLoginItemSettings().openAtLogin
+  return process.platform === 'linux' ? existsSync(autostartFile()) : app.getLoginItemSettings(HIDDEN).openAtLogin
 }
 export function setOpenAtLogin (on: boolean) {
-  if (process.platform !== 'linux') { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); return }
+  if (process.platform !== 'linux') { app.setLoginItemSettings({ openAtLogin: on, ...HIDDEN }); return }
   if (!on) {
     try { unlinkSync(autostartFile()) } catch {}
     return

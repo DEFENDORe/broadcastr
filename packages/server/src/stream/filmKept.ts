@@ -102,6 +102,13 @@ export function forgetAllKept () {
   clearInterval(tidying)
 }
 
+/** A recording needs the room: all of it goes, and nothing more is kept before the disk has been asked again */
+export function giveRoom () {
+  for (const film of [...films.keys()]) forgetKept(film)
+  sinceLook = LOOK_EVERY
+  full = true
+}
+
 /** It isn't wanted any more, or it isn't the same file any more (filmPieces.ts) */
 export function forgetKept (film: string) {
   const k = films.get(film)
@@ -120,6 +127,7 @@ const total = () => { let n = 0; for (const k of films.values()) n += k.bytes; r
 
 function tidy () {
   const now = Date.now()
+  for (const [key, p] of partly) if (now - p.made > 60_000) partly.delete(key)
   for (const [film, k] of films) if (now - k.used > KEEP_FOR || !wanted()) forgetKept(film)
   full = false
 }
@@ -242,14 +250,32 @@ export const seenOf = (film: string): [number, number][] => (films.get(film)?.ti
 
 let port: Promise<number> | undefined
 
-/** Where ffmpeg finds what is kept of a film, on this computer. Undefined: nothing is. */
-export async function keptAddress (film: string): Promise<string | undefined> {
+/**
+ * Addresses that give a part of a film only: `most` bytes from one place on, and after that nothing more. (ffmpeg
+ * takes the end for a fault, looks for a place to go on from just behind it, and would have the rest that way.)
+ */
+const partly = new Map<string, { film: string, most: number, made: number }>()
+
+/** At least so much of a film is given where only a part of it is wanted (bytes) */
+const LEAST = 32 * 1024 * 1024
+
+/**
+ * Where ffmpeg finds what is kept of a film, on this computer. Undefined: nothing is. `part`: it is to read no more
+ * than this share of the film from any place on (0 to 1). It doesn't stop by itself: asked for the subtitles of the
+ * next minute it went through all that was kept from there on, gigabytes, every few seconds.
+ */
+export async function keptAddress (film: string, part = 1): Promise<string | undefined> {
   const k = films.get(film)
   if (!k?.has.length) return undefined
   const at = await (port ??= listen()).catch(() => 0)
   // (the name of the file helps ffmpeg to tell what it is)
   const name = URL.canParse(film) ? new URL(film).pathname.split('/').pop() || 'film' : 'film'
-  return at ? `http://127.0.0.1:${at}/${k.key}/${name}` : undefined
+  let { key } = k
+  if (part < 1) {
+    key = randomBytes(16).toString('hex')
+    partly.set(key, { film, most: Math.ceil(Math.max(LEAST, k.size * part)), made: Date.now() })
+  }
+  return at ? `http://127.0.0.1:${at}/${key}/${name}` : undefined
 }
 
 function listen () {
@@ -262,7 +288,9 @@ function listen () {
 }
 
 async function give (req: IncomingMessage, res: ServerResponse) {
-  const film = byKey.get(req.url?.split('/')[1] ?? '')
+  const key = req.url?.split('/')[1] ?? ''
+  const part = partly.get(key)
+  const film = part?.film ?? byKey.get(key)
   const k = film === undefined ? undefined : films.get(film)
   if (film === undefined || !k) { res.writeHead(404).end(); return }
   const asked = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? 'bytes=0-'))
@@ -276,9 +304,11 @@ async function give (req: IncomingMessage, res: ServerResponse) {
     'accept-ranges': 'bytes',
   })
   if (req.method === 'HEAD') { res.end(); return }
+  const stop = start + (part?.most ?? Infinity)
   for (let at = start; at < end && !res.destroyed;) {
-    const data = await readKept(film, k.size, at, Math.min(end - at, 256 * 1024))
-    // (a hole: less than was promised must not look like all of it)
+    if (at >= stop) partly.delete(key)
+    const data = at >= stop ? undefined : await readKept(film, k.size, at, Math.min(end - at, 256 * 1024))
+    // (a hole, or as much as was wanted: less than was promised must not look like all of it)
     if (!data) { res.destroy(); return }
     at += data.length
     if (!res.write(data)) await drained(res)

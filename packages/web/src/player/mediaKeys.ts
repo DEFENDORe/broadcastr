@@ -8,7 +8,7 @@ import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import { shell } from '../shell/shell'
 import { imageUrl } from '../ui/imageUrl'
 import { itemPicture, itemSub } from './about'
-import { player } from './controller'
+import { closeVideo, player } from './controller'
 import { itemTitle, playerStore, type PlayerState, type PlayItem } from './state'
 import { placeOf, seekTarget } from './systemPlace'
 
@@ -57,7 +57,7 @@ export function installMediaKeys () {
     }
     on('play', item && toggle('play'))
     on('pause', item && toggle('pause'))
-    on('stop', item && (() => { if (firstPress()) player.stop() }))
+    on('stop', item && (() => { if (firstPress()) closeVideo() }))
     const skips = !!item && (!p.live || p.timeshift)
     on('seekbackward', skips ? (d) => player.skip(-(d.seekOffset || 10)) : null)
     on('seekforward', skips ? (d) => player.skip(d.seekOffset || 30) : null)

@@ -218,10 +218,20 @@ function parseScoreboard (json: any, league: League): Game[] {
   })
 }
 
+/**
+ * Whose games a scoreboard is asked for, where it has only some of them otherwise: of a Saturday's 89 games of men's
+ * college basketball it lists the 10 with a ranked team, and all of Division I as group 50. (College football's has
+ * every game already: asked for its group 80, 117 of them became the 55 of the top division.)
+ */
+const ALL_OF: Record<string, string> = { 'basketball/mens-college-basketball': '50' }
+
 export async function fetchScoreboard (leagueId: string, getJson: JsonFetcher, day?: Date): Promise<Game[]> {
   const league = leagueById(leagueId)
   if (!league) return []
-  const url = `${apiBase}/apis/site/v2/sports/${league.id}/scoreboard${day ? `?dates=${ymd(day)}` : ''}`
+  const asked = new URLSearchParams()
+  if (day) asked.set('dates', ymd(day))
+  if (ALL_OF[league.id]) asked.set('groups', ALL_OF[league.id])
+  const url = `${apiBase}/apis/site/v2/sports/${league.id}/scoreboard${asked.size ? '?' + asked : ''}`
   const json = await getJson<any>(url)
   return parseScoreboard(json, league)
 }

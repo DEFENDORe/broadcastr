@@ -1,26 +1,39 @@
 // Recordings, scheduled recordings and reminders, record-series rules.
 
 import type { Channel, SeriesRule } from '@broadcastr/core/types'
+import { fitFor } from '../../data/parental'
 import { HttpError } from '../../http/router'
 import { scheduleId } from '../../record/clashes'
-import { LONGEST, minutesAsked } from '../../record/recorder'
+import { fileName, minutesAsked } from '../../record/recorder'
 import { isOn } from '../../record/scheduler'
 import { sendFile } from '../../stream/send'
+import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
-export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api) {
+/** A name for a file that is downloaded: as it is, and in plain letters for a browser that knows no others */
+const attachment = (name: string) => {
+  // (half a letter, as a guide may cut a title, can't be written this way at all)
+  const all = encodeURIComponent(name.replace(/\p{Surrogate}/gu, '_'))
+    .replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+  return `attachment; filename="${name.replace(/[^\w .()-]+/g, '_')}"; filename*=UTF-8''${all}`
+}
+
+export function recordingRoutes ({ r, s, me, theirOwn, checkParental }: Api) {
   r.get('/api/recordings', (ctx) =>
-    ctx.json(s.recorder.list().map((x) => ({
+    ctx.json(s.recorder.list().filter((x) =>
+      // (as for playing one: by where its channel is now, else by where it was)
+      fitFor(me(ctx), s.queries.channel(x.channelId) ?? x)).map((x) => ({
       ...x,
       active: s.recorder.isActive(x.id),
       size: x.status === 'recording' ? s.recorder.size(x) : x.bytes,
+      progress: s.userdata.recordingProgress(me(ctx).id, x),
     }))))
   r.get('/api/recordings/:id/file', (ctx) => {
     const rec = s.recorder.get(ctx.params.id)
     if (!rec) throw new HttpError(404, 'Recording not found')
     checkParental(ctx, 'recording', rec.id)
     if (ctx.query.get('download')) {
-      ctx.res.setHeader('content-disposition', `attachment; filename="${rec.title.replace(/[^\w .()-]+/g, '_')}.ts"`)
+      ctx.res.setHeader('content-disposition', attachment(fileName(rec.title, rec.started)))
     }
     // For a player that is at the end of one still being made: is there more to come, and how long is it by now?
     const growing = s.recorder.isActive(rec.id)
@@ -30,7 +43,10 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
   })
   r.patch('/api/recordings/:id', async (ctx) => {
     theirOwn(ctx, s.recorder.get(ctx.params.id)?.userId, 'rename this')
-    s.recorder.rename(ctx.params.id, (await ctx.body<{ title: string }>()).title)
+    const { title } = await ctx.body<{ title: unknown }>()
+    const name = typeof title === 'string' ? title.trim().slice(0, 200) : ''
+    if (!name) throw new HttpError(400, 'A recording needs a name.')
+    s.recorder.rename(ctx.params.id, name)
     return ctx.json({ ok: true })
   })
   r.del('/api/recordings/:id', (ctx) => {
@@ -39,15 +55,19 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
   })
   r.post('/api/recordings/start', async (ctx) => {
     const b = await ctx.body<{ channelId: string, fromProgrammeStart?: boolean, minutes?: number, from?: number }>()
+    shaped(b, { channelId: 'text' })
     const minutes = minutesAsked(b.minutes)
     const ch = s.queries.channel(b.channelId)
     if (!ch) throw new HttpError(404, 'No such channel')
     checkParental(ctx, 'live', ch.id)
     const now = Date.now()
     const cur = ch.epgKey ? s.queries.current(ch.epgKey, now) : undefined
-    const pad = app.settings.recordPaddingMinutes * 60_000
-    const until = minutes ? now + minutes * 60_000 : cur ? Math.min(cur.stop, now + LONGEST) + pad : now + 60 * 60_000
-    const from = b.from ?? (b.fromProgrammeStart && cur ? cur.start - pad : undefined)
+    // From what is on the screen, if that is behind
+    const from = typeof b.from === 'number' && b.from > 0 && b.from <= now ? b.from : undefined
+    if (cur && !minutes) {
+      return ctx.json(await s.scheduler.recordNow(me(ctx).id, ch, cur, b.fromProgrammeStart ? undefined : from ?? now))
+    }
+    const until = now + (minutes ?? 60) * 60_000
     const rec = await s.recorder.start(ch, {
       title: cur ? cur.title : ch.name,
       sub: cur?.sub ?? cur?.ep,
@@ -73,7 +93,7 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
     return ctx.json({ until: s.recorder.extend(ctx.params.id, minutesAsked(minutes) ?? 15) })
   })
 
-  r.get('/api/schedules', (ctx) => ctx.json(s.scheduler.forUser(me(ctx).id)))
+  r.get('/api/schedules', (ctx) => ctx.json(s.scheduler.forUser(me(ctx))))
   r.post('/api/schedules/toggle', async (ctx) => {
     const b = await ctx.body<{
       kind: 'remind' | 'record'
@@ -95,7 +115,7 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
     const p = { title: String(b.title ?? ''), sub: typeof b.sub === 'string' ? b.sub : undefined, start, stop }
     const id = String(b.channelId ?? '')
     const ch = s.queries.channel(id) ?? ({ id, name: '', sourceId: '', group: '' } as Channel)
-    if (!ch.sourceId) throw new HttpError(404, 'No such channel')
+    if (!ch.sourceId || !fitFor(me(ctx), ch)) throw new HttpError(404, 'No such channel')
     if (kind === 'record') {
       // (a recording is for everybody, so it may be somebody else's booking that would be taken off here)
       const had = s.scheduler.get(scheduleId(ch.id, start, 'record'))
@@ -127,36 +147,44 @@ export function recordingRoutes ({ r, app, s, me, theirOwn, checkParental }: Api
       sub?: string
       now?: boolean
     }>()
+    shaped(b, { channelId: 'text', title: 'text', sub: 'text?', start: 'number', stop: 'number' })
     const ch = s.queries.channel(b.channelId)
     if (!ch) throw new HttpError(404, 'No such channel')
-    return ctx.json(s.scheduler.check(
+    return ctx.json(await s.scheduler.sharing.check(
       ch,
       { title: String(b.title), sub: b.sub, start: Number(b.start), stop: Number(b.stop) },
-      !!b.now
+      !!b.now,
+      me(ctx)
     ))
   })
   // The answer of someone whose stream a recording is about to need
   r.post('/api/schedules/:id/answer', async (ctx) => {
     const { record } = await ctx.body<{ record: boolean }>()
-    return ctx.json(s.scheduler.answer(ctx.params.id, !!record, me(ctx)))
+    return ctx.json(await s.scheduler.sharing.answer(ctx.params.id, !!record, me(ctx)))
   })
-  r.post('/api/schedules/clear', (ctx) => { s.scheduler.clearFinished(me(ctx).id); return ctx.json({ ok: true }) })
+  r.post('/api/schedules/clear', (ctx) => { s.scheduler.clearFinished(me(ctx)); return ctx.json({ ok: true }) })
 
-  r.get('/api/rules', (ctx) => ctx.json(s.scheduler.rules.list()))
+  r.get('/api/rules', (ctx) => ctx.json(s.scheduler.rules.list().filter((x) =>
+    // (one for every channel says nothing of what it is for)
+    x.channelId ? s.scheduler.fits(me(ctx), x.channelId, x.userId) : !me(ctx).kids || x.userId === me(ctx).id)))
   r.post('/api/rules', async (ctx) => {
     const b = await ctx.body<Partial<SeriesRule> & { title: string }>()
+    shaped(b, { id: 'text?', title: 'text', channelId: 'text?', channelName: 'text?', created: 'number?' })
     if (b.id) theirOwn(ctx, s.scheduler.rules.get(b.id)?.userId, 'change this')
     if (b.channelId) checkParental(ctx, 'live', b.channelId)
-    return ctx.json(s.scheduler.rules.save({ ...b, userId: undefined }, me(ctx).id))
+    return ctx.json(await s.scheduler.rules.save({ ...b, userId: undefined }, me(ctx).id))
   })
   r.del('/api/rules/:id', (ctx) => {
     theirOwn(ctx, s.scheduler.rules.get(ctx.params.id)?.userId, 'delete this')
     s.scheduler.rules.remove(ctx.params.id); return ctx.json({ ok: true }) })
   r.post('/api/rules/preview', async (ctx) => {
-    const b = await ctx.body<{ title: string, channelId?: string, newOnly?: boolean }>()
-    return ctx.json(s.scheduler.rules.upcoming(
-      { title: b.title, channelId: b.channelId, newOnly: !!b.newOnly },
+    const b = await ctx.body<{ title?: string, channelId?: string, newOnly?: boolean }>()
+    shaped(b, { title: 'text?', channelId: 'text?' })
+    const found = await s.scheduler.rules.upcoming(
+      { title: String(b.title ?? ''), channelId: b.channelId, newOnly: !!b.newOnly, userId: me(ctx).id },
       20
-    ).map(({ p, channel }) => ({ ...p, channelId: channel.id, channelName: channel.name })))
+    )
+    return ctx.json(found.filter(({ channel }) => fitFor(me(ctx), channel))
+      .map(({ p, channel }) => ({ ...p, channelId: channel.id, channelName: channel.name })))
   })
 }

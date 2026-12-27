@@ -15,6 +15,8 @@ export interface Item {
   /** Path on the media server that returns the file itself */
   file?: string, ext?: string, duration?: number, media?: MediaProbe
   seriesId?: string, season?: number, episode?: number
+  /** The last episode in it, when it has several */
+  last?: number
 }
 
 /** What each kind of server needs to answer */
@@ -37,26 +39,15 @@ export async function json<T> (url: string, headers: Record<string, string>, ini
   method?: string
   body?: string
 } = {}): Promise<T> {
-  let res: Response
-  if (init.body !== undefined) {
-    // upstream() has no body option: these few calls (sign-in) go direct
-    try {
-      res = await fetch(url, {
-        method: init.method ?? 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json', ...headers },
-        body: init.body,
-        signal: AbortSignal.timeout(20_000),
-      })
-    } catch (e) {
-      throw new UpstreamError(`Couldn't reach ${new URL(url).host}: ${(e as Error).message}`, 502)
-    }
-  } else {
-    res = await upstream(url, {
-      timeout: 60_000,
-      method: init.method,
-      headers: { accept: 'application/json', ...headers },
-    })
-  }
+  // (whoever hears of an error here is an admin, who wants to know which address it was: it is named without a login)
+  const said = init.body !== undefined
+  const res = await upstream(url, {
+    method: init.method ?? (said ? 'POST' : 'GET'),
+    body: init.body,
+    // (signing in is waited for by a person, a list of a thousand films by nobody)
+    timeout: said ? 20_000 : 60_000,
+    headers: { accept: 'application/json', ...(said ? { 'content-type': 'application/json' } : {}), ...headers },
+  })
   if (res.status === 401 || res.status === 403) {
     res.body?.cancel().catch(() => undefined)
     throw new UpstreamError('The media server refused the sign-in. Check the token or the user name and password.', 401)

@@ -31,7 +31,7 @@ export function SourcesSettings () {
       </div>
       <p className="muted">
         Xtream Codes logins and M3U playlists. They're shared by every profile on this server, and logins stay
-        on the server: devices only ever get Broadcastr links.
+        on the server: devices only ever get broadcastr links.
       </p>
       {!sources.length && (
         <div className="empty-card"><p>No sources yet. Add an Xtream Codes login or an M3U playlist URL/file.</p></div>

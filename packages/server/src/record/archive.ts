@@ -5,7 +5,7 @@
 // can't hand over the rest starts from the beginning). When to begin, and what to do after a failure,
 // is the scheduler's business.
 
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { once } from 'node:events'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -16,6 +16,7 @@ import type { App } from '../app'
 import { isLimitStatus, type Slot } from '../net/limiter'
 import { PROVIDER, upstream } from '../net/fetch'
 import { archiveUrl, kindOf } from '../stream/urls'
+import { diskSays } from '../disk'
 import { ff, kill, lastError, spawnFfmpeg, type FfProc } from '../stream/ffmpeg'
 import { probe } from '../stream/probe'
 import { audioAacArgs } from '../stream/encode'
@@ -26,6 +27,8 @@ import { NOTHING, freeName, writable, type Recorder } from './recorder'
 export const ARCHIVE_QUIET = Number(process.env.BROADCASTR_ARCHIVE_QUIET_SECONDS || 60) * 1000
 /** Nothing for this long: the connection is as good as gone */
 const STALLED = 60_000
+/** Why a copy can't be written down (Node's own words have the path in them) */
+const cantWrite = (e: unknown) => diskSays(e) ?? "The recording's file couldn't be written."
 /** A server that never ends the programme is cut off this long after it should have */
 const OVERTIME = 30 * MINUTE
 /** An Xtream archive address says how many minutes it wants, so what comes ends by itself */
@@ -45,6 +48,8 @@ interface Copy {
   from: number
   to: number
   ctrl: AbortController
+  /** The file it is put in until it is all there */
+  part: string
   slot: Slot | null
   proc: FfProc | null
   bytes: number
@@ -56,10 +61,29 @@ interface Copy {
 export class ArchiveCopies {
   private running = new Map<string, Copy>()
   private closed = false
+  private dir: string
 
-  constructor (private app: App, private recorder: Recorder) {}
+  constructor (private app: App, private recorder: Recorder) {
+    this.dir = recorder.dir
+    app.onSettings(() => { if (recorder.dir !== this.dir) this.folderChanged() })
+  }
 
-  private part (id: string) { return join(this.recorder.dir, `.saving-${hash(id)}.part`) }
+  private part (id: string) { return join(this.dir, `.saving-${hash(id)}.part`) }
+
+  /** Recordings go to another folder: what had begun to arrive in the old one goes, and is asked for again */
+  private folderChanged () {
+    const old = this.dir
+    this.dir = this.recorder.dir
+    for (const c of this.running.values()) this.halt(c)
+    const here = new Set([...this.running.values()].map((c) => c.part))
+    try {
+      for (const name of readdirSync(old)) {
+        // (those still being written go once they are closed: see `start`)
+        const file = join(old, name)
+        if (/^\.saving-\w+\.part$/.test(name) && !here.has(file)) rmSync(file, { force: true })
+      }
+    } catch { /* the old folder can't be reached: nothing to tidy up there */ }
+  }
 
   /** Is this source's stream being used for this now? */
   using (sourceId: string) { return [...this.running.values()].some((c) => c.channel.sourceId === sourceId) }
@@ -102,7 +126,7 @@ export class ArchiveCopies {
   drop (id: string) {
     const c = this.running.get(id)
     if (c) { c.dropped = true; this.halt(c) }
-    rmSync(this.part(id), { force: true })
+    rmSync(c?.part ?? this.part(id), { force: true })
   }
 
   /**
@@ -118,6 +142,7 @@ export class ArchiveCopies {
       from,
       to: schedule.stop + pad.after,
       ctrl: new AbortController(),
+      part: this.part(schedule.id),
       slot: null,
       proc: null,
       bytes: 0,
@@ -129,9 +154,10 @@ export class ArchiveCopies {
       .then((o) => {
         this.halt(c)
         this.running.delete(schedule.id)
-        if (c.dropped) { rmSync(this.part(schedule.id), { force: true }); return }
+        if (c.dropped) { rmSync(c.part, { force: true }); return }
         if (this.closed) return
-        if (o.end === 'done' || (o.end === 'failed' && o.final)) rmSync(this.part(schedule.id), { force: true })
+        const left = c.part !== this.part(schedule.id)
+        if (left || o.end === 'done' || (o.end === 'failed' && o.final)) rmSync(c.part, { force: true })
         ended(o)
       })
   }
@@ -161,7 +187,7 @@ export class ArchiveCopies {
   /** The provider's file as it is, from where it was left off */
   private async download (c: Copy, url: string): Promise<Outcome> {
     const { limiter } = this.app
-    const file = this.part(c.schedule.id)
+    const file = c.part
     const have = existsSync(file) ? statSync(file).size : 0
     const signal = c.ctrl.signal
     let res: Response
@@ -234,7 +260,7 @@ export class ArchiveCopies {
   }
 
   private async write (c: Copy, body: AsyncIterable<Uint8Array>, append: boolean): Promise<Outcome> {
-    const out = createWriteStream(this.part(c.schedule.id), { flags: append ? 'a' : 'w' })
+    const out = createWriteStream(c.part, { flags: append ? 'a' : 'w' })
     let broken: Error | undefined
     out.on('error', (e) => { broken = e })
     let stalled = false
@@ -256,7 +282,7 @@ export class ArchiveCopies {
     await new Promise<void>((resolve) => {
       if (out.closed) resolve(); else { out.once('close', () => resolve()); out.end() }
     })
-    if (broken) return { end: 'failed', error: `Couldn't write the recording: ${broken.message}`, final: true }
+    if (broken) return { end: 'failed', error: cantWrite(broken), final: true }
     if (stalled) {
       // (the signal that ended it is the one that says somebody else needs the stream, which nobody does)
       c.ctrl = new AbortController()
@@ -273,7 +299,7 @@ export class ArchiveCopies {
    */
   private async keep (c: Copy): Promise<Outcome> {
     const s = c.schedule
-    const part = this.part(s.id)
+    const { part } = c
     if (!existsSync(part) || statSync(part).size < NOTHING) {
       rmSync(part, { force: true })
       return { end: 'failed', error: "Your provider's archive sent no video." }
@@ -293,7 +319,7 @@ export class ArchiveCopies {
         renameSync(part, to)
       }
     } catch (e) {
-      return { end: 'failed', error: `Couldn't write the recording: ${(e as Error).message}`, final: true }
+      return { end: 'failed', error: cantWrite(e), final: true }
     }
     const { duration } = media ?? {}
     const wanted = (s.stop - s.start) / 1000
@@ -307,6 +333,8 @@ export class ArchiveCopies {
       sourceId: c.channel.sourceId, group: c.channel.group,
       ...(c.channel.given ? { given: c.channel.given } : {}),
       userId: s.userId, scheduleId: s.id, ruleId: s.ruleId, programmeStart: s.start, programmeStop: s.stop,
+      // (a rule records the episode again when it is on again, and doesn't count this one as kept)
+      ...(short ? { missing: Math.round(wanted - duration) } : {}),
     }
     this.recorder.add(rec)
     const whole = duration !== undefined && !error && duration > (c.to - c.from) / 1000 - 60
@@ -317,7 +345,15 @@ export class ArchiveCopies {
     const mode = this.app.settings.audioFix
     const codecs = (media?.audio ?? []).map((a) => a.codec)
     if (mode === 'off' || !ff().ok || !codecs.length) return false
-    return mode === 'always' || (!codecs.includes('aac') && codecs.some(needsAudioFix))
+    return mode === 'always' || needsAudioFix(this.taken(codecs))
+  }
+
+  /**
+   * The sound track a browser's player takes: the first of a kind it knows. That there is AAC further down is no
+   * proof that anything is heard, with Dolby before it. (For a live channel: `soundNeedsFix` in stream/ts.ts.)
+   */
+  private taken (codecs: string[]) {
+    return codecs.find((c) => ['aac', 'aac_latm', 'ac3', 'mp2', 'mp3', 'opus'].includes(c)) ?? codecs[0]
   }
 
   private async withAac (c: Copy, from: string, to: string): Promise<boolean> {

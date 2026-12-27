@@ -1,13 +1,14 @@
 // Seen or not, said by hand: the tick at the end of an episode's line, and the button of a film or of a season.
 // For what was watched somewhere else, and for what only looks watched because somebody skipped to its end.
 
+import type { Progress } from '@broadcastr/core/types'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { backend } from '../../backend'
 import { toast } from '../../app/state'
 import { Icon } from '../../ui/Icon'
 
 /** Says so on the server; whatever shows how far somebody got hears of it by itself (`progress`) */
-export async function markSeen (kind: 'movie' | 'episode', ids: string[], seen: boolean) {
+export async function markSeen (kind: Progress['kind'], ids: string[], seen: boolean) {
   try { await backend.markWatched(kind, ids, seen) } catch (e) { toast(errMsg(e), 'error') }
 }
 

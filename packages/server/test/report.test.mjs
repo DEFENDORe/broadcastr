@@ -82,6 +82,10 @@ test('a line keeps what it says and loses whom it is about', () => {
     ['[warn] player (Al, Mozilla/5.0 (X11) Chrome/1.0): ', ' stood still: at 3'], ['channel ', ': live, for 3 s'],
     ['[info] recording done: ', ' (20 MB)'], ['[warn] ffmpeg (', ' (remux)) exited 1: no'],
     ['[info] <p> had no stream for ', '. In use by: nobody here any more'],
+    ['[info] ', ': 3 new episodes'], ['[info] ', ' is on at another time: what was booked goes with it'],
+    ['[info] ', ': only a part was recorded (It began late.) It is fetched from catch-up.'],
+    ['[warn] ', ': provider refused the connection, retrying (1)'],
+    ['[warn] ', ': making the HDR picture SDR failed, converting it as it is'],
   ]) assert.equal(m(before + gone + after), before + '<title>' + after)
   assert.equal(m('player (Al, X (Y) Z): the app hit an error: x'), 'player (Al, X (Y) Z): the app hit an error: x')
   assert.equal(m('[error] Error: Heat failed after 24 s'), '[error] Error: <title> failed after 24 s')
@@ -104,7 +108,8 @@ test('a request that failed is logged without the username and password an IPTV 
   setHttpErrorLog((line) => logged.push(line))
   const failed = (path, status) => sendError(
     { req: { method: 'GET' }, res: { headersSent: false, writeHead () {}, end () {} }, url: new URL(path, 'http://tv') },
-    Object.assign(new Error('no'), { status })
+    // (each a fault of its own: the same one again is only counted)
+    Object.assign(new Error('no'), { status, name: path })
   )
   for (const kind of ['live', 'movie', 'series', 'timeshift']) failed(`/${kind}/kim/s3cret99/60/12.mkv`, 500)
   failed('/api/vod/movie/12/file', 502)

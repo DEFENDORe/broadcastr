@@ -5,6 +5,7 @@
 // something to play, playing the answer (MPEG-TS, HLS or a plain file), the controls, recording, letting go of
 // what played, errors, the end, and how it helps itself when a picture stands still or a file won't play.
 
+import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { isCouch } from '../input/couch'
 import { withUnlock } from '../ui/PinPrompt'
 import { WatchTracker, targetOf } from '../data/stats'
@@ -16,7 +17,7 @@ import { appStore, settingsStore, toast, bump } from '../app/state'
 import { backend } from '../backend'
 import { post, api } from '../backend/http'
 import type { PlayPlan, TunerStatus, AudioTrackInfo, SubtitleInfo } from '@broadcastr/core/play'
-import { OPENED, RemoteTunerSource, RemoteFileSource } from './remoteSources'
+import { RemoteTunerSource, RemoteFileSource } from './remoteSources'
 import { fromMpegts, type MediaDetails, type AudioFixInfo } from './mediaInfo'
 import { keyframeBefore, type ByteSource } from './source'
 import { SLOWER, mayBegin, stillFilling } from './cushion'
@@ -56,6 +57,12 @@ const captionsOn = () => { try { return localStorage.getItem(CAPTIONS_KEY) === '
 /** A provider's film: its subtitles are asked for this often (ms), from this long before where it plays (s) */
 const SUBS_EVERY = 8000
 const SUBS_BEFORE = 6
+/** The stretch of subtitles asked for last: from where, how far it goes if that was said, and whether it is here */
+interface SubsAsked { track: TextTrack, from: number, to: number, times: number, asking?: AbortController }
+/** An answer still on its way is waited for while the picture is within so much of where it begins */
+const SUBS_ONE = 40
+/** With less than this left of a stretch that is here, the next one is asked for */
+const SUBS_SOON = 15
 const STEP_RUN = 1200
 /** …and this long after the last of them it is the one that is meant */
 const STEP_SETTLE = 400
@@ -172,8 +179,14 @@ class PlayerController {
         // (a film being converted is only as long yet as what has arrived of it: the plan knows better)
         duration: this.ts || get().live || this.plan?.type === 'stream' ? get().duration : v.duration,
       }))
+    v.addEventListener('loadeddata', () => set({ pictured: true }))
     v.addEventListener('resize', () => set({ width: v.videoWidth, height: v.videoHeight }))
+    // (before anything the press is for: a mute button pressed then sees that there is sound)
+    const touched = (e: Event) => this.soundAllowed(e)
+    window.addEventListener('click', touched, true)
+    window.addEventListener('keydown', touched, true)
     v.addEventListener('volumechange', () => {
+      if (!v.muted) this.refusedSound = false
       // (the sleep timer turning it down isn't a setting to remember)
       if (this.fullVolume !== null) return
       set({ muted: v.muted, volume: v.volume })
@@ -304,6 +317,7 @@ class PlayerController {
       atLive: true,
       reconnecting: 0,
       waiting: false,
+      pictured: false,
       width: 0,
       height: 0,
       bitrate: 0,
@@ -426,17 +440,20 @@ class PlayerController {
       })
     } else Object.assign(body, { kind: 'recording', id: item.recording.id })
     set({ recording: null })
+    // (what plays it is fetched while the server is asked, not after: it may be the first thing that is played)
+    if (item.kind !== 'movie' && item.kind !== 'episode' && !nativeHlsOnly()) loadMpegts().catch(() => undefined)
     // something locked asks for the parental PIN first, then plays
     const asking = this.asking = new AbortController()
     const plan = await withUnlock(async () => {
-      this.giveUpAfter(ANSWER_WAIT, item, token)
+      // (what plays by now has a time limit of its own, which this would take away)
+      if (token === this.token) this.giveUpAfter(ANSWER_WAIT, item, token)
       try {
         return await api<PlayPlan>('/api/play', { method: 'POST', json: body, signal: asking.signal })
       } finally {
         // (whoever is typing a PIN may take as long as they like)
         if (token === this.token) clearTimeout(this.loadTimer)
       }
-    }, itemTitle(item))
+    }, itemTitle(item), asking.signal)
     if (this.asking === asking) this.asking = null
     if (token !== this.token) {
       if (plan.type === 'tuner') {
@@ -556,19 +573,8 @@ class PlayerController {
           url: absolute(plan.streamUrl),
           playMode: plan.tuner.profile === 'original' ? 'tuner' : 'transcode ' + plan.tuner.profile,
         })
-        // Start as soon as the server has something to show (a radio channel takes its time over that much)
-        const asked = Date.now()
-        const enough = () => src.total >= (Date.now() - asked > 4000 ? 18_800 : OPENED)
-        await this.waitFor(
-          () => enough() || src.isClosed || src.status === 'error', token, 40_000, () => src.waiting
-        )
-        if (token !== this.token) return
-        // (seen to by the 'fatal' handler: said here as well, every failure used up two goes)
-        if (src.status === 'error') return
-        if (src.isClosed) {
-          if (get().status === 'loading') this.fail(src.error || 'The stream ended before it started.')
-          return
-        }
+        // The player reads along from the first byte, also when the channel has sent none yet: it finds the first
+        // picture itself. Whether the channel comes at all, the handlers above hear.
         this.startLive(src)
         return
       }
@@ -792,11 +798,13 @@ class PlayerController {
   private subBase = 0
   private subFed = new Set<string>()
   private subTimer: ReturnType<typeof setInterval> | undefined
+  private subAsked: SubsAsked | undefined
 
   /**
-   * A provider's film: the subtitles of the stretch that plays, from what the server has read of the film so far
-   * (it never asks the provider for them). Asked again every few seconds and after a skip; a line that comes
-   * again is put on the track once.
+   * The subtitles of the stretch that plays, where they come one at a time: a provider's film, from what the server
+   * has read of it so far (it never asks the provider for them), or a big file of one's own. Asked again every few
+   * seconds and after a skip, unless the last answer said that it goes further than that; a line that comes again
+   * is put on the track once.
    */
   private async feedSubs () {
     const s = get()
@@ -809,7 +817,28 @@ class PlayerController {
     // (to the tenth of a second, as it is asked for: the same line then has the same times whenever it comes)
     const from = Math.round(Math.max(0, at - SUBS_BEFORE) * 10) / 10
     const token = this.token
-    const text = await fetch(`${sub.url}?kept=1&t=${from}`).then((r) => (r.ok ? r.text() : ''), () => '')
+    const last = this.subAsked?.track === track ? this.subAsked : undefined
+    if (last && at >= last.from) {
+      // (what is on its way is for here as well. One that takes long would otherwise have the next on its heels.)
+      if (last.asking && at < last.from + SUBS_ONE) return
+      if (at < last.to - SUBS_SOON) return
+    }
+    // (paused, it stands still: there is nothing new after a few times, and the server may let go of the film)
+    const times = last?.from === from ? last.times + 1 : 1
+    if (times > 3) return
+    this.subAsked?.asking?.abort()
+    const asking = new AbortController()
+    const mine: SubsAsked = { track, from, to: 0, times, asking }
+    this.subAsked = mine
+    let text = ''
+    try {
+      const r = await fetch(`${sub.url}?kept=1&t=${from}`, { signal: asking.signal })
+      if (r.ok) {
+        text = await r.text()
+        mine.to = Number(r.headers.get('x-subs-to')) || 0
+      }
+    } catch { /* asked for elsewhere since, or the server is away: the next time */ }
+    mine.asking = undefined
     if (token !== this.token || get().subtitle !== s.subtitle) return
     // (they come with the film's own times: the picture's clock begins at `subBase` of those)
     for (const c of parseVtt(text, -this.subBase)) {
@@ -945,9 +974,11 @@ class PlayerController {
     if (!ts) return
     const careful = () => isLight() || this.led || this.leads
     const here = () => token === this.token && this.ts === ts
-    const asked = Date.now()
-    while (here() && !mayBegin(ts.bufferedAhead(), Date.now() - asked, careful())) {
+    // (counted from the first picture that is here: a channel that takes its time has none to show before that)
+    let first = 0
+    while (here() && !(first && mayBegin(ts.bufferedAhead(), Date.now() - first, careful()))) {
       await new Promise((r) => setTimeout(r, 25))
+      if (!first && this.video.buffered.length) first = Date.now()
     }
     if (!here()) return
     await this.safePlay()
@@ -974,13 +1005,15 @@ class PlayerController {
       await this.safePlay()
       return
     }
-    const [Hls, mpegts] = await Promise.all([loadHls(), loadMpegts()])
-    if (token !== this.token) return
     if (isTsFallback && hasMse()) {
+      const mpegts = await loadMpegts()
+      if (token !== this.token) return
       // MPEG-TS without timeshift (older browsers / no MSE live)
       const mp = this.mp = mpegts.createPlayer({ type: 'mpegts', isLive: live, url }, {
         enableWorker: false,
         lazyLoad: false,
+        // (as in TsPlayback: what has come is looked at, not gathered first)
+        enableStashBuffer: false,
         autoCleanupSourceBuffer: true,
         // (with what archiveLoader keeps in hand it fits in what a browser has room for)
         autoCleanupMaxBackwardDuration: isLight() ? 25 : 90,
@@ -999,7 +1032,12 @@ class PlayerController {
       mp.attachMediaElement(this.video)
       mp.load()
       set({ engine: 'mpegts.js' })
-    } else if (Hls.isSupported()) {
+      await this.safePlay()
+      return
+    }
+    const Hls = await loadHls()
+    if (token !== this.token) return
+    if (Hls.isSupported()) {
       const hls = this.hls = new Hls({
         enableWorker: true,
         backBufferLength: isLight() ? 20 : live ? 600 : 90,
@@ -1103,6 +1141,8 @@ class PlayerController {
       : v.mozHasAudio === false)
     if (noPicture) {
       toast("This device can't show this picture. Converting it on the server…")
+      // (found out once is enough: it takes seconds each time)
+      if (item.kind === 'movie' || item.kind === 'episode') rememberConvertFirst(itemId(item))
       this.tried.add('remux')
       this.instead(this.currentSeconds(), 'there was no picture')
     }
@@ -1122,6 +1162,23 @@ class PlayerController {
   private ours = false
   /** The browser only plays without sound until something is clicked: not a setting to remember */
   private hushed = false
+  /** …and nothing has been clicked since: the first click or key brings the sound */
+  refusedSound = false
+  /** The app wants it silent (silence) */
+  private silenced = false
+
+  /** Somebody clicked or pressed a key: a browser that wanted that first now plays with sound */
+  private soundAllowed (e: Event) {
+    if (!this.refusedSound) return
+    // (a click made by a controller may be none to the browser, which then stops a video that gets its sound back)
+    const { userActivation } = navigator
+    if (userActivation ? !userActivation.hasBeenActive : !e.isTrusted) return
+    this.refusedSound = false
+    // (silent on purpose just now: `silence` brings the sound back when that is over)
+    if (this.silenced) return
+    this.hushed = false
+    this.video.muted = false
+  }
 
   private async safePlay () {
     const token = this.token
@@ -1136,7 +1193,8 @@ class PlayerController {
         this.video.muted = true
         try {
           await this.video.play()
-          toast('Autoplay with sound was blocked, so playback started muted.')
+          this.refusedSound = true
+          toast('Your browser wanted a click or a key before it plays sound. Press anything to hear it.')
           return
         } catch (again) {
           // (something else was picked meanwhile: that one is to have its sound, or say that it can't)
@@ -1148,21 +1206,6 @@ class PlayerController {
       // Not at all, then: it is ready, and waits for somebody to press play
       stays()
     }
-  }
-
-  /** `excused`: while this says so, the time it takes isn't counted */
-  private waitFor (cond: () => boolean, token: number, timeout: number, excused: () => boolean = () => false) {
-    return new Promise<void>((resolve, reject) => {
-      let t0 = Date.now()
-      const check = () => {
-        if (token !== this.token) return resolve()
-        if (cond()) return resolve()
-        if (excused()) t0 = Date.now()
-        if (Date.now() - t0 > timeout) return reject(new Error('The stream did not send any video. It may be offline.'))
-        setTimeout(check, 100)
-      }
-      check()
-    })
   }
 
   // ---------------------------------------------------------------- Controls
@@ -1365,6 +1408,8 @@ class PlayerController {
   private seekLater: number | undefined
   private skipSum = 0
   private skipShown = 0
+  /** How far back and forward there was to skip when the first press came (seconds) */
+  private skipFrom: [number, number] = [-Infinity, Infinity]
   private skipTimer: ReturnType<typeof setTimeout> | undefined
   /**
    * Back or forward by some seconds. The first press jumps at once; presses that follow quickly
@@ -1376,12 +1421,19 @@ class PlayerController {
     // (still being asked for, and only the server knows from where on: from there no step leads anywhere)
     if (!s.item || (s.live && !this.ts) || (!s.live && this.currentSeconds() === undefined)) return
     if (this.person({ what: 'skip', by: seconds })) return
-    this.skipShown += seconds
     const running = this.skipTimer !== undefined
+    if (!running) this.skipFrom = this.skipRoom()
+    // (no further than there is: held to the end of a five-minute film it said "+14:30", and each press too many
+    // had to be taken back before it went the other way)
+    const [least, most] = this.skipFrom
+    const shown = Math.round(Math.max(least, Math.min(most, this.skipShown + seconds)))
+    seconds = shown - this.skipShown
     clearTimeout(this.skipTimer)
     if (running) this.skipSum += seconds; else this.skipNow(seconds)
-    const total = this.skipShown === 0 ? '0 s' : `${this.skipShown > 0 ? '+' : '−'}${fmtSkip(Math.abs(this.skipShown))}`
-    osd(total, this.skipShown < 0 ? 'back' : 'forward', undefined, running ? this.skipPlace() : undefined)
+    // (a jump that has to ask for the stream again begins a new play, which forgets the skips of the last)
+    this.skipShown = shown
+    const total = shown === 0 ? '0 s' : `${shown > 0 ? '+' : '−'}${fmtSkip(Math.abs(shown))}`
+    osd(total, shown < 0 ? 'back' : 'forward', undefined, running ? this.skipPlace() : undefined)
     this.skipTimer = setTimeout(() => {
       this.skipTimer = undefined
       const n = this.skipSum
@@ -1396,6 +1448,15 @@ class PlayerController {
     clearTimeout(this.skipTimer)
     this.skipTimer = undefined
     this.skipSum = this.skipShown = 0
+  }
+
+  private skipRoom (): [number, number] {
+    const s = get()
+    if (s.timeshift) {
+      return [Math.min(0, (s.bufferStart - s.position) / 1000), Math.max(0, (s.liveEdge - s.position) / 1000)]
+    }
+    const at = this.currentSeconds() ?? s.position
+    return [-at, s.duration > 0 ? Math.max(0, s.duration - at) : Infinity]
   }
 
   /** Where the presses so far will land, within what there is */
@@ -1542,11 +1603,14 @@ class PlayerController {
 
   /** Silent for as long as the app wants it, which is no setting to remember; off: as it was */
   silence (on: boolean, was = false) {
-    this.hushed = on
-    this.video.muted = on || was
+    this.silenced = on
+    // (a browser that still wants a click first would stop the video for getting its sound back)
+    this.hushed = on || (this.refusedSound && !was)
+    this.video.muted = on || was || this.refusedSound
   }
 
-  setMuted (m: boolean) { this.video.muted = m }
+  /** (said by a person: from then on it is as they want it) */
+  setMuted (m: boolean) { this.refusedSound = false; this.video.muted = m }
   setVolume (v: number) { this.video.volume = Math.min(1, Math.max(0, v)); if (v > 0) this.video.muted = false }
   setMode (mode: PlayerMode) { set({ mode }) }
 
@@ -1584,7 +1648,9 @@ class PlayerController {
     if (!s.lineup.length) return
     const { channel } = s.item
     const i = s.lineup.findIndex((c) => sameChannel(c, channel))
-    const next = s.lineup[(i + dir + s.lineup.length) % s.lineup.length]
+    // (one that isn't in the list: down begins at its top, up at its end)
+    const next = i < 0 ? s.lineup[dir > 0 ? 0 : s.lineup.length - 1]
+      : s.lineup[(i + dir + s.lineup.length) % s.lineup.length]
     // (a list of one: the next channel is the one that plays, and asking for it opened its stream again)
     if (!next || sameChannel(next, channel)) return
     this.stepped = performance.now()
@@ -1724,6 +1790,16 @@ class PlayerController {
     v.load()
   }
 
+  /** Lets go of what plays, but not of where it was: "Try again" goes on from there */
+  private teardownHere () {
+    const { item } = get()
+    const at = item?.kind === 'live' ? undefined : this.currentSeconds()
+    this.teardown()
+    if (at === undefined) return
+    if (item?.kind === 'catchup') this.catchupBase = at
+    else this.startAt = at
+  }
+
   // ---------------------------------------------------------------- Another version, stopped by an admin, errors
 
   /** Versions of the current channel that failed (for automatic fallback to the next quality) */
@@ -1770,7 +1846,7 @@ class PlayerController {
     this.retryTimer = undefined
     this.token++
     this.saveProgress(true)
-    this.teardown()
+    this.teardownHere()
     set({ status: 'error', error, busy: [], reconnecting: 0, waiting: false })
   }
 
@@ -2008,7 +2084,7 @@ class PlayerController {
     const i = eps.findIndex((e) => e.id === episode.id)
     const next = i < 0 ? undefined : eps[i + dir]
     if (!next) return false
-    toast(`${dir > 0 ? 'Up next' : 'Back to'}: S${next.season}E${next.episode} ${next.title}`)
+    toast(`${dir > 0 ? 'Up next' : 'Back to'}: S${next.season}E${numberOf(next)} ${next.title}`)
     // (here: what ends on this device goes on here. Without it, a phone that was also the TV's remote sent its
     // next episode to the TV, which dropped what it was showing.)
     void this.play({ kind: 'episode', episode: next, series }, { here: true })
@@ -2418,7 +2494,7 @@ class PlayerController {
         this.token++
         clearTimeout(this.loadTimer)
         clearTimeout(this.retryTimer)
-        this.teardown()
+        this.teardownHere()
         set({ status: 'error', error: r.why, busy: [], reconnecting: 0, waiting: false })
         return
       }
@@ -2486,6 +2562,7 @@ class PlayerController {
         atLive: live && this.behind.atLive(Date.now(), paused, edge - pos),
         bitrate: this.remote?.bitrate ?? 0, duration: live ? 0 : edge / 1000,
       })
+      if (!live) this.saveProgress()
     } else if (s.item.kind === 'catchup') {
       set({
         position: this.catchupBase + this.video.currentTime,
@@ -2496,7 +2573,8 @@ class PlayerController {
       set({ position: this.currentSeconds() ?? s.position, duration: this.plan.duration ?? 0 })
       if (this.plan.mode === 'remux') this.checkServerHealth()
       this.saveProgress()
-    } else if (!s.live && !this.source) {
+      // (a recording counts in ms: let go of, it stays where it was)
+    } else if (!s.live && !this.source && !s.timeshift) {
       set({
         position: this.currentSeconds() ?? s.position,
         duration: Number.isFinite(this.video.duration) && this.video.duration > 0
@@ -2510,11 +2588,13 @@ class PlayerController {
 
   private async saveProgress (force = false) {
     const s = get()
-    // (until it is at its place there is nothing to keep, least of all 0:00)
-    if (!s.item || !this.placed || (s.item.kind !== 'movie' && s.item.kind !== 'episode')) return
+    // (until it is at its place there is nothing to keep, least of all 0:00. A recording that plays as it is has its
+    // place from its own player.)
+    if (!s.item || s.item.kind === 'live' || s.item.kind === 'catchup') return
+    if (this.source ? !this.ts?.started : !this.placed) return
     const now = Date.now()
     if (!force && now - this.lastSave < 5000) return
-    const dur = this.plan?.type === 'stream'
+    const dur = this.source ? s.duration : this.plan?.type === 'stream'
       ? this.plan.duration ?? 0
       : (Number.isFinite(this.video.duration) && this.video.duration > 0
         ? this.video.duration

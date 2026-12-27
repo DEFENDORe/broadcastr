@@ -7,7 +7,7 @@ import type { Channel } from '@broadcastr/core/types'
 import { Icon } from '../ui/Icon'
 import { useStore } from '../lib/store'
 import { copyText } from '../lib/clipboard'
-import { toast, useApp, useIsAdmin } from '../app/state'
+import { settingsStore, toast, useApp, useIsAdmin } from '../app/state'
 import { codecName, channelName, rateName, CODEC_LABEL, type AudioFixInfo, type MediaDetails } from './mediaInfo'
 import { player } from './controller'
 import { backend } from '../backend'
@@ -17,6 +17,7 @@ import { useSleepLabel, sleepStore, endOption, sleepOff, sleepAtEnd, sleepIn } f
 import { useEvenness, canEven, EVENNESS, chooseEvenness } from './evenSound'
 import { inWords } from './sleepClock'
 import type { Panel } from './Controls'
+import { langOf } from '@broadcastr/core/lib/tracks'
 
 function audioLine (fix: AudioFixInfo | null, m: MediaDetails | null): string {
   const out = [
@@ -85,6 +86,14 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
     Back
   </button>
   const close = () => setPanel(null)
+  // (more lines than the film itself has aren't in it: 1080p isn't offered for a 720p film. While it is converted
+  // its own size isn't known here, so then all are.)
+  const own = p.playMode === 'transcode' ? 0 : p.height
+  const qualities = QUALITIES.filter(([q]) => q === p.quality || !own || !(parseInt(q) > own))
+  // Subtitles are off and somebody opens the list: to turn them on, in the language they read
+  const wished = settingsStore.get().subLang || settingsStore.get().audioLang || navigator.language
+  const mine = p.subtitles.findIndex((t) => !!t.lang && langOf(t.lang) === langOf(wished))
+  const firstSub = p.subtitle >= 0 ? p.subtitle : Math.max(0, mine)
   const sleep = useSleepLabel()
   const even = useEvenness()
   const together = useTogether((t) => t)
@@ -185,9 +194,10 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
       )}
       {panel === 'quality' && (
         <>{back}
-          {QUALITIES.map(([q, label, hint]) => (
+          {qualities.map(([q, label, hint]) => (
             <button
               key={q}
+              data-nav-default={p.quality === q || undefined}
               className={'sp-opt' + (p.quality === q ? ' on' : '')}
               onClick={() => { close(); if (q !== p.quality) player.setQuality(q) }}
             >
@@ -203,6 +213,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           {p.audioTracks.map((t) => (
             <button
               key={t.index}
+              data-nav-default={p.audioTrack === t.index || undefined}
               className={'sp-opt' + (p.audioTrack === t.index ? ' on' : '')}
               onClick={() => { close(); if (t.index !== p.audioTrack) player.setAudioTrack(t.index) }}
             >
@@ -223,6 +234,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           {p.subtitles.map((t, i) => (
             <button
               key={i}
+              data-nav-default={i === firstSub || undefined}
               className={'sp-opt' + (p.subtitle === i ? ' on' : '')}
               onClick={() => { close(); player.setSubtitle(i) }}
             >
@@ -319,6 +331,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           {EVENNESS.map(([e, label, hint]) => (
             <button
               key={e}
+              data-nav-default={e === even || undefined}
               className={'sp-opt' + (e === even ? ' on' : '')}
               onClick={() => { close(); chooseEvenness(e) }}
             >
@@ -380,7 +393,10 @@ function SleepChoices ({ close }: { close: () => void }) {
   const timer = useStore(sleepStore, (s) => s.timer)
   const end = endOption()
   const option = (label: string, on: boolean, run: () => void, hint?: string) => (
-    <button key={label} className={'sp-opt' + (on ? ' on' : '')} onClick={() => { close(); run() }}>
+    <button
+      key={label} data-nav-default={on || undefined}
+      className={'sp-opt' + (on ? ' on' : '')} onClick={() => { close(); run() }}
+    >
       <Icon name="check" size={16} className="sp-check" />
       <span className="grow">{label}</span>
       {hint && <span className="sp-hint">{hint}</span>}

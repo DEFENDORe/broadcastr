@@ -1,6 +1,8 @@
 // The server's shared state: database, settings, events, and the services built on them.
 // Services get the App and talk to each other through it.
 
+import { oldTunerNotice, rememberOldTuner } from './api/channelNumbers'
+import { Tries } from './http/tries'
 import { mkdirSync, existsSync, statSync, renameSync, appendFileSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type { Source } from '@broadcastr/core/types'
@@ -13,13 +15,28 @@ import { ConnectionLimiter } from './net/limiter'
 import { streamLimits, loginUrl } from '@broadcastr/core/lib/logins'
 import { setUserAgent } from './net/fetch'
 import type { Notifier } from './data/notify'
+import type { SignIns } from './data/signIns'
 
-export const VERSION = '0.2.0'
+export const VERSION = '0.3.0'
 
 /** The log starts a new file beyond this (bytes); one old one is kept */
 const LONGEST_LOG = 5 * 1024 * 1024
 /** The last line of a server that was stopped as it should be: without it, it crashed or the computer went off */
 export const STOPPED = 'broadcastr stopped'
+
+/**
+ * Of settings that came from a page, a backup file or the database: those there are, of the kind they have to be.
+ * A word where a number belongs, or a User-Agent that can't be sent, would stop every request there is.
+ */
+function soundSettings (patch: Partial<ServerSettings> | undefined): Partial<ServerSettings> {
+  const out: Record<string, unknown> = {}
+  for (const [k, usual] of Object.entries(DEFAULT_SERVER_SETTINGS)) {
+    const v = (patch as Record<string, unknown> | undefined)?.[k]
+    if (typeof v !== typeof usual || (typeof v === 'number' && !Number.isFinite(v))) continue
+    out[k] = k === 'userAgent' ? String(v).replace(/[^\x20-\x7e]/g, '').trim() || usual : v
+  }
+  return out as Partial<ServerSettings>
+}
 
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string) => void
 
@@ -39,38 +56,43 @@ export class App {
   readonly logFile: string
   /** user|item pairs an admin just stopped: automatic reconnects (VLC, retries) are refused for a minute */
   private blocked = new Map<string, number>()
-  blockFor (userId: string, item: string, ms = 60_000) { this.blocked.set(userId + '|' + item, Date.now() + ms) }
-  isBlocked (userId: string | undefined, item: string) {
+  private blockKey = (userId: string, item: string, device = '') => [userId, item, device].join('|')
+  /** `device`: only there; somebody else on the same profile goes on watching it. None: on every device. */
+  blockFor (userId: string, item: string, device?: string, ms = 60_000) {
+    this.blocked.set(this.blockKey(userId, item, device), Date.now() + ms)
+  }
+  isBlocked (userId: string | undefined, item: string, device?: string) {
     if (!userId) return false
-    const k = userId + '|' + item
-    const until = this.blocked.get(k)
-    if (!until) return false
-    if (until < Date.now()) { this.blocked.delete(k); return false }
-    return true
+    return [this.blockKey(userId, item), this.blockKey(userId, item, device)].some((k) => {
+      const until = this.blocked.get(k)
+      if (!until) return false
+      if (until > Date.now()) return true
+      this.blocked.delete(k)
+      return false
+    })
   }
   /** A deliberate new play by the user lifts the block */
-  unblock (userId: string, item: string) { this.blocked.delete(userId + '|' + item) }
-  /** Wrong-password attempts per address: after 10 in 5 minutes, that address waits (sign-in and app logins) */
-  private fails = new Map<string, number[]>()
-  tooManyFailures (ip: string) {
-    const list = (this.fails.get(ip) ?? []).filter((t) => Date.now() - t < 5 * 60_000)
-    if (list.length) this.fails.set(ip, list); else this.fails.delete(ip)
-    return list.length >= 10
+  unblock (userId: string, item: string, device?: string) {
+    this.blocked.delete(this.blockKey(userId, item))
+    this.blocked.delete(this.blockKey(userId, item, device))
   }
-  noteFailure (ip: string) {
-    const list = this.fails.get(ip) ?? []
-    list.push(Date.now())
-    this.fails.set(ip, list.slice(-20))
-    if (this.fails.size > 5000) this.fails.clear()
-  }
+  /** Wrong passwords, and who has to wait for them (http/tries.ts) */
+  readonly tries = new Tries()
+  /** The same for other apps, which have a password of their own (api/xtream.ts) */
+  tooManyFailures (ip: string) { return this.tries.appWaits(ip) }
+  noteFailure (ip: string) { this.tries.appFailed(ip) }
   /** Looks for ffmpeg again (set by the server; used by the settings page) */
   recheckFfmpeg: () => unknown = () => undefined
   /** Closes the server and starts it again (undefined: whoever started it can't) */
   restart?: () => void
   /** Something about the start-up an admin should know: told to the first one who connects */
-  notice?: { text: string, kind: 'info' | 'error' }
+  notice?: { text: string, kind: 'info' | 'error', told?: () => void }
   /** Tells somebody on their phone, if they asked for that (set by the server: data/notify.ts) */
   phone?: Notifier
+  /** Titles have another id now and took their numbers for other apps with them (set by api/outputs.ts) */
+  onNumbersMoved: () => void = () => undefined
+  /** Who signed in and who tried to (Activity → Sign-ins) */
+  signIns?: SignIns
   /** The build of the web client being served (set by the server) */
   webBuild: () => string | undefined = () => undefined
   private settingsListeners = new Set<(s: ServerSettings, before: ServerSettings) => void>()
@@ -107,9 +129,10 @@ export class App {
     if (broke) this.log('warn', 'the server was not stopped the last time: it crashed, or the computer was switched off')
     const { db, notice } = openDatabase(this.paths, this.log)
     this.db = db
-    this.notice = notice
-    this.auth = new Auth(this.db, opts.ownerToken)
-    this._settings = { ...DEFAULT_SERVER_SETTINGS, ...(this.db.kvGet<Partial<ServerSettings>>('serverSettings') ?? {}) }
+    rememberOldTuner(db)
+    this.notice = notice ?? oldTunerNotice(db)
+    this.auth = new Auth(this.db)
+    this._settings = { ...DEFAULT_SERVER_SETTINGS, ...soundSettings(this.db.kvGet('serverSettings')) }
     setUserAgent(this._settings.userAgent)
     let id = this.db.kvGet<string>('serverId')
     if (!id) { id = Math.random().toString(36).slice(2, 10); this.db.kvSet('serverId', id) }
@@ -124,11 +147,7 @@ export class App {
 
   updateSettings (patch: Partial<ServerSettings>) {
     const before = this._settings
-    const clean: Partial<ServerSettings> = {}
-    for (const k of Object.keys(DEFAULT_SERVER_SETTINGS) as (keyof ServerSettings)[]) {
-      if (k in patch && patch[k] !== undefined) (clean as Record<string, unknown>)[k] = patch[k]
-    }
-    this._settings = { ...before, ...clean }
+    this._settings = { ...before, ...soundSettings(patch) }
     this.db.kvSet('serverSettings', this._settings)
     setUserAgent(this._settings.userAgent)
     for (const l of this.settingsListeners) l(this._settings, before)

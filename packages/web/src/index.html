@@ -17,8 +17,9 @@
     // A browser where a size for the app was chosen (Settings > General): tv.html draws it that size, with this
     // page in a frame. Before anything starts here (src/shell/webSize.ts has the rest).
     try {
+      var size = localStorage.getItem('bcr.web.size') || (localStorage.getItem('bcr.web.couched') ? '"tv"' : '')
       if (window.parent === window && !window.broadcastrHost &&
-        /^"(smallest|small|large|largest)"$/.test(localStorage.getItem('bcr.web.size') || '')) location.replace('tv.html')
+        /^"(smallest|small|large|largest|tv)"$/.test(size)) location.replace('tv.html')
     } catch (e) { /* no storage: as the browser draws it */ }
     // A browser from before 2023 gets the same styles written the old way (oldStyles.mjs)
     if (!window.CSS || !CSS.supports('color', 'color-mix(in srgb, red, blue)') || !CSS.supports('container-type', 'size')) {
@@ -26,6 +27,7 @@
     }
   </script>
   <link rel="modulepreload" href="assets/app.js?v=%BUILD_ID%" />
+  <!--%EARLY%-->
   <title>%APP_NAME%</title>
 </head>
 <body>
@@ -36,10 +38,12 @@
     addEventListener('load', function () {
       setTimeout(function () {
         var root = document.getElementById('root')
-        if (root.firstChild || (window.CSS && CSS.supports('aspect-ratio', '1'))) return
+        if (root.firstChild) return
+        var old = !window.CSS || !CSS.supports('aspect-ratio', '1')
         root.innerHTML = '<div style="max-width: 560px; margin: 0 auto; padding: 15vh 24px; font-size: 18px">'
-          + '<h1>This browser is too old</h1><p>broadcastr needs a browser from 2021 or later (Chrome 88). On an '
-          + 'Android device, update "Android System WebView" and "Chrome" in the Play Store, then start again.</p></div>'
+          + (!old ? '<h1>broadcastr could not start</h1><p>Load the page again. If that does not help, update this '
+          + 'browser, or the system of this phone or tablet.</p></div>' : '<h1>This browser is too old</h1><p>broadcastr needs a browser from 2021 or later (Chrome 88). On an '
+          + 'Android device, update "Android System WebView" and "Chrome" in the Play Store, then start again.</p></div>')
       }, 3000)
     })
   </script>

@@ -6,6 +6,10 @@ export interface Rect { left: number, top: number, right: number, bottom: number
 
 /** Two controls may overlap by this much and still count as one past the other */
 const SLACK = 2
+/** Left and right may go on to a row this far above or below (px), where one column is shorter than the next */
+const NEXT_ROW = 64
+/** …and only when there is nothing at all along the row: further off than any screen is wide */
+const OTHER_ROW = 10_000
 
 /**
  * How good a place to land `to` is, coming from `from`: lower is better, null when it isn't that
@@ -17,8 +21,13 @@ const SLACK = 2
  *
  * `lines`: the page is read line by line (a form, a section of Settings), its controls at the left of
  * one line and the right of the next. Up and down go to the very next line, wherever on it that is.
+ *
+ * `beside`: both are in the same part of the page. Left and right mean "along this row" there, or at most the
+ * row next to it: at the end of a title's buttons, right went to a poster far down the page.
  */
-export function distance (dir: Dir, from: Rect, to: Rect, { wide = false, lines = false } = {}): number | null {
+export function distance (
+  dir: Dir, from: Rect, to: Rect, { wide = false, lines = false, beside = false } = {}
+): number | null {
   const vertical = dir === 'up' || dir === 'down'
   const gap = dir === 'up' ? from.top - to.bottom
     : dir === 'down' ? to.top - from.bottom
@@ -32,14 +41,19 @@ export function distance (dir: Dir, from: Rect, to: Rect, { wide = false, lines 
     : Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top)
   if (overlap > 0) {
     const start = wide ? from.left + 30 : (from.left + from.right) / 2
-    const aside = vertical
-      ? Math.abs((to.left + to.right) / 2 - start)
-      : Math.abs((to.top + to.bottom - from.top - from.bottom) / 2)
+    // (from something wide: how far its start is from what is under it. Measured to the middle of the next one, an
+    // episode's line was further off than the small tick at the end of it, and down went there.)
+    const aside = !vertical ? Math.abs((to.top + to.bottom - from.top - from.bottom) / 2)
+      : wide ? Math.max(0, to.left - start, start - to.right)
+      : Math.abs((to.left + to.right) / 2 - start)
     return along + aside * (wide ? 0.4 : 0.05)
   }
   // Off the line altogether. Up and down may drift to the nearest thing, but left and right mean
   // "along this row", so only if there is nothing at all on it.
-  return along + (vertical ? 40 - overlap : 300 - overlap * 3)
+  if (beside && !vertical && -overlap > Math.max(NEXT_ROW, from.bottom - from.top)) return null
+  // (however far off that is, in the same part of the page: from the last button under a film, left was the seek bar
+  // above it, not the buttons at the other end)
+  return along + (vertical ? 40 - overlap : (beside ? OTHER_ROW : 300) - overlap * 3)
 }
 
 /**

@@ -240,6 +240,17 @@ test('one game that makes no sense is left out, and the others of the day stay',
   }
 })
 
+test('all of a college basketball day is asked for, not only its ranked teams, and football as it is', async () => {
+  const asked = []
+  const ask = async (url) => { asked.push(new URL(url).search); return { events: [] } }
+  const day = new Date('2026-12-19T12:00:00Z')
+  for (const league of ['basketball/mens-college-basketball', 'football/college-football', 'hockey/nhl']) {
+    await fetchScoreboard(league, ask, day)
+  }
+  await fetchScoreboard('mma/ufc', ask)
+  assert.deepEqual(asked, ['?dates=20261219&groups=50', '?dates=20261219', '?dates=20261219', ''])
+})
+
 test('a scoreboard is read again as often as something on it can change', () => {
   const M = 60_000
   const game = (state, inMinutes = 0) => ({ state, start: t0 + inMinutes * M })

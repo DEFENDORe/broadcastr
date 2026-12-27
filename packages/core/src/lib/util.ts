@@ -1,5 +1,7 @@
 // Small helpers shared across the app.
 
+import { lastEpisode } from './episodeNumbers'
+
 /** Fast 53-bit string hash (cyrb53), base36. Stable ids from URLs/names. */
 export function hash (str: string, seed = 0): string {
   let h1 = 0xdeadbeef ^ seed
@@ -53,17 +55,19 @@ export const collator = new Intl.Collator(undefined, { numeric: true, sensitivit
 
 export const errMsg = (e: unknown) => e instanceof Error ? e.message : String(e)
 
-/** Episode pattern: "Show Name S01E02", "Show Name S01 E02", "Show 1x02" */
-const EP_RE = /^(.*?)[\s._\-–|:]*(?:S(\d{1,2})\s*[._-]?\s*E(\d{1,4})|(\d{1,2})x(\d{1,3}))\b\s*[-–:.]?\s*(.*)$/i
-export function parseEpisodeTitle (title: string): { show: string, season: number, episode: number, rest: string }
-  | null {
+/** Episode pattern: "Show Name S01E02", "Show Name S01 E02", "Show S01E02E03", "Show S01E02-E03", "Show 1x02" */
+const EP_RE = new RegExp('^(.*?)[\\s._\\-–|:]*(?:S(\\d{1,2})\\s*[._-]?\\s*E(\\d{1,4})((?:\\s*[-–]?\\s*E\\d{1,4}(?!\\d))*)'
+  + '|(\\d{1,2})x(\\d{1,3}))\\b\\s*[-–:.]?\\s*(.*)$', 'i')
+export function parseEpisodeTitle (title: string):
+  { show: string, season: number, episode: number, last?: number, rest: string } | null {
   const m = EP_RE.exec(title)
   if (!m || !m[1].trim()) return null
   return {
     show: m[1].trim(),
-    season: +(m[2] ?? m[4]),
-    episode: +(m[3] ?? m[5]),
-    rest: (m[6] || '').trim(),
+    season: +(m[2] ?? m[5]),
+    episode: +(m[3] ?? m[6]),
+    last: lastEpisode(+m[3], m[4]),
+    rest: (m[7] || '').trim(),
   }
 }
 

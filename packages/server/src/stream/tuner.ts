@@ -12,7 +12,7 @@ import type { Channel } from '@broadcastr/core/types'
 import { placeToStart } from '@broadcastr/core/lib/keyframe'
 import { RingBuffer } from './ringbuffer'
 import {
-  TS, findSync, parsePmt, isVideoCodec, isAudioCodec, needsAudioFix, firstVideoPts, type PmtStream,
+  TS, findSync, parsePmt, isVideoCodec, isAudioCodec, soundNeedsFix, firstVideoPts, type PmtStream,
 } from './ts'
 import { Stitcher } from './stitch'
 import { h264Fields } from './fields'
@@ -20,6 +20,9 @@ import { CaptionReader, type CaptionEvent } from './captions'
 import { ff, spawnFfmpeg, kill, type FfProc } from './ffmpeg'
 import { audioAacArgs, CHANNEL_IN } from './encode'
 import type { Input } from './inputs'
+import { diskSays } from '../disk'
+import { HttpError } from '../http/router'
+import { passed } from '../net/passed'
 
 /** Captions: read from this much before where a viewer is, to this much after (bytes) … */
 const CAPTIONS_BEFORE = 1024 * 1024
@@ -27,12 +30,27 @@ const CAPTIONS_AHEAD = 6 * 1024 * 1024
 /** … and a viewer's reader is kept this long after it last asked (ms) */
 const CAPTIONS_KEPT = 30_000
 
+/** What has come of a channel is looked through again for its table of contents after so long (ms) */
+const LOOK_AGAIN = 25
+
+/** Viewers are counted every five seconds. If that long ago, the computer was asleep, or stood still (ms) */
+const ASLEEP = 30_000
+
+/** Why a channel can't be written down, in words */
+const cantKeep = (e: unknown) => {
+  if ((e as { code?: string }).code === 'ENOSPC') {
+    return "The server's disk is full, so there is no room to play this channel."
+  }
+  return diskSays(e) ?? `The server couldn't write to its disk (${(e as { code?: string }).code ?? 'no reason given'}).`
+}
+
 export interface Viewer {
   userId?: string
   userName?: string
   client?: string
   /** Which device it is on (data/devices.ts) */
   device?: string
+  /** These two by net/passed.ts */
   lastSeen: number
   /** When it last asked how things are: our own players do every second */
   polled?: number
@@ -120,7 +138,10 @@ export class Tuner extends EventEmitter {
     this.channel = opts.channel
     this.sourceId = opts.sourceId
     this.profile = opts.profile
-    this.buffer = new RingBuffer(join(opts.bufferDir, opts.id + '.ts'), Math.max(16 * 1024 * 1024, opts.bufferBytes))
+    const bytes = Math.max(16 * 1024 * 1024, opts.bufferBytes)
+    try { this.buffer = new RingBuffer(join(opts.bufferDir, opts.id + '.ts'), bytes) } catch (e) {
+      throw new HttpError(507, cantKeep(e))
+    }
     this.sweep = setInterval(() => this.checkIdle(), 5000)
     this.sweep.unref?.()
     opts.input.start({
@@ -210,9 +231,9 @@ export class Tuner extends EventEmitter {
       this.probeBytes += packets.length
       const give = this.probeBytes >= 6 * 1024 * 1024 || Date.now() - this.probeStarted >= 3000
       // Look for the programme table as data arrives, but not on every little chunk
-      // (or a tenth of a second on: 96 KB of a radio channel take seconds)
+      // (or a moment later: 96 KB of a radio channel take seconds, and everybody waits for this)
       const now = Date.now()
-      const early = this.probeBytes - this.probeChecked < 96 * 1024 && now - this.probeLooked < 100
+      const early = this.probeBytes - this.probeChecked < 96 * 1024 && now - this.probeLooked < LOOK_AGAIN
       if (!give && early && this.probeChecked > 0) return
       this.probeChecked = this.probeBytes
       this.probeLooked = now
@@ -231,16 +252,11 @@ export class Tuner extends EventEmitter {
     this.decided = true
     this.streams = pmt
     this.fieldsSaid = undefined
-    const audio = (pmt ?? []).filter((s) => isAudioCodec(s.codec))
     const mode = this.opts.audioFix
     // Without ffmpeg the sound is passed on as it is (it plays in VLC and most apps, if not in every browser)
     const fix = !ff().ok
       ? false
-      : mode === 'always'
-        || (mode === 'auto'
-          && audio.length > 0
-          && !audio.some((a) => a.codec === 'aac' || a.codec === 'aac_latm')
-          && audio.some((a) => needsAudioFix(a.codec)))
+      : mode === 'always' || (mode === 'auto' && soundNeedsFix(pmt ?? []))
     if (fix && this.profile === 'original') { this.audioFixed = true; this.restartFixer() }
     this.emit('status')
   }
@@ -339,10 +355,7 @@ export class Tuner extends EventEmitter {
       this.buffer.append(data)
     } catch (e) {
       // (thrown on, it would pass for a lost connection, and the provider be called again and again)
-      const full = (e as { code?: string }).code === 'ENOSPC'
-      this.fail(full
-        ? "The server's disk is full, so there is no room to play this channel."
-        : `The server couldn't write to its disk (${(e as Error).message}).`)
+      this.fail(cantKeep(e))
       return
     }
     if (!this.firstDataAt) this.firstDataAt = now
@@ -571,7 +584,7 @@ export class Tuner extends EventEmitter {
     const next: Viewer = {
       ...(cur ?? { streaming: 0 }),
       ...info,
-      lastSeen: Date.now(),
+      lastSeen: passed(),
       streaming: cur?.streaming ?? 0,
     } as Viewer
     this.viewers.set(id, next)
@@ -586,13 +599,13 @@ export class Tuner extends EventEmitter {
   }
   streamClosed (id: string) {
     const v = this.viewers.get(id)
-    if (v) { v.streaming = Math.max(0, v.streaming - 1); v.lastSeen = Date.now() }
+    if (v) { v.streaming = Math.max(0, v.streaming - 1); v.lastSeen = passed() }
     this.checkIdle()
   }
 
   /** A player of ours asks how things are: it is there */
   polled (id: string, info: { userId?: string, userName?: string, client?: string, device?: string }) {
-    this.addViewer(id, info).polled = Date.now()
+    this.addViewer(id, info).polled = passed()
   }
 
   /**
@@ -604,7 +617,7 @@ export class Tuner extends EventEmitter {
     const v = this.viewers.get(id)
     if (!v || v.streaming > 0) return
     if (!v.polled) { this.removeViewer(id); return }
-    const at = Date.now()
+    const at = passed()
     setTimeout(() => {
       const now = this.viewers.get(id)
       if (now && now.streaming === 0 && (now.polled ?? 0) <= at) this.removeViewer(id)
@@ -622,7 +635,10 @@ export class Tuner extends EventEmitter {
 
   /** Drop viewers that stopped polling; close after the linger time when nobody is left. */
   private checkIdle () {
-    const now = Date.now()
+    const now = passed()
+    // (nobody could ask for anything meanwhile: those who were on it are given their time again from here)
+    if (now - this.counted > ASLEEP) for (const v of this.viewers.values()) v.lastSeen = now
+    this.counted = now
     for (const [id, v] of this.viewers) {
       // (a TV that lost its power never closes its connection: that it stopped asking how things are tells)
       if ((v.streaming === 0 || v.polled) && now - Math.max(v.lastSeen, v.polled ?? 0) > 75_000) this.viewers.delete(id)
@@ -634,6 +650,7 @@ export class Tuner extends EventEmitter {
     }
   }
   linger = 20
+  private counted = passed()
   private cancelLinger () { if (this.lingerTimer) { clearTimeout(this.lingerTimer); this.lingerTimer = null } }
 
   close () {
