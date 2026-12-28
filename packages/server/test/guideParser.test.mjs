@@ -200,3 +200,34 @@ test('a guide that breaks off on a slow computer leaves nothing behind', async (
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.equal(count(), 100)
 })
+
+test('a season without an episode is no episode, or a series rule takes all of it for one', async () => {
+  const ep = async (...nums) => (await parse(guide(show('A', nums.map(([system, n]) =>
+    `<episode-num system="${system}">${n}</episode-num>`).join(''))))).found[0].episodeNum
+  assert.equal(await ep(['xmltv_ns', '1.4.0/1']), 'S2E5')
+  assert.equal(await ep(['xmltv_ns', '.4.']), 'E5')
+  assert.equal(await ep(['xmltv_ns', '1..']), undefined)
+  assert.equal(await ep(['xmltv_ns', '1 . . '], ['onscreen', 'S02E07']), 'S2E7')
+})
+
+test('a programme without an end goes on until the next one of its channel', async () => {
+  const db = new Db(join(dir, 'ends.db'))
+  dbs.push(db)
+  for (const c of ['a', 'b']) db.run('INSERT INTO channels (id, source_id, name, grp, tvg_id) VALUES (?, ?, ?, ?, ?)', c, 's', c, 'G', c)
+  const file = join(dir, 'ends.xml')
+  const at = (h, title, channel = 'a', end) =>
+    `<programme start="${stamp(h)}"${end ? ` stop="${stamp(end)}"` : ''} channel="${channel}"><title>${title}</title></programme>`
+  const read = async (...list) => {
+    writeFileSync(file, guide(list.join('')))
+    await importXmltv(db, { id: 'g', name: 'G', filePath: file }, { progress () {}, patchEpg () {}, changed () {} }, { keepDays: 8 })
+    return Object.fromEntries(db.all('SELECT title, stop - start n FROM programmes').map((r) => [r.title, Math.round(r.n / 36e5 * 100) / 100]))
+  }
+  const list = [at(1, 'Film'), at(3, 'News'), at(3.5, 'Said', 'a', 4), at(4, 'Night'), at(20, 'Last')]
+  const is = { Film: 2, News: 0.5, Said: 0.5, Night: 6, Last: 1 }
+  assert.deepEqual(await read(...list), is)
+  // …of its own channel, in whatever order they come
+  assert.deepEqual(await read(at(1, 'Film'), at(1.5, 'Other', 'b'), ...list.slice(1)), { ...is, Other: 1 })
+  assert.deepEqual(await read(...[...list].reverse()), is)
+  // (two that begin together end together)
+  assert.deepEqual(await read(at(1, 'One'), at(1, 'Two'), at(2.5, 'Next')), { One: 1.5, Two: 1.5, Next: 1 })
+})

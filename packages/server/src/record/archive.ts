@@ -193,7 +193,8 @@ export class ArchiveCopies {
     let res: Response
     try {
       const headers: Record<string, string> = have ? { range: `bytes=${have}-` } : {}
-      res = await upstream(url, { signal, timeout: 30_000, headers, who: PROVIDER })
+      const publicOnly = this.app.source(c.channel.sourceId)?.publicOnly
+      res = await upstream(url, { signal, timeout: 30_000, headers, who: PROVIDER, publicOnly })
     } catch (e) { return { end: 'failed', error: (e as Error).message } }
     const { status } = res
     const said = /^bytes (?:(\d+)-\d+|\*)\/(\d+)/.exec(res.headers.get('content-range') ?? '')

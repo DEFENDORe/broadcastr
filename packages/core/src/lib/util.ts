@@ -55,20 +55,47 @@ export const collator = new Intl.Collator(undefined, { numeric: true, sensitivit
 
 export const errMsg = (e: unknown) => e instanceof Error ? e.message : String(e)
 
-/** Episode pattern: "Show Name S01E02", "Show Name S01 E02", "Show S01E02E03", "Show S01E02-E03", "Show 1x02" */
-const EP_RE = new RegExp('^(.*?)[\\s._\\-–|:]*(?:S(\\d{1,2})\\s*[._-]?\\s*E(\\d{1,4})((?:\\s*[-–]?\\s*E\\d{1,4}(?!\\d))*)'
+/** Episode pattern: "Show Name S01E02", "Show Name S01 E02", "Show S01E02E03", "Show S01E02-E03", "Show 1x02" (and
+ * a season that is a year: "Show S2003E01") */
+const EP_RE = new RegExp('^(.*?)[\\s._\\-–|:]*(?:S(\\d{1,4})\\s*[._-]?\\s*E(\\d{1,4})((?:\\s*[-–]?\\s*E\\d{1,4}(?!\\d))*)'
   + '|(\\d{1,2})x(\\d{1,3}))\\b\\s*[-–:.]?\\s*(.*)$', 'i')
+/** The same in words, as providers elsewhere say it: "Season 1 Episode 2", "S01 EP02", "Staffel 1 Folge 2", "T1 E2" */
+const SEASON = '(?:season|saison|staffel|temporada|temp|stagione|sezon|seizoen|s[äæeé]song?|kausi|sezona|sezonul|сезон'
+  + '|الموسم|s|t)'
+const EPISODE = '(?:episodes?|[ée]pisode|episodio|epis[óo]dio|episodul|eps?|e|folge|cap[íi]tulo|cap|aflevering|afl|odcinek'
+  + '|odc|b[öo]l[üu]m|avsnitt|afsnit|jakso|epizoda|серия|выпуск|الحلقة|حلقة)'
+const IN_WORDS = new RegExp(`^(.*?[^\\p{L}\\p{N}])${SEASON}[\\s.:]*(\\d{1,4})[\\s,.:;_|/–-]*${EPISODE}[\\s.:#]*(\\d{1,4})`
+  + '(?![\\p{L}\\p{N}])(.*)$', 'iu')
+/** "1. Sezon 2. Bölüm", "1 сезон 2 серия" */
+const COUNTED = new RegExp('^(.*?[^\\p{L}\\p{N}])(\\d{1,3})\\.?\\s*(?:sezon|сезон|staffel|évad)[\\s,.:-]*(\\d{1,4})\\.?\\s*'
+  + '(?:b[öo]l[üu]m|серия|folge|odcinek|rész)(?![\\p{L}\\p{N}])(.*)$', 'iu')
+/** An episode without a season: "Show E12", "Show Folge 12". A film may be called that too ("Episode 4") */
+const ALONE = new RegExp(`^(.*?[^\\p{L}\\p{N}])${EPISODE}[\\s.:#]*(\\d{1,4})(?![\\p{L}\\p{N}])(.*)$`, 'iu')
+/** Without the marks between a show's name and its number: "Show [1x02]", "Show - " */
+const showName = (s: string) => s.replace(/[\s._\-–|:,([{]+$/, '').trim()
+const afterIt = (s: string) => s.replace(/^[\s._\-–|:,)\]}]+/, '').trim()
+
 export function parseEpisodeTitle (title: string):
   { show: string, season: number, episode: number, last?: number, rest: string } | null {
   const m = EP_RE.exec(title)
-  if (!m || !m[1].trim()) return null
+  if (!m || !showName(m[1])) {
+    const w = IN_WORDS.exec(title) ?? COUNTED.exec(title)
+    if (!w || !showName(w[1])) return null
+    return { show: showName(w[1]), season: +w[2], episode: +w[3], rest: afterIt(w[4]) }
+  }
   return {
-    show: m[1].trim(),
+    show: showName(m[1]) || m[1].trim(),
     season: +(m[2] ?? m[5]),
     episode: +(m[3] ?? m[6]),
     last: lastEpisode(+m[3], m[4]),
-    rest: (m[7] || '').trim(),
+    rest: afterIt(m[7] || ''),
   }
+}
+
+/** The number of what is known to be an episode, whose name may leave out the season */
+export function episodeAlone (title: string): ReturnType<typeof parseEpisodeTitle> {
+  const m = ALONE.exec(title)
+  return m && showName(m[1]) ? { show: showName(m[1]), season: 1, episode: +m[2], rest: afterIt(m[3]) } : null
 }
 
 export function fileExt (url: string) {

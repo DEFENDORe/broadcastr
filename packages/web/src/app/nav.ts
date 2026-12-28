@@ -1,6 +1,6 @@
 // Navigation state, wired to browser history so Back / Escape / controller B work everywhere.
 
-import type { ItemKind } from '@broadcastr/core/types'
+import type { Channel, ItemKind } from '@broadcastr/core/types'
 import { createStore, useStore } from '../lib/store'
 import { appStore, type View } from './state'
 import { Steps, type Step } from './steps'
@@ -26,6 +26,7 @@ export interface NavState {
     | { kind: 'teams', league: string }
     | { kind: 'myGroups', of: ItemKind, edit?: string }
     | { kind: 'putInGroups', of: ItemKind, ids: string[], name: string }
+    | { kind: 'byTime', channel?: Channel }
     | { kind: 'remote' }
     | null
   /** Phones and the TV layout: a Settings section is open (Settings itself is the list of sections) */
@@ -155,8 +156,12 @@ export const openSection = (section: SettingsSection) => {
 /** Opens Settings at a section (e.g. the "Leagues…" link in Sports). */
 export const openSettings = (section: SettingsSection = 'general') => {
   settingsSection.set(section)
-  navigate('settings')
-  if (isCouch() || matchMedia('(max-width: 900px)').matches) openSection(section)
+  // (where Settings is a list, one step and not two: Back returns to the page that led here, not to the list)
+  if (isCouch() || matchMedia('(max-width: 900px)').matches) {
+    const s = navStore.get()
+    if (s.view === 'settings' && s.section && !s.dialog) return
+    push({ view: 'settings', detail: null, dialog: null, section: true, shelf: null })
+  } else navigate('settings')
 }
 
 /** Back: out of the full-screen player, a dialog, a title's page. False when there was nothing to leave. */

@@ -2,7 +2,7 @@
 
 import type { ItemKind, Movie, Series } from '@broadcastr/core/types'
 import { KeptAnswers } from '../../http/kept'
-import { HttpError } from '../../http/router'
+import { HttpError, type Ctx } from '../../http/router'
 import { loadXtreamEpisodes } from '../../import/xtream'
 import { shaped } from '../../http/shape'
 import type { Api } from './context'
@@ -103,7 +103,10 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
       : s.queries.series(ctx.query.get('id') ?? '')
     return ctx.json(s.queries.versionsOf(viewer(ctx), kind, found(ctx, item)))
   })
-  r.get('/api/search', (ctx) => ctx.json(s.queries.search(viewer(ctx), ctx.query.get('q') ?? '')))
+  r.get('/api/search', async (ctx) => {
+    await s.queries.searchFirst()
+    return ctx.json(s.queries.search(viewer(ctx), ctx.query.get('q') ?? ''))
+  })
   r.get('/api/search/programmes', async (ctx) => {
     // (nobody waits for it any more once the page has gone: the rest of the guide needn't be looked through)
     const gone = new AbortController()
@@ -117,19 +120,26 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
       })
     if (hits) return ctx.json(hits)
   })
+  /** The guide channels a kids profile may hear of: those of the channels it has. Everybody else: all of them */
+  const heard = (ctx: Ctx, keys: string[]) => {
+    if (!viewer(ctx).kids) return keys
+    const has = s.queries.channelsByEpgKeyCached(viewer(ctx))
+    return keys.filter((k) => has.has(k))
+  }
   r.post('/api/programmes', async (ctx) => {
     const b = await ctx.body<{ keys?: string[], from?: number, to?: number }>()
     shaped(b, { keys: 'texts?', from: 'number?', to: 'number?' })
     const now = Date.now()
     return ctx.json(s.queries.programmes(
-      (b.keys ?? []).slice(0, 600),
+      heard(ctx, b.keys ?? []).slice(0, 600),
       b.from ?? now - 13 * 3600_000, b.to ?? now + 9 * 86400_000
     ))
   })
   // ---- Guide match: which guide channel a channel has (an admin chooses, for everyone)
-  r.get('/api/guide/channels', (ctx) => ctx.json(s.queries.allGuideChannels()))
+  r.get('/api/guide/channels', (ctx) => ctx.json(s.queries.allGuideChannels()), 'admin')
   r.get('/api/guide/now', async (ctx) => ctx.json(await s.queries.allOnNow()), 'admin')
-  r.post('/api/guide/now', async (ctx) => ctx.json(s.queries.onNow(ids((await ctx.body<{ keys?: unknown }>()).keys))))
+  r.post('/api/guide/now', async (ctx) =>
+    ctx.json(s.queries.onNow(heard(ctx, ids((await ctx.body<{ keys?: unknown }>()).keys)))))
   r.post('/api/guide/of', async (ctx) =>
     ctx.json({ epgKey: s.queries.guideOf(ids((await ctx.body<{ ids?: unknown }>()).ids)) }))
   r.get('/api/guide/match', (ctx) => ctx.json({ channels: s.queries.pinnedCount() }), 'admin')

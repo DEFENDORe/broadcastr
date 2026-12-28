@@ -20,7 +20,7 @@ const names = (list: ClashWith[], beside?: string) =>
 const streams = (n: number) => `${n} stream${n === 1 ? '' : 's'} at a time`
 
 /** "today at 11:00 PM", "Friday at 8:00 PM" */
-function whenAt (t: number) {
+export function whenAt (t: number) {
   const is = (other: number) => new Date(other).toDateString() === new Date(t).toDateString()
   const week = t - Date.now() < 6 * 86400_000
   const day = is(Date.now()) ? 'today' : is(Date.now() + 86400_000) ? 'tomorrow'

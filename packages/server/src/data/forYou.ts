@@ -40,6 +40,7 @@ export class ForYou {
     const watched = this.watched(viewer.id)
     if (!watched.length) return []
     const seen = new Set(watched.map((w) => w.id))
+    await this.meta.titlesFirst(new Set(this.enabled()))
     const titles = this.meta.titles(new Set(this.enabled()))
     const rows: ForYouRow[] = []
     const shown = new Set<string>()

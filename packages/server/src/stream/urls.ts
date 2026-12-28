@@ -30,7 +30,11 @@ const OTHER_SCHEME = /^[^/\\:]{2,}:/
  * files and the local network in ways no playlist has a reason to. A network stream is fine, and
  * so is a plain file path or file:// (a playlist of your own files); nothing else.
  */
-function checked (url: string, what: string): string {
+function checked (url: string, what: string, src?: Source): string {
+  // (an address given from outside the home is for the internet only: no file here, no device beside it)
+  if (src?.publicOnly && !/^https?:\/\//i.test(url)) {
+    throw new HttpError(403, `This ${what} was added from outside the home, so only a web address can be played.`, 'home_only')
+  }
   if (STREAM.test(url) || /^file:\/\//i.test(url) || !OTHER_SCHEME.test(url)) return url
   throw new HttpError(
     400,
@@ -42,7 +46,7 @@ export function liveUrl (ch: Channel, src: Source | undefined): string {
   if (!src) throw new HttpError(404, 'The source for this channel was removed.')
   if (src.type === 'xtream') return new XtreamClient(src, noFetch).liveUrl(ch.streamId!, src.liveFormat ?? 'ts')
   if (!ch.url) throw new HttpError(404, 'This channel has no stream URL.')
-  return checked(ch.url, 'channel')
+  return checked(ch.url, 'channel', src)
 }
 
 export function movieUrl (m: Movie & { path?: string }, src: Source | undefined): string {
@@ -51,7 +55,7 @@ export function movieUrl (m: Movie & { path?: string }, src: Source | undefined)
   if (!src) throw new HttpError(404, 'The source for this movie was removed.')
   if (src.type === 'xtream') return new XtreamClient(src, noFetch).movieUrl(m.streamId!, m.ext)
   if (!m.url) throw new HttpError(404, 'This movie has no stream URL.')
-  return checked(m.url, 'movie')
+  return checked(m.url, 'movie', src)
 }
 
 export function episodeUrl (e: Episode & { path?: string }, series: Series, src: Source | undefined): string {
@@ -60,14 +64,14 @@ export function episodeUrl (e: Episode & { path?: string }, series: Series, src:
   if (!src) throw new HttpError(404, 'The source for this show was removed.')
   if (src.type === 'xtream') return new XtreamClient(src, noFetch).episodeUrl(e.streamId!, e.ext)
   if (!e.url) throw new HttpError(404, 'This episode has no stream URL.')
-  return checked(e.url, 'episode')
+  return checked(e.url, 'episode', src)
 }
 
 export function archiveUrl (ch: Channel, src: Source | undefined, start: number, stop: number): string {
   if (!src) throw new HttpError(404, 'The source for this channel was removed.')
   const u = catchupUrl(ch, src, start, stop)
   if (!u) throw new HttpError(400, 'This channel has no catch-up archive.')
-  return checked(u, 'programme')
+  return checked(u, 'programme', src)
 }
 
 export type StreamKind = 'ts' | 'hls' | 'file' | 'other'

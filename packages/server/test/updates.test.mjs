@@ -45,6 +45,10 @@ before(async () => {
     res.writeHead(release ? 200 : 404, { 'content-type': 'application/json' })
     res.end(JSON.stringify(release ?? { message: 'Not Found' }))
   }).listen(FAKE, '127.0.0.1')
+  await start()
+  await api('POST', '/api/setup', { name: 'Admin', password: 'pw' })
+})
+async function start () {
   server = spawn(
     process.execPath,
     [path('../dist/server.mjs'), '--port', String(SERVER), '--host', '127.0.0.1', '--data', join(dir, 'data')],
@@ -54,8 +58,7 @@ before(async () => {
     if (await fetch(base + '/api/status').then((r) => r.ok, () => false)) break
     await sleep(200)
   }
-  await api('POST', '/api/setup', { name: 'Admin', password: 'pw' })
-})
+}
 after(async () => {
   fake?.close()
   await cleanUp(server, dir)
@@ -124,4 +127,20 @@ test('a page is told which build is served', async () => {
   const hello = JSON.parse(/data: (.*"hello".*)/.exec(text)[1])
   assert.match(hello.web, /^\w+$/)
   assert.ok((await (await fetch(base + '/')).text()).includes('app.js?v=' + hello.web))
+})
+
+test('that it could not look is still known after a start, and gone once it could', async () => {
+  release = null
+  const working = fake.listeners('request')[0]
+  fake.removeAllListeners('request')
+  fake.on('request', (_q, res) => { res.writeHead(500).end() })
+  assert.match((await api('POST', '/api/admin/update/check')).error, /500/)
+  const gone = new Promise((r) => server.once('exit', r))
+  server.kill()
+  await gone
+  await start()
+  assert.match((await api('GET', '/api/admin/update')).error, /500/)
+  fake.removeAllListeners('request')
+  fake.on('request', working)
+  assert.equal((await api('POST', '/api/admin/update/check')).error, undefined)
 })

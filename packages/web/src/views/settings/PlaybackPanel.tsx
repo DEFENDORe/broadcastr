@@ -64,6 +64,21 @@ export function PlaybackSettings () {
             <option value="off">Leave them alone</option>
           </select>
         </Row>
+        <Row
+          label="When an episode ends"
+          hint="Also a recording, when there is another of the same show. Asking frees your provider’s stream when somebody has fallen asleep: without an answer the video closes after two minutes."
+        >
+          <select
+            value={s.afterEpisode}
+            aria-label="When an episode ends"
+            onChange={(e) => updateSettings({ afterEpisode: e.target.value as typeof s.afterEpisode })}
+          >
+            <option value="next">Play the next one</option>
+            <option value="check">Play the next, ask after four</option>
+            <option value="ask">Ask each time</option>
+            <option value="stop">Stop</option>
+          </select>
+        </Row>
       </Group>
       <Group title="Language">
         <Row

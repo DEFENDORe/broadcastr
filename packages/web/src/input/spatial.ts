@@ -166,7 +166,11 @@ function remember (el: HTMLElement) {
   // One that was in a dialog goes before one on the page. A long stay in a dialog (a list of teams, or typing on
   // the on-screen keyboard, where every key is a stop) pushed out the place Back returns to, and closing it put
   // the highlight at the top of the page.
-  const inDialog = trail.findIndex((s, i) => s.scoped && i < trail.length - 1)
+  // (the last place in each dialog that is still open stays: a folder was picked over a form, and closing that put the
+  // highlight on the form's first box)
+  const boxOf = (s: Stop) => s.el.closest('[data-nav-scope]')
+  const inDialog = trail.findIndex((s, i) => s.scoped && i < trail.length - 1
+    && (!s.el.isConnected || trail.some((x, j) => j > i && boxOf(x) === boxOf(s))))
   trail.splice(Math.max(0, inDialog), 1)
 }
 
@@ -308,6 +312,14 @@ function recover (patient: boolean): boolean {
   const main = () => {
     for (const d of sc.querySelectorAll<HTMLElement>('[data-nav-default]')) {
       if (!shown(d) || !inView(d.getBoundingClientRect())) continue
+      // Back from a title's page or a genre: to that among the rows, not to the first of them. (Come to from the
+      // menu, the page begins at its beginning.)
+      if (!trail[trail.length - 1]?.menu && !d.matches(FOCUSABLE) && d.dataset.navGroup === undefined) {
+        for (let i = trail.length - 1; i >= 0; i--) {
+          const was = trail[i].id && !trail[i].menu ? find(trail[i], sectionOf(d) ?? d) : null
+          if (was) return was
+        }
+      }
       const t = d.matches(FOCUSABLE) ? d : (d.dataset.navGroup !== undefined ? entry(d) : null) ?? stops(d)[0]
       if (t) return t
     }
@@ -549,18 +561,20 @@ function step (dir: Dir, held: boolean): boolean {
   const lines = !!form?.matches(LINES)
   // Up and down stay inside the pane you're in (the groups column isn't "above" the guide)…
   const pane = vertical ? sectionOf(current) : null
-  const all = stops(sc).filter((el) => el !== current && !current!.contains(el) && reachable(el))
+  const all = [...sc.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el !== current && !current!.contains(el))
   const part = sectionOf(current)
+  // (whether one can be had is asked of the nearest, then of the next nearest: it takes the styles of everything
+  // around it, and asked of each of the 700 posters of Movies first, a press took a slow TV half a second)
   const nearest = (list: HTMLElement[]) => {
-    let found: HTMLElement | null = null
-    let least = Infinity
+    const found: { el: HTMLElement, far: number }[] = []
     for (const el of list) {
       let far = distance(dir, a, rectOf(el), { wide, lines, beside: !vertical && sectionOf(el) === part })
       if (far === null) continue
       if (home && !lines && groupOf(el) === home) far *= 0.6
-      if (far < least) { least = far; found = el }
+      found.push({ el, far })
     }
-    return found
+    found.sort((x, y) => x.far - y.far)
+    return found.find(({ el }) => shown(el) && standalone(el) && reachable(el))?.el ?? null
   }
   // …unless there is nothing more in it that way, and then only to what belongs to no pane
   // (the player bar along the bottom), never sideways into another pane

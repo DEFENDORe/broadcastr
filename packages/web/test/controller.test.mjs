@@ -148,3 +148,32 @@ test('closing the video closes its floating window, but not between two things',
   await wait(1600)
   assert.equal(document.pictureInPictureElement, null)
 })
+
+test('an episode goes on to the next by itself only where that is wanted', async () => {
+  const show = { id: 's1', name: 'Show' }
+  const eps = [1, 2, 3].map((n) => ({ id: 'e' + n, season: 1, episode: n, title: 'Part ' + n }))
+  page.answer = async (url) =>
+    url === '/api/play' ? { type: 'direct', url: '/film', duration: 100 } : url.includes('/episodes') ? eps : {}
+  const at = () => playerStore.get().item.episode.id
+  await player.play({ kind: 'episode', episode: eps[0], series: show }, { here: true })
+  const over = async () => {
+    await wait(20)
+    v.duration = 100
+    v.dispatchEvent(new Event('loadedmetadata'))
+    await showsAt(99.5)
+    v.dispatchEvent(new Event('ended'))
+    await wait(30)
+  }
+  const asked = []
+  player.mayGoOn = async (name) => { asked.push(name); return false }
+  await over()
+  assert.equal(at(), 'e1', 'not wanted')
+  assert.deepEqual(asked, ['S1E2 Part 2'])
+  player.finish()
+  await wait(30)
+  assert.equal(at(), 'e2', 'whoever skips the credits wants the next one')
+  assert.equal(asked.length, 1)
+  player.mayGoOn = async () => true
+  await over()
+  assert.equal(at(), 'e3')
+})

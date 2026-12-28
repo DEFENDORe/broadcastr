@@ -16,6 +16,7 @@ import { errMsg } from '@broadcastr/core/lib/util'
 import { itemSub } from '../player/about'
 import { reachNow, seekOnBar } from '../player/bar'
 import { closeVideo, leaveFull, player } from '../player/controller'
+import { somebodyThere } from '../player/goesOn'
 import { itemId, itemTitle, playerStore, watching, type PlayItem } from '../player/state'
 import { partLabel } from '../player/SkipButton'
 import { skipNow, skipStore } from '../player/skips'
@@ -30,6 +31,7 @@ import { sameChannel } from '../player/trail'
 // ---------------------------------------------------------------- Doing what is asked
 
 export function obey (c: RemoteCommand, by: string) {
+  somebodyThere()
   switch (c.do) {
     case 'tap': case 'hold': case 'up':
       if (c.key !== 'search' && c.key !== 'video') distantKey(c.do, c.key)

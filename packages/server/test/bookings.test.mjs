@@ -296,6 +296,49 @@ test('a series rule follows the guide, and leaves what somebody took off', { ski
   await api('DELETE', '/api/rules/' + rule.id)
 })
 
+test('a time of day keeps a series rule to the showings around it', { skip }, async () => {
+  const { isAround, aroundAsked } = await import('data:text/javascript;base64,' + Buffer.from((await esbuild.build({
+    entryPoints: [path('../src/record/timeOfDay.ts')], bundle: true, format: 'esm', write: false,
+  })).outputFiles[0].contents).toString('base64'))
+  const eight = { at: 20 * 60, zone: 'America/Toronto' }
+  assert.ok(isAround(eight, Date.UTC(2026, 0, 10, 1, 0)), 'in winter')
+  assert.ok(isAround(eight, Date.UTC(2026, 6, 10, 0, 30)), 'in summer, half an hour later')
+  assert.ok(!isAround(eight, Date.UTC(2026, 6, 10, 1, 30)))
+  assert.ok(isAround({ at: 0, zone: 'UTC' }, Date.UTC(2026, 0, 10, 23, 30)), 'round midnight')
+  for (const x of [null, 7, { at: 'x', zone: 'UTC' }, { at: 1440, zone: 'UTC' }, { at: 60, zone: 'Nowhere/Here' }]) {
+    assert.equal(aroundAsked(x), undefined)
+  }
+  await guide([{ title: 'Daily News', at: 3 }, { title: 'Daily News', at: 9 }])
+  const at = new Date(hour + 9 * HOUR)
+  const rule = await api('POST', '/api/rules', {
+    title: 'Daily News', around: { at: at.getUTCHours() * 60 + at.getUTCMinutes(), zone: 'UTC' },
+  })
+  assert.equal(await booked('Daily News'), '@9')
+  // Extra minutes nobody chose are the server's own
+  assert.deepEqual([rule.padBefore, rule.padAfter], [0, 0])
+  await api('POST', '/api/rules', { ...rule, around: undefined })
+  assert.equal(await booked('Daily News'), '@3,@9')
+  await api('DELETE', '/api/rules/' + rule.id)
+})
+
+test('from one time to another: it is no programme, and follows none', { skip }, async () => {
+  await guide([{ title: 'One', at: 3 }])
+  const s = (await toggle('record', '', 3, { byTime: true })).schedule
+  assert.deepEqual([s.title, s.byTime], [one.name, true], 'called as its channel is, with no name given')
+  await toggle('record', 'Big Film', 5, { byTime: true })
+  await guide([{ title: 'Match', at: 3 }, { title: one.name, at: 4 }, { title: 'Big Film', at: 6, long: 3 }])
+  assert.equal(await booked(one.name), '@3')
+  assert.equal(await booked('Big Film'), '@5')
+  // Asked for again it is not taken off, nor taken for the one there is, which may end sooner
+  await assert.rejects(toggle('record', 'Big Film', 5, { byTime: true }), /: 409 /)
+  assert.equal(await booked('Big Film'), '@5')
+  await assert.rejects(toggle('record', 'x', -3, { byTime: true }), /: 400 .*passed/)
+  await assert.rejects(toggle('record', 'x', 3, { byTime: true, stop: hour + 40 * HOUR }), /: 400 .*a day long/)
+  for (const t of [one.name, 'Big Film']) {
+    for (const x of await schedules(t)) await api('DELETE', '/api/schedules/' + encodeURIComponent(x.id))
+  }
+})
+
 test('a series in another alphabet is booked', { skip }, async () => {
   await guide([{ title: 'Новости', at: 3 }, { title: 'Вести 24', at: 4 }, { title: 'Россия 24', at: 5 },
     { title: 'Тихий район', at: 6 }, { title: '夜のニュース', at: 7 }])

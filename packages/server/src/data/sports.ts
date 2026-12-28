@@ -15,6 +15,7 @@ import { fetchTeams, type TeamPick } from '@broadcastr/core/sports/teams'
 import { packOptions } from '@broadcastr/core/sports/sent'
 import { boardGoodFor, LIVE } from '@broadcastr/core/sports/fresh'
 import { archiveDays, canCatchup } from '@broadcastr/core/lib/catchup'
+import { afterGame } from '@broadcastr/core/sports/match'
 import { HOUR } from '@broadcastr/core/lib/util'
 import { setImmediate as soon } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
@@ -118,6 +119,7 @@ export class Sports {
   }
 
   private async candidates (viewer: Viewer) {
+    await this.queries.guidesFirst()
     const byEpgKey = this.queries.channelsByEpgKeyCached(viewer)
     const channels: Channel[] = []
     for (const list of byEpgKey.values()) for (const c of list) if (sportyChannel(c)) channels.push(c)
@@ -219,7 +221,7 @@ export class Sports {
    * guides change or the hour does.
    */
   private sportyProgrammes (now: number): Promise<Programme[]> {
-    const v = this.app.v('programmes')
+    const v = this.guideRead()
     const hour = Math.floor(now / HOUR)
     if (this.sporty?.v === v && this.sporty.hour === hour) return this.sporty.list
     const reading = { v, hour, list: this.readSporty(hour) }
@@ -228,6 +230,18 @@ export class Sports {
     reading.list.catch(() => { if (this.sporty === reading) this.sporty = null })
     return reading.list
   }
+
+  /**
+   * The version of the guide these go by. While one is being read in it is told every few seconds that there is
+   * more, and all of it was gone through again for each look at the scores: until it is there, the last one is good.
+   */
+  private guide = ''
+  private guideRead () {
+    if (!this.guide || !this.readingGuide()) this.guide = this.app.v('programmes')
+    return this.guide
+  }
+  /** Is a guide being read in? (set by the server) */
+  readingGuide: () => boolean = () => false
 
   private async readSporty (hour: number): Promise<Programme[]> {
     const ids: number[] = []
@@ -288,7 +302,8 @@ export class Sports {
     const byStart = (a: Game, b: Game) => a.start - b.start
     yesterday.sort(byStart); today.sort(byStart); later.sort(byStart)
     const games = [...today, ...later]
-    const lists = this.app.v('channels', 'sources', 'epg', 'programmes', 'pins', 'chanPrefs:' + viewer.id)
+    const lists = this.app.v('channels', 'epg', 'pins', 'chanPrefs:' + viewer.id)
+      + '|' + this.guideRead() + '|' + this.queries.catalog.enabledIds().join()
     const key = lists
       + '|'
       + games.map((g) => g.id + g.state).join(',')
@@ -327,10 +342,16 @@ export class Sports {
     for (const [id, list] of reruns.options) {
       watch.set(id, [...(watch.get(id) ?? []).filter((o) => o.replay), ...list])
     }
+    // (once a game is over its channels show something else, unless its programme is still on)
+    for (const g of [...yesterday, ...games]) {
+      const list = g.state === 'post' && watch.get(g.id)
+      if (!list) continue
+      const left = afterGame(g, list, now)
+      if (left.length) watch.set(g.id, left); else watch.delete(g.id)
+    }
     if (have === tag) return scores
     return {
       ...scores,
-      // (once a game is over its channels show something else: where it can be had, the archive takes their place)
       ...packOptions(watch),
       progGame: [...progGame],
       replayed: [...replayed],

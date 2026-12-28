@@ -12,6 +12,7 @@ import { useCouch } from '../../input/couch'
 import { RemoteDialog } from '../../ui/Remote'
 import { MyGroupsDialog, PutInGroupsDialog } from '../groups/MyGroups'
 import { ArrangeDialog } from '../groups/Arrange'
+import { ByTimeDialog } from '../recordings/ByTime'
 import { GuideMatchDialog } from './GuideMatchDialog'
 import { ProgrammeCard, usePlace } from './ProgrammeCard'
 import { ProgrammeMenu } from './ProgrammeMenu'
@@ -70,6 +71,7 @@ export function GlobalDialogs () {
       <ProgrammeMenu />
       {dialog?.kind === 'programme' && <ProgrammeDialog />}
       {dialog?.kind === 'guideMatch' && <GuideMatchDialog />}
+      {dialog?.kind === 'byTime' && <ByTimeDialog channel={dialog.channel} />}
       {dialog?.kind === 'remote' && <RemoteDialog />}
       {dialog?.kind === 'myGroups' && <MyGroupsDialog key={dialog.edit} of={dialog.of} edit={dialog.edit} />}
       {dialog?.kind === 'arrange' && <ArrangeDialog list={dialog.list} name={dialog.name} />}

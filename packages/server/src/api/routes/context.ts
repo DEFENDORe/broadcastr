@@ -213,7 +213,7 @@ export function makeApi (app: App, s: Services) {
   }
   return {
     r, app, s, me, isAdmin, theirOwn, viewer, unlockKey, pinTries, secure, setSession, client, local, fromHome,
-    maySet, mayRead, asking, readsPublic, found, checkParental,
+    maySet, mayRead, asking, fromAway, readsPublic, found, checkParental,
   }
 }
 

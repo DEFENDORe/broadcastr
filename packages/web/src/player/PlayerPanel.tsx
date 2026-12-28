@@ -16,6 +16,11 @@ import { usePlayer, itemTitle } from './state'
 import { useSleepLabel, sleepStore, endOption, sleepOff, sleepAtEnd, sleepIn } from './sleep'
 import { useEvenness, canEven, EVENNESS, chooseEvenness } from './evenSound'
 import { inWords } from './sleepClock'
+import { canSpeed, setSpeed, speedName, useSpeed } from './speed'
+import { SPEEDS } from './speedSums'
+import { isPhone } from './fill'
+import { setShape, SHAPES, useShape } from './shape'
+import { delayName, SUB_STEP, useSubDelay } from './subTiming'
 import type { Panel } from './Controls'
 import { langOf } from '@broadcastr/core/lib/tracks'
 
@@ -97,6 +102,9 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
   const sleep = useSleepLabel()
   const even = useEvenness()
   const together = useTogether((t) => t)
+  const rate = useSpeed()
+  const shape = useShape(item)
+  const delay = useSubDelay()
   const row = (label: string, value: string, to: Panel) => (
     <button className="sp-row" onClick={() => setPanel(to)}>
       <span>{label}</span>
@@ -130,6 +138,8 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
             )}
           {p.subtitles.length > 0
             && row('Subtitles', p.subtitle >= 0 ? p.subtitles[p.subtitle]?.label ?? 'On' : 'Off', 'subs')}
+          {canSpeed(item) && row('Speed', speedName(rate), 'speed')}
+          {!isPhone() && row('Picture', SHAPES.find(([x]) => x === shape)![1], 'shape')}
           {variants.length > 1
             && item.kind === 'live'
             && row('Stream', item.channel.name, 'version')}
@@ -222,8 +232,62 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           ))}
         </>
       )}
+      {panel === 'speed' && (
+        <>{back}
+          {SPEEDS.map((x) => (
+            <button
+              key={x}
+              data-nav-default={rate === x || undefined}
+              className={'sp-opt' + (rate === x ? ' on' : '')}
+              onClick={() => { close(); setSpeed(x) }}
+            >
+              <Icon name="check" size={16} className="sp-check" /><span className="grow">{speedName(x)}</span>
+            </button>
+          ))}
+        </>
+      )}
+      {panel === 'shape' && (
+        <>{back}
+          {SHAPES.map(([x, label, hint]) => (
+            <button
+              key={label}
+              data-nav-default={shape === x || undefined}
+              className={'sp-opt' + (shape === x ? ' on' : '')}
+              onClick={() => { close(); setShape(item, x) }}
+            >
+              <Icon name="check" size={16} className="sp-check" />
+              <span className="grow">{label}</span>
+              <span className="sp-hint">{hint}</span>
+            </button>
+          ))}
+          <p className="sp-note">
+            {kind === 'live' || kind === 'catchup' || kind === 'recording' ? 'Kept for this channel, on this device.'
+              : 'Kept for this title, on this device.'}
+          </p>
+        </>
+      )}
+      {panel === 'subTiming' && (
+        <>
+          <button className="sp-back" onClick={() => setPanel('subs')}><Icon name="left" size={18} />Back</button>
+          <p className="sp-note">
+            When the words come before or after they are spoken. Now: <b>{delayName(delay).toLowerCase()}</b>.
+          </p>
+          <button className="sp-opt" data-nav-default onClick={() => player.setSubDelay(delay + SUB_STEP)}>
+            <Icon name="plus" size={16} />Later, by a quarter of a second
+          </button>
+          <button className="sp-opt" onClick={() => player.setSubDelay(delay - SUB_STEP)}>
+            <Icon name="minus" size={16} />Earlier, by a quarter of a second
+          </button>
+          <button className={'sp-opt' + (delay ? '' : ' on')} onClick={() => player.setSubDelay(0)}>
+            <Icon name="check" size={16} className="sp-check" />As in the file
+          </button>
+        </>
+      )}
       {panel === 'subs' && (
         <>{back}
+          {/* (what is drawn into the picture can't be moved, and a channel's captions come as they are spoken) */}
+          {p.subtitle >= 0 && !p.subtitles[p.subtitle]?.burn && !p.subtitles[p.subtitle]?.live
+            && row('Timing', delayName(delay), 'subTiming')}
           <button
             className={'sp-opt' + (p.subtitle < 0 ? ' on' : '')}
             onClick={() => { close(); player.setSubtitle(-1) }}

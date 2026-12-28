@@ -9,6 +9,8 @@ export interface Seen {
   /** The provider says all its streams are in use */
   waiting: boolean
   error: string | null
+  /** It is locked, and somebody is being asked for the PIN: that is no waiting for a picture */
+  asks?: boolean
 }
 
 export interface Told {
@@ -57,6 +59,8 @@ export class Diary {
   look (now: number, s: Seen): Told[] {
     const out: Told[] = []
     const p = this.play
+    if (p && this.asking) p.began += now - this.last
+    this.asking = !!s.asks
     if (p) {
       const over = s.key !== p.key || s.status === 'idle' || s.status === 'error'
       this.count(p, now)
@@ -88,13 +92,14 @@ export class Diary {
     if (doing === 'plays' && on.start === undefined) {
       on.start = now - on.began
       out.push(this.tell('started', on, now))
-    } else if (on.start === undefined && !on.stuck && doing === 'waits' && now - on.began >= STUCK) {
+    } else if (on.start === undefined && !on.stuck && !s.asks && doing === 'waits' && now - on.began >= STUCK) {
       on.stuck = true
       out.push(this.tell('stuck', on, now))
     }
     return out
   }
 
+  private asking = false
   private last = 0
   /** Adds what went by since the last look to what it was doing */
   private count (p: Play, now: number) {

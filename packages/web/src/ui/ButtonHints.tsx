@@ -117,7 +117,7 @@ export function ButtonHints ({ firstRun }: { /** The first-run guide is in place
   if (mini && view !== 'live') hints.push(video('Full screen · hold to close', 'F', 'Full screen'))
   if (view !== 'search') hints.push(['Y', 'Search'])
   if (!shell?.tv) hints.push(['Menu', 'Whole screen'])
-  if (pane !== 'rail') hints.push(['B', section ? 'All settings' : 'Back'])
+  if (pane !== 'rail') hints.push(['B', 'Back'])
   else if (backCloses) hints.push(['B', 'Close the video'])
   else if (remote && shell?.leave) hints.push(['B', 'Leave'])
   // A remote's few buttons. What it can't do from here is on the page or in the side menu

@@ -6,11 +6,12 @@ import {
   UNCATEGORIZED, type Source, type Channel, type Movie, type Series, type Episode,
 } from '@broadcastr/core/types'
 import { classifyM3u } from '@broadcastr/core/import/classify'
-import { hash, fileExt, parseEpisodeTitle } from '@broadcastr/core/lib/util'
+import { episodeAlone, fileExt, parseEpisodeTitle } from '@broadcastr/core/lib/util'
 import { openSource } from '../net/fetch'
 import { channelParams, movieParams, seriesParams, episodeParams } from '../db/rows'
 import type { Db } from '../db/sqlite'
 import { ItemIds } from './itemIds'
+import { ShowIds } from './showIds'
 import {
   upserts, GroupCollector, GroupFilter, activeFilter, BATCH, hasAny, prune, type Reporter,
 } from './shared'
@@ -29,12 +30,12 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
     movies: new ItemIds(db, 'movies', sid),
     episodes: new ItemIds(db, 'episodes', sid),
   }
+  const shows = new ShowIds(db, sid)
   // A playlist that is read for the first time shows up as it comes. One that is read again is only written once it
   // is all here: which of its items had another address before can't be told sooner (itemIds.ts), and one that
   // breaks off leaves everything as it was
   const again = Object.values(ids).some((x) => x.any)
-  const seenSeries = new Set<string>()
-  const channels: Channel[] = []
+  const channels: (Channel & { extra?: Record<string, unknown> })[] = []
   const movies: Movie[] = []
   const seriesMap = new Map<string, Series>()
   const newSeries: Series[] = []
@@ -106,15 +107,17 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
             logo: it.tvgLogo || undefined,
             tvgId: it.tvgId ? it.tvgId.toLowerCase() : undefined,
             url: it.url,
-            num: ++num,
+            num: it.number ?? ++num,
             catchup: it.catchup,
             archiveDays: it.catchup?.days,
+            // (the name it has in guides, where that is another: "BBC One" beside "UK ★ BBC1 FHD")
+            ...(it.tvgName && it.tvgName !== title ? { extra: { tvgName: it.tvgName } } : {}),
           })
           groups.add('live', group)
         } else if (kind === 'movie') {
           const id = ids.movies.take(`${sid}:m`, it.url)
           if (!id) continue
-          const year = /\((\d{4})\)\s*$/.exec(title)?.[1]
+          const year = /[([{]((?:19|20)\d\d)[)\]}]\s*$/.exec(title)?.[1]
           movies.push({
             id,
             sourceId: sid,
@@ -127,14 +130,13 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
           })
           groups.add('movie', group)
         } else {
-          const ep = parseEpisodeTitle(title)
+          const ep = parseEpisodeTitle(title) ?? episodeAlone(title)
           const show = ep?.show || title
-          const key = `${sid}:s:${hash(group + '|' + show.toLowerCase())}`
+          const key = shows.of(group, show)
           if (!seriesMap.has(key)) {
             const s: Series = { id: key, sourceId: sid, name: show, group, poster: it.tvgLogo || undefined }
             seriesMap.set(key, s)
             newSeries.push(s)
-            seenSeries.add(key)
             groups.add('series', group)
           }
           const n = (epCount.get(key) ?? 0) + 1
@@ -167,6 +169,8 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
   if (again) report.progress({ phase: 'Saving playlist' })
   ids.channels.carryOver(channels)
   ids.movies.carryOver(movies)
+  // (of a list read for the first time there is nothing from before, and most of it is written)
+  if (again) shows.carryOver(seriesMap, episodes, ids.episodes)
   ids.episodes.carryOver(episodes)
   while (waiting()) { flush(); await letOthers() }
   groups.flush(db, true)
@@ -183,7 +187,7 @@ export async function importM3u (db: Db, source: Source, report: Reporter, fileP
   }
   await prune(db, 'channels', sid, ids.channels.seen)
   await prune(db, 'movies', sid, ids.movies.seen)
-  await prune(db, 'series', sid, seenSeries)
+  await prune(db, 'series', sid, new Set(seriesMap.keys()))
   importEvents(db)
   report.changed(['channels', 'movies', 'series', 'groups', 'episodes', 'programmes', 'epg'])
 

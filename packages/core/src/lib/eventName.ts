@@ -6,6 +6,7 @@
 // last week, and a wrong guide is worse than none.
 
 import { HOUR } from './util'
+import { plainMarks } from './marks'
 
 export interface ChannelEvent { title: string, start: number, stop: number }
 
@@ -101,6 +102,40 @@ function findWhen (name: string): When | undefined {
       new RegExp(String.raw`(\d\d)-(\d\d)-(\d{4})[ |]+${CLOCK}`, 'i'),
       (m) => ({ year: +m[3], month: +m[2] - 1, day: +m[1], ...clock(m[4], m[5], m[6]), zone: m[7] }),
     ],
+    // 2026/12/15 20:00
+    [
+      new RegExp(String.raw`(\d{4})[/.](\d\d)[/.](\d\d)[ T,|@-]+${CLOCK}`, 'i'),
+      (m) => ({ year: +m[1], month: +m[2] - 1, day: +m[3], ...clock(m[4], m[5], m[6]), zone: m[7] }),
+    ],
+    // 15.12.2026 20:45, 15.12. 20:45: with dots it is always the day first
+    [
+      new RegExp(String.raw`(?:^|[^\d.])(\d{1,2})\.(\d{1,2})\.(\d{4})?[ ,|@-]+${CLOCK}`, 'i'),
+      (m) => ({ year: m[3] ? +m[3] : undefined, month: +m[2] - 1, day: +m[1], ...clock(m[4], m[5], m[6]), zone: m[7] }),
+    ],
+    // 25/12/2026 20:45, 12/25/2026 8:45 PM. Which is the month has to be plain: am and pm are American
+    [
+      new RegExp(String.raw`(?:^|[^\d/])(\d{1,2})/(\d{1,2})/(\d{4})[ ,|@-]+${CLOCK}`, 'i'),
+      (m) => {
+        const american = +m[2] > 12 || (+m[1] <= 12 && !!m[6])
+        const sure = american || +m[1] > 12 || m[1] === m[2]
+        const [month, day] = american ? [+m[1], +m[2]] : [+m[2], +m[1]]
+        return { year: +m[3], month: sure ? month - 1 : -1, day, ...clock(m[4], m[5], m[6]), zone: m[7] }
+      },
+    ],
+    // Dec 15, 2026 8:00 PM
+    [
+      new RegExp(String.raw`\b${MONTH}\.? (\d{1,2})(?:st|nd|rd|th)?,? +(\d{4}),?[ @|-]+${CLOCK}`, 'i'),
+      (m) => ({
+        year: +m[3], month: MONTHS.indexOf(m[1].toLowerCase()), day: +m[2], ...clock(m[4], m[5], m[6]), zone: m[7],
+      }),
+    ],
+    // 15 Dec 2026 20:00, 15th December 2026 | 20:00
+    [
+      new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)? ${MONTH}\.?,? +(\d{4}),?[ @|-]+${CLOCK}`, 'i'),
+      (m) => ({
+        year: +m[3], month: MONTHS.indexOf(m[2].toLowerCase()), day: +m[1], ...clock(m[4], m[5], m[6]), zone: m[7],
+      }),
+    ],
     // Dec 15 2:30 PM, May 8th 7:00PM
     [
       new RegExp(String.raw`\b${MONTH}\.? (\d{1,2})(?:st|nd|rd|th)?,? +${CLOCK}`, 'i'),
@@ -108,7 +143,7 @@ function findWhen (name: string): When | undefined {
     ],
     // Tue 15 Dec 03:25 EST (US)
     [
-      new RegExp(String.raw`\b(\d{1,2}) ${MONTH} +${CLOCK}`, 'i'),
+      new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)? ${MONTH}\.?,?[ @|-]+${CLOCK}`, 'i'),
       (m) => ({ month: MONTHS.indexOf(m[2].toLowerCase()), day: +m[1], ...clock(m[3], m[4], m[5]), zone: m[6] }),
     ],
     // 12/02 12:50pm: month first, as only Americans write am and pm after it
@@ -128,7 +163,7 @@ function findWhen (name: string): When | undefined {
 }
 
 /** Does this name give a day and time? (Such a channel has a guide of its own until its event is over.) */
-export const isDated = (name: string) => findWhen(name) !== undefined
+export const isDated = (name: string) => findWhen(plainMarks(name)) !== undefined
 
 // What a channel calls itself, beside the event: "US (ESPN+ 001)", ":NBA  01", "BTN+ 1 HD (D)", "8K EXCLUSIVE"
 const SELF = [

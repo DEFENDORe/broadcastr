@@ -11,7 +11,7 @@ import {
 } from '@broadcastr/core/lib/tmdb'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { App } from '../app'
-import type { Queries, Viewer } from './queries'
+import { atOnce, paced, type Queries, type Viewer } from './queries'
 import { xtreamFor } from '../import/xtream'
 import { upstream } from '../net/fetch'
 import { Pace } from '../net/pace'
@@ -148,11 +148,20 @@ export class Meta {
     this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', a.id, JSON.stringify(a))
     // A match decides what the lists show: a title from your own folders shows it (title and poster),
     // and copies matched to the same film are one card. Tell the lists, every few seconds at most.
-    if ((a.id.startsWith('lib:') || before !== (a.manual === 'none' ? undefined : a.tmdbId)) && !this.libArtTimer) {
-      this.libArtTimer = setTimeout(() => { this.libArtTimer = undefined; this.app.changed(['matches']) }, 2500)
-    }
+    // (one of a provider's shows nothing of its match: only a copy under another name may join it, which can wait.
+    // Told at once, every film whose page was opened had every list and every index of titles made again.)
+    const own = a.id.startsWith('lib:')
+    if (own || before !== (a.manual === 'none' ? undefined : a.tmdbId)) this.tellMatches(own ? 2500 : 5 * 60_000)
   }
-  private libArtTimer: ReturnType<typeof setTimeout> | undefined
+  private libArtTimer: { at: number, timer: ReturnType<typeof setTimeout> } | undefined
+  private tellMatches (after: number) {
+    const at = Date.now() + after
+    if (this.libArtTimer && this.libArtTimer.at <= at) return
+    clearTimeout(this.libArtTimer?.timer)
+    const timer = setTimeout(() => { this.libArtTimer = undefined; this.app.changed(['matches']) }, after)
+    timer.unref?.()
+    this.libArtTimer = { at, timer }
+  }
 
   /** Keeps a title's age rating with its artwork, so kids profiles can be filtered without asking TMDB */
   private rememberCert (id: string, cert: string | undefined) {
@@ -593,7 +602,7 @@ export class Meta {
     this.inflight.delete('details:' + item.id)
     const art = fresh.manual !== 'none' && this.on ? await this.enrich(kind, item) : fresh
     // straight away (not batched like background matching): the lists show it the moment you go back
-    clearTimeout(this.libArtTimer); this.libArtTimer = undefined
+    clearTimeout(this.libArtTimer?.timer); this.libArtTimer = undefined
     this.app.changed(['art', 'matches'])
     return art
   }
@@ -665,8 +674,29 @@ export class Meta {
   private lib: { v: string, map: Map<string, { id: string, kind: 'movie' | 'series', year?: string }[]> } | null = null
   /** Every title there is here, by what TMDB calls it and by the match it has */
   titles (enabled: Set<string>) {
-    const v = this.app.v('movies', 'series', 'sources', 'matches')
-    if (!this.lib || this.lib.v !== v) {
+    const v = this.titlesKey(enabled)
+    if (!this.lib || this.lib.v !== v) atOnce(this.readTitles(enabled, v))
+    return this.lib!.map
+  }
+  private titlesKey = (enabled: Set<string>) => this.app.v('movies', 'series', 'matches') + '|' + [...enabled].join()
+  private reading?: { v: string, run: Promise<void> }
+  /** The same a little at a time: awaited before anything asks for them, as it is a second's work for a big library */
+  async titlesFirst (enabled: Set<string>): Promise<void> {
+    // (there may be more of them by the time they are read)
+    for (let i = 0; i < 5; i++) {
+      const v = this.titlesKey(enabled)
+      if (this.lib?.v === v) return
+      if (this.reading?.v !== v) {
+        const mine = { v, run: paced(this.readTitles(enabled, v)).finally(() => {
+          if (this.reading === mine) this.reading = undefined
+        }) }
+        this.reading = mine
+      }
+      await this.reading!.run
+    }
+  }
+  private * readTitles (enabled: Set<string>, v: string): Generator<undefined, void> {
+    {
       const m = new Map<string, { id: string, kind: 'movie' | 'series', year?: string }[]>()
       const known = new Map<string, 'movie' | 'series'>()
       // (matched by hand, it is that film whatever it is called: its name finds it for no other)
@@ -681,11 +711,16 @@ export class Meta {
         const e = { id, kind, year: year || y }
         const l = m.get(k); if (l) l.push(e); else m.set(k, [e])
       }
-      for (const r of this.db.stmt('SELECT id, name, year, source_id FROM movies').iterate() as Iterable<any>) {
-        if (enabled.has(r.source_id)) add(r.id, 'movie', r.name, r.year ?? undefined)
-      }
-      for (const r of this.db.stmt('SELECT id, name, year, source_id FROM series').iterate() as Iterable<any>) {
-        if (enabled.has(r.source_id)) add(r.id, 'series', r.name, r.year ?? undefined)
+      for (const [table, kind] of [['movies', 'movie'], ['series', 'series']] as const) {
+        const st = this.db.stmt(`SELECT rowid AS at, id, name, year, source_id FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT 500`)
+        for (let last = 0; ;) {
+          const rows = st.all(last) as any[]
+          if (this.titlesKey(enabled) !== v) return
+          for (const r of rows) if (enabled.has(r.source_id)) add(r.id, kind, r.name, r.year ?? undefined)
+          yield
+          if (rows.length < 500) break
+          last = Number(rows[rows.length - 1].at)
+        }
       }
       // (a film and a show may have the same number there, and there may be several copies of either)
       for (const a of this.db.stmt("SELECT id, json_extract(data, '$.tmdbId') tmdb FROM art").iterate() as Iterable<{
@@ -698,7 +733,6 @@ export class Meta {
       }
       this.lib = { v, map: m }
     }
-    return this.lib.map
   }
 
   /** `viewer`: who asks. What a kids profile isn't shown in a list isn't offered to it here either. */

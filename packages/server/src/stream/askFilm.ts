@@ -36,6 +36,16 @@ const NO_ANSWER = new Set([
 export const noAnswer = (e: unknown) =>
   e instanceof UpstreamError && (e.status === 504 || (!!e.code && NO_ANSWER.has(e.code)))
 
+/**
+ * There is nobody there: the server is switched off, or the internet is gone. Not one that hangs up, as some do so to
+ * a connection too many and give the film a moment later.
+ */
+const NOBODY = new Set([
+  'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+export const nobodyThere = (e: unknown) =>
+  e instanceof UpstreamError && (e.status === 504 || (!!e.code && NOBODY.has(e.code)))
+
 /** The provider answered, time and again, but not with the film. 404: it has none, whatever it lists. */
 export class NotTheFilm extends Error {
   constructor (readonly status: number) { super(`The provider answered ${status}`) }
@@ -86,7 +96,7 @@ export async function askFilm (slot: Slot, film: string, q: {
       // (one that says nothing has to be hung up on, and only that one)
       const mute = new AbortController()
       const one = AbortSignal.any([signal, mute.signal])
-      const how = { signal: one, headers, who, ...(own && { timeout: OWN_TIMEOUT }) }
+      const how = { signal: one, headers, who, publicOnly: slot.publicOnly, ...(own && { timeout: OWN_TIMEOUT }) }
       const got = await upstream(address, how).catch((e) => {
         lost = e
         if (signal.aborted || !noAnswer(e)) throw e
@@ -98,6 +108,7 @@ export async function askFilm (slot: Slot, film: string, q: {
       if (answer) {
         if (n) slot.refused(n, status, first, began)
         slot.came()
+        slot.away = false
         return answer
       }
       busy = false
@@ -112,7 +123,7 @@ export async function askFilm (slot: Slot, film: string, q: {
       // (beyond the end of the film there is nothing, however often it is asked for)
       if (wait === undefined || status === 416) {
         slot.refused(n + 1, status, first)
-        if (!status) throw lost
+        if (!status) { slot.away = nobodyThere(lost); throw lost }
         throw new NotTheFilm(status < 400 ? 404 : status)
       }
       await sleep(wait, undefined, { signal })

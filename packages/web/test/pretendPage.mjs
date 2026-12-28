@@ -77,8 +77,9 @@ define('ResizeObserver', class { observe () {} disconnect () {} })
 define('MutationObserver', class { observe () {} disconnect () {} })
 define('fetch', async (url, init = {}) => {
   if (init.signal?.aborted) throw new DOMException('given up', 'AbortError')
-  const { status = 200, ...body } = await page.answer(String(url), init.body && JSON.parse(init.body))
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const answer = await page.answer(String(url), init.body && JSON.parse(init.body))
+  const { status = 200, ...rest } = answer
+  return new Response(JSON.stringify(Array.isArray(answer) ? answer : rest), { status, headers: { 'content-type': 'application/json' } })
 })
 const same = [
   'document', 'location', 'localStorage', 'sessionStorage', 'navigator', 'matchMedia', 'screen', 'history',

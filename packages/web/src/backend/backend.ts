@@ -478,6 +478,11 @@ export class Backend {
 
   schedules () { return get<Schedule[]>('/api/schedules') }
   /** `on`: it is to be set, also if it is already (it isn't taken off then) */
+  /** A channel from one time to another, whatever is on */
+  async recordByTime (ch: Channel, p: { start: number, stop: number, title: string }) {
+    await post('/api/schedules/toggle', { ...p, kind: 'record', channelId: ch.id, byTime: true })
+    bump(['schedules'])
+  }
   async toggleSchedule (kind: 'remind' | 'record', ch: Channel, p: {
     start: number
     stop: number

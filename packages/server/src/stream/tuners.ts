@@ -1,6 +1,7 @@
 // Keeps one Tuner per channel (and quality profile), shares it between everyone watching or
 // recording, and makes room under the provider's connection limit.
 
+import { mustBePublic } from '../net/fetch'
 import { randomBytes } from 'node:crypto'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -60,6 +61,7 @@ export class Tuners {
   constructor (private app: App) {
     // (a server before this one may have been killed, or lost its power)
     this.clearBuffers()
+    app.limiter.publicOnly = (id) => app.source(id)?.publicOnly
     app.limiter.reclaim = (sourceId, forRecording, label) =>
       this.reclaim(sourceId, forRecording ? label.replace(/^recording /, '') : undefined)
     app.limiter.busyChannels = (sourceId) => this.all()
@@ -163,6 +165,7 @@ export class Tuners {
       slot = held
       // The provider counts each login by itself: the stream is asked for with the login the slot is on
       const url = held.url(address)
+      if (src?.publicOnly) await mustBePublic(url).catch((e) => { held.release(); throw e })
       const kind = kindOf(url)
       input = kind === 'ts' ? new HttpTsInput(url, () => {
         // Refused: first close a channel nobody is watching any more on this login, then retry
@@ -176,7 +179,7 @@ export class Tuners {
         askIn: (picked) => this.app.limiter.channelAskIn(ch.sourceId, held.login, picked),
         came: () => held.came(),
         free: () => hasRoom(src, held.login),
-      }) : new FfmpegInput(url, s.userAgent, label)
+      }, !!src?.publicOnly) : new FfmpegInput(url, s.userAgent, label)
     }
     const minutes = profile === 'original' ? s.timeshiftMinutes : Math.min(30, s.timeshiftMinutes)
     // Until the tuner is registered below, the connection is ours to give back

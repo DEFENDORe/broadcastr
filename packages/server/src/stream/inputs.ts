@@ -74,7 +74,8 @@ export class HttpTsInput implements Input {
     private othersOnSource: () => number = () => 0,
     private justClosed: (learn?: boolean) => boolean = () => false,
     private playlist?: () => Input,
-    private room?: Room
+    private room?: Room,
+    private publicOnly = false
   ) {}
 
   /** `free` was believed once, and the provider refused all the same: what it says there is no use */
@@ -114,7 +115,10 @@ export class HttpTsInput implements Input {
         if (this.stopped) return
       }
       try {
-        const res = await upstream(this.url, { signal: this.ctrl.signal, timeout: 15_000, who: PROVIDER })
+        const { publicOnly } = this
+        const res = await upstream(this.url, {
+          signal: this.ctrl.signal, timeout: 15_000, who: PROVIDER, publicOnly,
+        })
         away = false
         if (!res.ok) {
           res.body?.cancel().catch(() => undefined)
@@ -465,6 +469,7 @@ export class DerivedInput implements Input {
           continue
         }
         // It stopped by itself, with an error: the next one does it another way, if there is one
+        const running = p.exitCode === null && p.signalCode === null
         const broke = brokeOff(p) && convertOtherwise(id, enc)
         if (broke) this.log(`${this.label}: ${chipFailed(enc)}`)
         kill(p)
@@ -472,6 +477,11 @@ export class DerivedInput implements Input {
         if (this.stopped) return
         // The channel itself has ended: what it died of, not that there was nothing to convert
         if (this.parent.closed && this.parent.error) { h.fatal(this.parent.error, this.parent.errorCode); return }
+        // (what is inside changed again before anything had come of it: nothing failed, it goes on from there)
+        if (!got && running && !this.parent.closed && this.parent.discontinuities.includes(offset)) {
+          takesOver = false
+          continue
+        }
         if (!got && !broke) {
           h.fatal('Transcoding failed: ' + (lastError(p).trim().split('\n').pop() || 'ffmpeg stopped'))
           return

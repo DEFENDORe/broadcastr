@@ -6,7 +6,7 @@ import { MINUTE, HOUR } from '@broadcastr/core/lib/util'
 import type { App } from '../app'
 import { fitFor } from '../data/parental'
 import type { Queries } from '../data/queries'
-import { LONGEST, type Recorder } from './recorder'
+import { LONGEST, missingFromAll, type Recorder } from './recorder'
 import type { Tuners } from '../stream/tuners'
 import { Afterwards } from './afterwards'
 import type { ArchiveCopies } from './archive'
@@ -46,6 +46,8 @@ export class Scheduler {
   private timer: ReturnType<typeof setInterval>
   private rulesTimer: ReturnType<typeof setInterval>
   private first: ReturnType<typeof setTimeout>
+  /** For what begins before the next look */
+  private next: ReturnType<typeof setTimeout> | undefined
 
   constructor (
     private app: App,
@@ -114,6 +116,7 @@ export class Scheduler {
     stop: number
     title: string
     sub?: string
+    byTime?: boolean
   }, on = false): { on: boolean, schedule?: Schedule } {
     const past = p.stop <= Date.now()
     const id = idFor(kind, ch.id, p.start, userId)
@@ -123,6 +126,10 @@ export class Scheduler {
       this.attempts.delete(id)
       existing = undefined
     }
+    // (one that ends sooner, or that follows a programme, isn't what was asked for)
+    if (existing && isOn(existing) && on && p.byTime) {
+      throw new HttpError(409, `${existing.title} is set to ${kind} on ${ch.name} from that very minute already.`)
+    }
     if (existing && isOn(existing) && on) return { on: true, schedule: existing }
     if (existing && (isOn(existing) || (past && kind === 'remind'))) {
       this.takeOff(id)
@@ -130,7 +137,7 @@ export class Scheduler {
     }
     if (past && kind === 'record') return { on: true, schedule: this.later.book(id, userId, ch, p) }
     // (being recorded under the time it was booked for: the guide has moved it since)
-    const made = kind === 'record' ? this.making(ch, p) : undefined
+    const made = kind === 'record' && !p.byTime ? this.making(ch, p) : undefined
     const moved = made?.scheduleId ? this.get(made.scheduleId) : undefined
     if (moved) return { on: true, schedule: moved }
     const s = this.booking(id, kind, userId, ch, p)
@@ -145,9 +152,11 @@ export class Scheduler {
     stop: number
     title: string
     sub?: string
+    byTime?: boolean
   }): Schedule {
-    const guide = kind === 'record' && ch.epgKey ? this.queries.current(ch.epgKey, p.start + MINUTE) : undefined
-    const rule = kind === 'record' ? this.rules.takeBack(id, p.title, [guide?.ep, guide?.sub, p.sub]) : undefined
+    const follows = kind === 'record' && !p.byTime
+    const guide = follows && ch.epgKey ? this.queries.current(ch.epgKey, p.start + MINUTE) : undefined
+    const rule = follows ? this.rules.takeBack(id, p.title, [guide?.ep, guide?.sub, p.sub]) : undefined
     return {
       id,
       kind,
@@ -160,6 +169,7 @@ export class Scheduler {
       status: 'pending',
       userId,
       ruleId: rule?.ruleId,
+      ...(p.byTime ? { byTime: true } : {}),
     }
   }
 
@@ -264,7 +274,7 @@ export class Scheduler {
     const now = Date.now()
     const moves: { s: Schedule, to: Schedule }[] = []
     for (const s of this.list()) {
-      if (s.archive || (s.status !== 'active' && (s.status !== 'pending' || s.start <= now))) continue
+      if (s.archive || s.byTime || (s.status !== 'active' && (s.status !== 'pending' || s.start <= now))) continue
       // One at a time: a booking that can't be read must not keep all the others where they were
       try {
         if (s.status === 'active') { this.followOn(s, now); continue }
@@ -371,7 +381,7 @@ export class Scheduler {
     const attempt = {}
     this.attempts.set(s.id, attempt)
     const pad = this.pads(s)
-    const p = ch.epgKey ? this.queries.current(ch.epgKey, s.start + 60_000) : undefined
+    const p = ch.epgKey && !s.byTime ? this.queries.current(ch.epgKey, s.start + 60_000) : undefined
     const rec = await this.recorder.start(ch, {
       title: s.title,
       sub: s.sub ?? p?.sub ?? p?.ep,
@@ -410,6 +420,7 @@ export class Scheduler {
 
   /** The extra time before and after a programme */
   pads (s: Schedule): { before: number, after: number } {
+    if (s.byTime) return { before: 0, after: 0 }
     const rule = s.ruleId ? this.rules.get(s.ruleId) : undefined
     const pad = this.app.settings.recordPaddingMinutes * MINUTE
     return rule ? { before: rule.padBefore * MINUTE, after: rule.padAfter * MINUTE } : { before: pad, after: pad }
@@ -428,8 +439,9 @@ export class Scheduler {
   /** A programme is over and its recording isn't running */
   private over (s: Schedule) {
     const made = this.made(s.id)
-    const whole = made.some((r) => !r.missing)
-    const why = made.length ? this.partOf(made.reduce((a, b) => (a.missing ?? 0) < (b.missing ?? 0) ? a : b))
+    const missing = missingFromAll(made)
+    const whole = made.some((r) => !r.missing) || (made.length > 0 && !missing)
+    const why = made.length ? this.partOf({ ...made[0], missing })
       : s.error ? 'Your provider had no stream free for it.' : 'The server was not running at the time.'
     if (!whole && this.later.rescue(s, why, made.length > 0)) return
     if (made.length) { this.save({ ...s, status: 'done', error: whole ? undefined : why }); return }
@@ -465,7 +477,7 @@ export class Scheduler {
   async tick () {
     const now = Date.now()
     const startsAtOf = (s: Schedule) => s.start - (s.kind === 'remind' ? 30_000 : this.pads(s).before)
-    const due: { id: string, start: number, again: boolean }[] = []
+    const due: { id: string, start: number, again: boolean, begun: boolean }[] = []
     for (const s of this.list()) {
       if (s.status !== 'pending' || s.archive) continue
       if (s.kind === 'remind') this.remindPhone(s, now)
@@ -474,10 +486,12 @@ export class Scheduler {
         id: s.id,
         start: s.start,
         again: s.kind === 'record' && this.later.inArchive(this.queries.channel(s.channelId), s.start),
+        begun: s.kind === 'record' && this.made(s.id).length > 0,
       })
     }
-    // Two at the same time and one stream: the one that can't be had from the archive afterwards goes first
-    due.sort((a, b) => a.start - b.start || Number(a.again) - Number(b.again))
+    // Two at the same time and one stream: the one that had it before the server was restarted goes on, else the one
+    // that can't be had from the archive afterwards goes first
+    due.sort((a, b) => a.start - b.start || Number(b.begun) - Number(a.begun) || Number(a.again) - Number(b.again))
     for (const { id } of due) {
       // (cancelled or answered while the one before it was begun?)
       const s = this.get(id)
@@ -501,6 +515,16 @@ export class Scheduler {
       if (startsAt > now || this.beginning.has(id)) continue
       await this.fire(s)
     }
+    // What begins before the next look begins on time, not up to ten seconds late
+    const ahead = this.list().filter((s) => s.status === 'pending' && s.kind === 'record' && !s.archive)
+      .flatMap((s) => [startsAtOf(s), s.start]).filter((t) => t > now && t < now + EVERY)
+    clearTimeout(this.next)
+    if (ahead.length) {
+      this.next = setTimeout(() => {
+        this.tick().catch((e) => this.app.log('warn', 'scheduler: ' + e))
+      }, Math.max(0, Math.min(...ahead) - Date.now()) + 5)
+      this.next.unref?.()
+    }
     this.sharing.forgetAsked()
     this.later.fetch()
     // Finished items fade out after a day
@@ -519,5 +543,6 @@ export class Scheduler {
     clearInterval(this.timer)
     clearInterval(this.rulesTimer)
     clearTimeout(this.first)
+    clearTimeout(this.next)
   }
 }

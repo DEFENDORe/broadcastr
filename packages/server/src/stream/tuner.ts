@@ -32,6 +32,8 @@ const CAPTIONS_KEPT = 30_000
 
 /** What has come of a channel is looked through again for its table of contents after so long (ms) */
 const LOOK_AGAIN = 25
+/** Sound that is listed and hasn't come after so long (ms) of the channel isn't waited for any more */
+const SOUND_WITHIN = 3000
 
 /** Viewers are counted every five seconds. If that long ago, the computer was asleep, or stood still (ms) */
 const ASLEEP = 30_000
@@ -270,12 +272,43 @@ export class Tuner extends EventEmitter {
     this.pendingDisc = true
     const was = this.fixer
     this.fixer = null
-    this.audioFixed = false
+    this.audioFixed = this.soundless = this.heard = false
+    this.missed = 0
     kill(was)
     this.decide(streams)
   }
 
+  /** Whether any of the sound its table lists has come, for how long (ms) none did, and whether it is left out now */
+  private heard = false
+  private missed = 0
+  private missedAt = 0
+  private soundless = false
+  /**
+   * Some channels list a sound track and never send it. Players and ffmpeg wait for what is listed before they show
+   * anything, so there was no picture at all: after a while the picture goes out alone, until there is sound.
+   */
+  private listen (packets: Uint8Array) {
+    if (this.heard || this.profile !== 'original' || !ff().ok) return
+    const streams = this.streams ?? []
+    const sound = streams.filter((s) => isAudioCodec(s.codec)).map((s) => s.pid)
+    if (!sound.length || !streams.some((s) => isVideoCodec(s.codec))) return
+    for (let i = 0; i + TS <= packets.length; i += TS) {
+      if (!sound.includes(((packets[i + 1] & 31) << 8) | packets[i + 2])) continue
+      this.heard = true
+      if (this.soundless) this.insideChanged(streams)
+      return
+    }
+    // (only while something comes: a provider that is silent for a moment sends no picture either)
+    const now = Date.now()
+    if (this.missedAt) this.missed += Math.min(500, now - this.missedAt)
+    this.missedAt = now
+    if (this.soundless || this.missed < SOUND_WITHIN) return
+    this.soundless = this.audioFixed = this.pendingDisc = true
+    this.restartFixer()
+  }
+
   private feed (packets: Uint8Array) {
+    this.listen(packets)
     if (this.fixer) {
       const pipe = this.fixer.stdin
       const now = Date.now()
@@ -303,7 +336,8 @@ export class Tuner extends EventEmitter {
     let p: FfProc
     try {
       p = spawnFfmpeg([
-        ...CHANNEL_IN, '-map', '0:v?', '-map', '0:a:0?', '-c:v', 'copy', ...audioAacArgs('192k'),
+        ...CHANNEL_IN, '-map', '0:v?', '-c:v', 'copy',
+        ...(this.soundless ? [] : ['-map', '0:a:0?', ...audioAacArgs('192k')]),
         '-f', 'mpegts', '-mpegts_flags', '+resend_headers', 'pipe:1',
       ], { label: this.opts.label + ' (audio → AAC)', kind: 'audio' }, true)
     } catch (e) {

@@ -4,7 +4,8 @@ import type { Channel, SeriesRule } from '@broadcastr/core/types'
 import { fitFor } from '../../data/parental'
 import { HttpError } from '../../http/router'
 import { scheduleId } from '../../record/clashes'
-import { fileName, minutesAsked } from '../../record/recorder'
+import { LONGEST, fileName, minutesAsked } from '../../record/recorder'
+import { aroundAsked } from '../../record/timeOfDay'
 import { isOn } from '../../record/scheduler'
 import { sendFile } from '../../stream/send'
 import { shaped } from '../../http/shape'
@@ -103,6 +104,7 @@ export function recordingRoutes ({ r, s, me, theirOwn, checkParental }: Api) {
       title: string
       sub?: string
       on?: boolean
+      byTime?: boolean
     }>()
     // What is booked is kept, and looked up in every guide that is read from then on: nothing goes in as it came.
     // (A title that was a number kept every booking from following its programme, and a kind that was neither of
@@ -112,17 +114,24 @@ export function recordingRoutes ({ r, s, me, theirOwn, checkParental }: Api) {
       throw new HttpError(400, 'That programme has no proper start and end time, so nothing was set.')
     }
     const kind = b.kind === 'record' ? 'record' : 'remind'
-    const p = { title: String(b.title ?? ''), sub: typeof b.sub === 'string' ? b.sub : undefined, start, stop }
+    const byTime = kind === 'record' && b.byTime === true
+    if (byTime && (stop <= Date.now() || stop - start > LONGEST)) {
+      throw new HttpError(400, stop <= Date.now() ? 'That time has passed.' : 'A recording can be a day long at most.')
+    }
+    const p = {
+      title: String(b.title ?? ''), sub: typeof b.sub === 'string' ? b.sub : undefined, start, stop, byTime,
+    }
     const id = String(b.channelId ?? '')
     const ch = s.queries.channel(id) ?? ({ id, name: '', sourceId: '', group: '' } as Channel)
     if (!ch.sourceId || !fitFor(me(ctx), ch)) throw new HttpError(404, 'No such channel')
     if (kind === 'record') {
       // (a recording is for everybody, so it may be somebody else's booking that would be taken off here)
       const had = s.scheduler.get(scheduleId(ch.id, start, 'record'))
-      if (b.on !== true && isOn(had)) theirOwn(ctx, had?.userId, 'take this off')
+      if (b.on !== true && !byTime && isOn(had)) theirOwn(ctx, had?.userId, 'take this off')
       else checkParental(ctx, 'live', ch.id)
     }
-    return ctx.json(s.scheduler.toggle(me(ctx).id, kind, ch, p, b.on === true))
+    if (byTime && !p.title.trim()) p.title = ch.name
+    return ctx.json(s.scheduler.toggle(me(ctx).id, kind, ch, p, byTime || b.on === true))
   })
   r.del('/api/schedules/:id', (ctx) => {
     const sc = s.scheduler.get(ctx.params.id)
@@ -170,18 +179,22 @@ export function recordingRoutes ({ r, s, me, theirOwn, checkParental }: Api) {
   r.post('/api/rules', async (ctx) => {
     const b = await ctx.body<Partial<SeriesRule> & { title: string }>()
     shaped(b, { id: 'text?', title: 'text', channelId: 'text?', channelName: 'text?', created: 'number?' })
+    const around = aroundAsked(b.around)
     if (b.id) theirOwn(ctx, s.scheduler.rules.get(b.id)?.userId, 'change this')
     if (b.channelId) checkParental(ctx, 'live', b.channelId)
-    return ctx.json(await s.scheduler.rules.save({ ...b, userId: undefined }, me(ctx).id))
+    return ctx.json(await s.scheduler.rules.save({ ...b, around, userId: undefined }, me(ctx).id))
   })
   r.del('/api/rules/:id', (ctx) => {
     theirOwn(ctx, s.scheduler.rules.get(ctx.params.id)?.userId, 'delete this')
     s.scheduler.rules.remove(ctx.params.id); return ctx.json({ ok: true }) })
   r.post('/api/rules/preview', async (ctx) => {
-    const b = await ctx.body<{ title?: string, channelId?: string, newOnly?: boolean }>()
+    const b = await ctx.body<Pick<Partial<SeriesRule>, 'title' | 'channelId' | 'newOnly' | 'around'>>()
     shaped(b, { title: 'text?', channelId: 'text?' })
     const found = await s.scheduler.rules.upcoming(
-      { title: String(b.title ?? ''), channelId: b.channelId, newOnly: !!b.newOnly, userId: me(ctx).id },
+      {
+        title: String(b.title ?? ''), channelId: b.channelId, newOnly: !!b.newOnly, around: aroundAsked(b.around),
+        userId: me(ctx).id,
+      },
       20
     )
     return ctx.json(found.filter(({ channel }) => fitFor(me(ctx), channel))

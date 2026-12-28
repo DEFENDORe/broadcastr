@@ -49,7 +49,8 @@ export function upserts (db: Db) {
     series: db.raw.prepare(`INSERT INTO series (${SERIES_COLS}) VALUES (${ph(SERIES_COLS)})
       ON CONFLICT(id) DO UPDATE SET source_id = excluded.source_id, name = excluded.name, grp = excluded.grp,
         poster = COALESCE(excluded.poster, series.poster), plot = COALESCE(excluded.plot, series.plot), rating = excluded.rating,
-        year = COALESCE(excluded.year, series.year), series_id = excluded.series_id, added = excluded.added`),
+        year = COALESCE(excluded.year,
+          CASE WHEN series.year GLOB '[12][0-9][0-9][0-9]' THEN series.year END), series_id = excluded.series_id, added = excluded.added`),
     episode: db.raw.prepare(`INSERT OR REPLACE INTO episodes (${EPISODE_COLS}) VALUES (${ph(EPISODE_COLS)})`),
     group: db.raw.prepare(
       'INSERT OR REPLACE INTO groups (id, source_id, kind, name, count, sort) VALUES (?, ?, ?, ?, ?, ?)'

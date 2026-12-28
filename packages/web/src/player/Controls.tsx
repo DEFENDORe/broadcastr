@@ -41,6 +41,7 @@ export type Variant = 'dock' | 'full' | 'mini'
 /** What is open over the picture: the list of channels (ChannelsPanel.tsx), or a page of the panel (PlayerPanel.tsx) */
 export type Panel = 'channels'
   | 'settings' | 'quality' | 'audio' | 'subs' | 'version' | 'info' | 'record' | 'sleep' | 'even' | 'together'
+  | 'speed' | 'subTiming' | 'shape'
   | 'stats' | 'about'
 
 export function Controls ({ variant, sideways, panel, setPanel, onBar }: {

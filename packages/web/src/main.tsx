@@ -18,6 +18,7 @@ import { playerStore } from './player/state'
 import { evenSound, installEvenSound } from './player/evenSound'
 import { preloadPlayers } from './player/libs'
 import { installMediaKeys } from './player/mediaKeys'
+import { wireGoesOn } from './player/goesOn'
 import { installLastChannel } from './player/lastChannel'
 import { startSports } from './sports/store'
 import { followGuide } from './player/channelGuide'
@@ -27,6 +28,7 @@ import { get } from './backend/http'
 import { installReminders } from './app/reminders'
 import { startLive } from './app/startLive'
 import { installTells } from './app/tells'
+import { pinAsked } from './ui/PinPrompt'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
 
@@ -43,10 +45,11 @@ installSpatialNav(goBack, closeVideo)
 installInputMode()
 installGamepad()
 installReminders()
-installTells()
+installTells(pinAsked)
 installEvenSound()
 installMediaKeys()
 installLastChannel()
+wireGoesOn()
 
 // Handy for debugging from the browser console: broadcastr.player.play(...), broadcastr.state()
 ;(window as any).broadcastr = {

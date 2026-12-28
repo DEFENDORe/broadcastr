@@ -4,7 +4,7 @@
 // detail pages.
 
 import { useMemo, useState, useDeferredValue } from 'react'
-import { groupsFor, search, vodFor } from '../data/queries'
+import { discoverFor, groupsFor, search, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useSticky } from '../lib/hooks'
 import { GroupPanel } from '../ui/GroupPanel'
 import { Failed } from '../ui/Failed'
@@ -60,7 +60,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     kind === 'movie' ? 'movies' : 'series', 'sources', 'favorites', 'matches', 'picks'
   )
   const [rows] = useAsync(
-    () => (offered ? backend.discover(kind).catch(() => []) : Promise.resolve([])),
+    () => (offered ? discoverFor(kind).catch(() => []) : Promise.resolve([])),
     [offered, kind, rowsVersion],
     null
   )
@@ -88,8 +88,8 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const activeKey = browsing ? shelf?.key ?? null
     : (groupKey && known(groupKey))
       ?? known('recent')
-      ?? categories[0]?.key
-      ?? groups[0]?.key
+      ?? categories.find((g) => !g.heading)?.key
+      ?? groups.find((g) => !g.heading)?.key
       ?? null
   const continuing = activeKey === CONTINUE
   const discovering = browsing && !shelf
@@ -151,7 +151,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
           onSelect={choose}
         />
       )}
-      <section className="vod-main" data-nav-section="main">
+      <section className="vod-main" data-nav-section="main" data-nav-leave={(browsing && !!shelf) || undefined}>
         <DockHero />
         <div className="toolbar" data-nav-group="toolbar">
           {!browsing && (

@@ -9,7 +9,7 @@ import { player } from '../../player/controller'
 import { Icon } from '../../ui/Icon'
 import { toast, useApp } from '../../app/state'
 import { bookRecording, clashText, covered, fixClash } from '../../app/clashes'
-import { navigate, recordingsTab } from '../../app/nav'
+import { navigate, openDialog, recordingsTab } from '../../app/nav'
 import { errMsg, dayLabel, fmtTime, untilLabel, DAY, HOUR } from '@broadcastr/core/lib/util'
 
 const UPCOMING = ['pending', 'active']
@@ -138,11 +138,22 @@ export function Upcoming () {
               every app closed. Reminders pop up on whichever device you have broadcastr open on.</>}
       </p>
 
+      <div className="row">
+        <button
+          className="btn ghost"
+          title="Record a channel from one time to another, whatever is on"
+          onClick={() => openDialog({ kind: 'byTime' })}
+        >
+          <Icon name="clock" size={16} />
+          Record by time
+        </button>
+      </div>
+
       {!upcoming.length && (got || !asking) && (
         <div className="empty-card">
           <Icon name="bell" size={36} />
           <p>
-            Nothing scheduled. In the guide, click a programme that hasn't started yet and
+            Nothing scheduled. In the guide, pick a programme that hasn't started yet and
             choose <b>Remind me</b> or <b>Record</b>
             .
           </p>
@@ -178,7 +189,7 @@ export function Upcoming () {
                   <div className="rec-main">
                     <div className="rec-title">
                       <span className={'tag ' + s.kind}>{s.kind === 'record' ? 'Record' : 'Remind'}</span>
-                      {s.title}
+                      {s.title}{s.byTime && <span className="muted"> · by time</span>}
                     </div>
                     <div className="muted">{s.channelName} · {fmtTime(s.start)} – {fmtTime(s.stop)}</div>
                     {s.clash

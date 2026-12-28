@@ -12,7 +12,7 @@ import { useServerSettings } from './ServerPanel'
 import { FolderInput, Group, Row, Toggle } from './parts'
 
 const KINDS: Record<BackupInfo['kind'], string> = {
-  nightly: 'Made overnight',
+  nightly: 'Made by itself',
   manual: 'Made by hand',
   update: 'Before an update',
   restore: 'Before a restore',

@@ -195,9 +195,8 @@ function episodeLabel (nums: { system?: string, value: string }[] | undefined): 
     const [s, e] = ns.value.split('.').map((x) => x.split('/')[0].trim())
     const season = s !== '' && !Number.isNaN(+s) ? +s + 1 : undefined
     const ep = e !== '' && e !== undefined && !Number.isNaN(+e) ? +e + 1 : undefined
-    if (season !== undefined || ep !== undefined) {
-      return (season !== undefined ? `S${season}` : '') + (ep !== undefined ? `E${ep}` : '')
-    }
+    // (a season alone is no episode: series rules took every episode of it for one that was recorded already)
+    if (ep !== undefined) return (season !== undefined ? `S${season}` : '') + `E${ep}`
   }
   const on = nums.find((e) => /s\s*\d+\s*e\s*\d+/i.test(e.value))
   const m = on && /s\s*(\d+)\s*e\s*(\d+)/i.exec(on.value)

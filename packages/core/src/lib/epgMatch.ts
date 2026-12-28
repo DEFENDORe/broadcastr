@@ -8,24 +8,28 @@
 //   "~food"         without the words one side adds and the other leaves out
 //   "#wcbs"         a US station's call sign, however much city and network is written around it
 
+import { RAISED, SIGN, flagOf, plainMarks, withoutSigns } from './marks'
+
 /** Goes up when guides have to be read again for a change here to show (what is kept of one depends on it) */
-export const MATCHING = 5
+export const MATCHING = 7
 
 const QUALITY =
-  /\b(uhd|fhd|hd|sd|4k|8k|hevc|h\.?265|h\.?264|hdr|50fps|60fps|1080p?|720p?|2160p?|backup|vip|raw|multi(?:-?audio)?)\b/g
-// Small raised letters are always a tag (ᴴᴰ ᴿᴬᵂ ⁶⁰ᶠᵖˢ), never part of the name
-const RAISED = /[ʰ-ʸˠ-ˤᴬ-ᵪᵸᶛ-ᶿ⁰-₟ⱽ²³¹]+/g
+  /\b(?:full[ -]?hd|ultra[ -]?hd|(?:uhd|fhd|qhd|hd|8k|4k)(?:\+(?!\w)|\b)|(?:sd|hevc|[hx]\.?26[45]|hdr(?:10)?|(?:25|30|50|60) ?fps|1080[pi]?(?:50|60)?|(?:3840|2160|720)p?|(?:1440|576|540|480|360|240)[pi]|backup|bkp|vip|raw|lq|hq|multi(?:-?audio)?)\b)/g
 // Leading provider and country tags: "|EN| ", "EN| ", "UK: ", "US - ", "[DE] ", "(FR) ", "PRIME| ",
 // "NBA TEAM| "
-const TAG = /^\s*(\|[^|]{1,8}\|\s*|[\[(][^\])]{1,8}[\])]\s*|[a-z]{2,4}\s*[:|]\s*|[a-z][a-z+]{1,7}(?:[ -]teams?)?\s*\|\s*|[a-z]{2,3}\s+-\s+)/
+const TAG = /^\s*(\|[^|]{1,8}\|\s*|[\[(][^\])]{1,8}[\])]\s*|[a-z]{2,4}\s*[:|]\s*|[a-z][a-z+]{1,7}(?:[ -]teams?)?\s*\|\s*|[a-z]{2,3}\s+-\s+|(?:vip|4k|uhd|fhd|hd)\s+[a-z]{2,3}\s*[:|]\s*|[a-z]{2,3}\s+(?:vip|4k|uhd|fhd|hd)\s*[:|]\s*)/
 // Words that one side writes and the other leaves out. "East" is the feed meant when none is
 // named; "West" is a different schedule, so it stays.
 const OPTIONAL = /\b(the|tv|channel|network|us|usa|canada|east|feed)\b/g
 
 /** A name as plain lower-case words, without tags, quality and punctuation */
 function words (raw: string): string {
-  let s = raw.replace(RAISED, ' ').toLowerCase()
-  s = s.replace(TAG, '')
+  // (small raised letters are always a tag: ᴴᴰ ᴿᴬᵂ ⁶⁰ᶠᵖˢ)
+  let s = plainMarks(raw).replace(RAISED, ' ')
+  const flag = flagOf(s)
+  // ("UK ★ NEWS": the star is what sets the tag apart)
+  s = (flag ? s.slice(flag.length) : s).replace(MARKED, '$1| ')
+  s = withoutSigns(s).replace(/_/g, ' ').toLowerCase().replace(TAG, '')
   // Brackets say which feed it is, too: "HBO (Pacific)" is HBO West, "ESPN2 (Alternate)" isn't ESPN2
   s = s.replace(/\(?\b(?:pacific|west)\b\)?/g, ' west ').replace(/\(alternate\)/g, ' alternate ')
   s = s.replace(/[\[(][^\])]*[\])]/g, ' ') // (anything in brackets)
@@ -37,6 +41,9 @@ function words (raw: string): string {
 }
 
 const joined = (s: string) => s.replace(/ /g, '')
+
+/** A country, set apart from the name by a sign */
+const MARKED = new RegExp(`^(?:\\s|${SIGN})*([A-Za-z]{2,3})(?:\\s*${SIGN})+\\s*(?=[\\p{L}\\p{N}])`, 'u')
 
 export function normalizeName (raw: string): string {
   return joined(words(raw))

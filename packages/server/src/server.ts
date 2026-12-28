@@ -223,6 +223,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   const meta = new Meta(app, queries)
   const picks = new Picks(app, meta)
   queries.picked = (kind, list) => picks.here(kind, new Set(catalog.enabledIds()), list)
+  queries.titlesFirst = () => meta.titlesFirst(new Set(catalog.enabledIds()))
   queries.pickLists = (kind) => picks.names(kind)
   const myGroups = new MyGroups(app)
   const kinds = new Kinds(app, meta)
@@ -230,6 +231,7 @@ export async function startServer (opts: ServerOptions = {}): Promise<RunningSer
   catalog.afterEpg.add(() => kinds.soon())
   kinds.soon(3 * 60_000)
   const sports = new Sports(app, queries)
+  sports.readingGuide = () => Object.keys(catalog.imports).some((k) => k.startsWith('epg:'))
   const tuners = new Tuners(app)
   // (what is read of a provider's film while it plays stays on the disk for the evening: stream/filmKept.ts)
   if (!keepFilmsIn(join(app.paths.tmp, 'films'), () => app.settings.keepFilms)) {

@@ -227,6 +227,33 @@ test('the guide goes as far ahead as the server keeps it', async () => {
   assert.ok(last - Date.now() > 6 * 24 * HOUR)
 })
 
+test('the guide says the rest of a programme as other apps read it', async () => {
+  const { db } = server.app
+  db.run("INSERT INTO epg_channels (id, epg_source_id, names, display) VALUES ('g|c2', 'g', '[]', 'c')")
+  let start = Date.now() - HOUR
+  const add = (title, genre, cat, extra) => db.run(
+    'INSERT INTO programmes (epg_key, start, stop, title, genre, cat, extra) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'g|c2', start, start += HOUR, title, genre, cat, JSON.stringify(extra))
+  add('Told A', 'sports', 'Ligue 1', { ep: 'S2E5', repeat: true })
+  add('Told B', 'movie', 'movie', { ep: 'E7' })
+  add('Told C', null, 'Krimi', { ep: 'S0E3' })
+  server.app.changed(['epg', 'programmes'])
+  try {
+    const xml = await (await ask('/xmltv.php?' + as('boss'))).text()
+    const of = (title) => new RegExp(`<title>${title}</title>(.*)</programme>`).exec(xml)[1]
+    const num = (system, n) => `<episode-num system="${system}">${n}</episode-num>`
+    assert.equal(of('Told A'), '<category>Ligue 1</category><category>Sports</category>'
+      + num('xmltv_ns', '1.4.') + num('onscreen', 'S2E5') + '<previously-shown/>')
+    assert.equal(of('Told B'), '<category>movie</category>' + num('xmltv_ns', '.6.') + num('onscreen', 'E7'))
+    // (a special has no number there)
+    assert.equal(of('Told C'), '<category>Krimi</category>' + num('onscreen', 'S0E3'))
+  } finally {
+    db.run("DELETE FROM programmes WHERE epg_key = 'g|c2'")
+    db.run("DELETE FROM epg_channels WHERE id = 'g|c2'")
+    server.app.changed(['epg', 'programmes'])
+  }
+})
+
 test('long answers are compressed for apps that take it, and only asked about, cost nothing', async () => {
   // (as it came: fetch would unpack it without a word)
   const raw = (path, method, headers) => new Promise((resolve, reject) => {

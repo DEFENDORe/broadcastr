@@ -1415,7 +1415,7 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
       { id: 9005, title: 'Sync Film' },
       { id: 9001, title: 'Late Night Test', release_date: '2020-03-01' },
     ],
-    '/3/discover/movie?35': [{ id: 9005, title: 'Sync Film' }],
+    '/3/discover/movie?35': [{ id: 9002, title: 'Nobody Has This' }],
     // (a streaming service: asked for by its number, for the country the server is in)
     '/3/discover/movie?on8': [
       { id: 9005, title: 'Sync Film' }, { id: 9004, title: 'Server Film' },
@@ -1426,6 +1426,12 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
   const tmdb = createServer((req, res) => {
     const u = new URL(req.url, 'http://x')
     res.setHeader('content-type', 'application/json')
+    const one = /^\/3\/movie\/(900\d)$/.exec(u.pathname)
+    if (one) {
+      const it = Object.values(lists).flat().find((x) => x.id === Number(one[1]))
+      res.end(JSON.stringify({ ...it, genres: [{ id: 35, name: 'Comedy' }] }))
+      return
+    }
     const genre = u.searchParams.get('with_genres')
     const on = u.searchParams.get('with_watch_providers')
     if (on) assert.match(u.searchParams.get('watch_region') ?? '', /^[A-Z]{2}$/)
@@ -1459,7 +1465,7 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
     assert.equal(row('picks:popular'), undefined, 'all of it was in a row before')
     assert.deepEqual(row('picks:top'), ['Server Film'])
     assert.deepEqual(row('picks:genre:28'), ['Big Test Movie', 'Server Film', 'Sync Film', 'Late Night Test'])
-    assert.equal(row('picks:genre:35'), undefined, 'one comedy is no row')
+    assert.equal(row('picks:genre:35'), undefined, 'a comedy that nobody has is no row')
     assert.deepEqual(row('picks:on:8'), ['Sync Film', 'Server Film', 'Big Test Movie', 'Late Night Test'])
     assert.equal(found.find((r) => r.key === 'picks:on:8').name, 'Popular on Netflix')
     // Your own folders have a row each, by their name
@@ -1469,6 +1475,26 @@ test('Recommended: what TMDB says is popular and new, of the titles there are', 
     // … and the whole of a row is a list like any other; the category list has none of them, nor what is recommended
     assert.ok(!(await api('GET', '/api/groups?kind=movie')).some((g) => g.key.startsWith('picks')))
     assert.equal((await api('GET', '/api/vod?kind=movie&group=picks:genre:28')).length, 4)
+    // What else is of a genre stays in its place: a title whose page was opened is stored again, and went to the end
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(join(dataDir, 'server', 'broadcastr.db'))
+    const store = (m) => db.prepare('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)')
+      .run(m.id, JSON.stringify({ id: m.id, genres: [35] }))
+    const mine = (await api('GET', '/api/vod?kind=movie&group=all')).find((m) => m.id.startsWith('lib:'))
+    const comedies = async () => {
+      // (a match, so that the server reads them again)
+      await api('POST', '/api/meta/match', { kind: 'movie', id: mine.id, tmdbId: 9001 })
+      await new Promise((r) => setTimeout(r, 3000))
+      return (await api('GET', '/api/vod?kind=movie&group=picks:genre:35')).map(named)
+    }
+    for (const m of rows) store(m)
+    const order = await comedies()
+    assert.ok(order.length >= 2, order.join())
+    const first = rows.find((m) => named(m) === order[0]) ?? rows[0]
+    store(first)
+    assert.deepEqual(await comedies(), order)
+    db.close()
+    await api('POST', '/api/meta/match', { kind: 'movie', id: mine.id, auto: true })
     // A profile can do without the rows in Movies and Series; the list is still there for Home, which has a
     // switch of its own
     await api('PATCH', '/api/me/prefs', { showPicks: false })

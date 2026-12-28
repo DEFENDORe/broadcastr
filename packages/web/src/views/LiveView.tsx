@@ -89,7 +89,7 @@ function jumpTargets (now: number) {
 function firstGroup (groups: GroupEntry[]) {
   const first = groups.find((g) => isCategoryKey(g.key))
   const all = first && (first.count ?? 0) < 5 ? groups.find((g) => g.key === 'all') : undefined
-  return (all ?? first ?? groups[0])?.key ?? null
+  return (all ?? first ?? groups.find((g) => !g.heading))?.key ?? null
 }
 
 export function LiveView () {

@@ -3,26 +3,21 @@
 
 import type { Channel } from '../types'
 import { archiveDays } from './catchup'
+import { lowered, plainMarks, withoutFlags, withoutSigns } from './marks'
 
 export type QualityPref = 'best' | 'hd' | 'low'
 
-// Longest first, so ᶠᴴᴰ isn't read as ᶠ + ᴴᴰ
-const SUPERSCRIPT: [string, string][] = [
-  ['ᶠᴴᴰ', ' fhd '],
-  ['ᵁᴴᴰ', ' uhd '],
-  ['ᴿᴬᵂ', ' raw '],
-  ['ᴴᴰ', ' hd '],
-  ['ˢᴰ', ' sd '],
-  ['⁴ᴷ', ' 4k '],
-]
-const QUALITY_WORDS =
-  /\b(8k|4k|uhd|ultra ?hd|fhd|full ?hd|hd|sd|hevc|h\.?26[45]|x26[45]|2160p?|1080[pi]?|720p?|576[pi]?|480p?|50 ?fps|60 ?fps|hdr10?|dolby ?vision|raw|backup|bkp|alt(?:ernative)?)\b/gi
+// ("HD+" is a quality in Germany, and "HD+1" the channel an hour later)
+const QUALITY_WORDS = new RegExp(
+  '\\b(?:(?:8k|4k|uhd|ultra[ -]?hd|fhd|full[ -]?hd|qhd|hd)(?:\\+(?!\\w)| ?(?:50|60)\\b(?! ?fps)|\\b)|(?:sd|hevc|[hx]\\.?26[45]'
+  // (a smaller number alone is a channel's own: "PPV 240", "PPV 480")
+  + '|(?:3840|2160|1080)(?:[pi](?:25|30|50|60)?)?|(?:1440|720|576|540|480|360|240)[pi](?:25|30|50|60)?|(?:25|30|50|60) ?fps|hdr(?:10)?'
+  + '|dolby ?vision|raw|lq|hq|backup|bkp|alt(?:ernative)?)\\b)', 'gi')
+/** These only say which copy it is when nothing comes after them: "LOW" and "MULTI" begin names too */
+const LAST = /(?:\s+(?:low|sq|bk|b\/u|vip|multi(?:[ -]?audio)?|aac|dolby|atmos))+\s*$/
 
-function deSuper (s: string) {
-  let out = s
-  for (const [k, v] of SUPERSCRIPT) out = out.split(k).join(v)
-  return out
-}
+/** A name in small letters with ordinary marks, for the rules here */
+const plainly = (name: string) => withoutSigns(withoutFlags(lowered(plainMarks(name)))).replace(/_/g, ' ')
 
 /** "CA| TSN 1 FHD ᴴᴰ (backup)" → "ca| tsn 1" — the key versions share. */
 const baseCache = new Map<string, string>()
@@ -36,12 +31,34 @@ export function baseName (name: string): string {
   return b
 }
 
+/** What says no more than which copy it is, inside a bracket: "(HD Backup Feed)", "(Low FPS)" */
+const FILLER = /\b(\d{3,4}p|fps|vip|feed|stream|server|source|version|link|quality|low|high|only|multi|audio|new|test|bit|bitrate|rate|bk|m3u8|hls|h|d|s|a|b)\b/g
+/**
+ * A bracket loses its quality words, and goes when nothing else is in it. One that says more stays with that:
+ * "FOX (WNYW HD)" and "FOX (KTTV HD)" are two channels.
+ */
+function bracket (all: string, inside: string) {
+  // ("(720)": in brackets a bare number is the picture's)
+  if (/^\s*(?:2160|1440|1080|720|576|540|480)\s*$/.test(inside)) return ' '
+  // (a letter by itself says which feed it comes from; E, W, C, P and M are where in America it is for)
+  if (/^\s*(?:[habds]|\d)\s*$/.test(inside)) return ' '
+  if (!/\b(?:hd|fhd|uhd|sd|4k|backup|bkp|bk|alt|hevc|[hx]\.?26[45]|\d{3,4}p|fps|raw|vip|multi|low ?bit(?:rate)?|m3u8|hls)\b/
+    .test(inside)) return all
+  const rest = inside.replace(QUALITY_WORDS, ' ').replace(FILLER, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  // (a number that is left counts the copies: "(Backup 2)")
+  return /\p{L}/u.test(rest) ? ` (${rest}) ` : ' '
+}
+
 function computeBase (name: string): string {
-  return deSuper(name).toLowerCase()
-    .replace(/[([{]\s*(?:[^)\]}]*\b(?:hd|fhd|uhd|sd|4k|backup|bkp|alt|hevc|\d{3,4}p|fps)\b[^)\]}]*)\s*[)\]}]/gi, ' ')
+  return plainly(name)
+    .replace(/[([{]([^)\]}]*)[)\]}]/g, bracket) // (a number there, "(2)", counts the copies)
     .replace(QUALITY_WORDS, ' ')
-    .replace(/\s*\(\s*\d\s*\)\s*$/, ' ') // "(2)" duplicates
-    .replace(/[\s._\-–—:|]+$/g, '')
+    // The mark behind a country is written in any way: "uk: x", "uk - x" and "uk | x" are one. ("4K| X" has none left)
+    .replace(/^[\s:|-]+/, '')
+    .replace(/^([a-z]{2,3})\s*(?:[:|]|\s-\s)\s*/, '$1| ')
+    .replace(/[\s._\-:|*]+$/g, '')
+    .replace(LAST, '')
+    .replace(/[\s._\-:|*]+$/g, '')
     .replace(/\s+/g, ' ')
     // Providers space channel numbers both ways: "TSN 1", "TSN1", "TSN-1" are one channel
     .replace(/(\p{L})[\s._\-–—]+(\d{1,2})(?!\d)/gu, '$1$2')
@@ -50,19 +67,19 @@ function computeBase (name: string): string {
 
 /** Quality label and rank: UHD 4 · FHD 3 · HD 2 · (unknown) 2 · SD 1; backups rank just below their level. */
 export function qualityOf (name: string): { label: string, rank: number, backup: boolean } {
-  const s = deSuper(name).toLowerCase()
-  const backup = /\b(backup|bkp|alt(?:ernative)?)\b|\(\s*\d\s*\)\s*$/.test(s)
+  const s = plainly(name).replace(/[([]\s*(\d{3,4})\s*[)\]]/g, ' $1p ')
+  const backup = /\b(backup|bkp|alt(?:ernative)?)\b|\s(?:bk|b\/u)\s*$|[([]bk[)\]]|[([]\s*\d\s*[)\]]\s*$/.test(s)
   let label = '', rank = 2
-  if (/\b(8k|4k|uhd|ultra ?hd|2160p?)\b/.test(s)) {
+  if (/\b(8k|4k|uhd|4kuhd|ultra[ -]?hd|(?:3840|2160)p?(?:\d\d)?)\b/.test(s)) {
     label = '4K'
     rank = 4
-  } else if (/\b(fhd|full ?hd|1080[pi]?)\b/.test(s)) {
+  } else if (/\b(fhd|full[ -]?hd|qhd|1440p|1080(?:[pi](?:\d\d)?)?)\b/.test(s)) {
     label = 'FHD'
     rank = 3
-  } else if (/\b(hd|720p?)\b/.test(s)) {
+  } else if (/\b(hd|720[pi](?:\d\d)?)\b/.test(s)) {
     label = 'HD'
     rank = 2.5
-  } else if (/\b(sd|576[pi]?|480p?)\b/.test(s)) {
+  } else if (/\b(sd|lq|(?:576|540|480|360|240)[pi])\b/.test(s)) {
     label = 'SD'
     rank = 1
   }

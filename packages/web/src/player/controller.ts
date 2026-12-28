@@ -34,6 +34,7 @@ import { askAfter, Breaks, ENOUGH, filmFrom, programmeFrom } from './carryOn'
 import { archiveLoader } from './archiveLoader'
 import { refusedInWords } from './refused'
 import { keepPicture, forgetPicture } from './lastPicture'
+import { canResume, nextRecording } from '@broadcastr/core/lib/recordings'
 import { laterStart } from '@broadcastr/core/lib/catchup'
 import { STREAM_EPOCH, worthAsking } from '@broadcastr/core/together'
 import { errMsg, fmtDuration, fmtTime } from '@broadcastr/core/lib/util'
@@ -47,6 +48,7 @@ import { osd, fmtSkip } from './note'
 import { streamsOf } from './streams'
 import { sameChannel } from './trail'
 import { cueKey, parseVtt } from './vtt'
+import { keepSubDelay, moveLines, subDelayOf } from './subTiming'
 import { LiveCaptions } from './liveCaptions'
 
 /** Channel steps closer together than this are one run (ms) */
@@ -764,6 +766,7 @@ class PlayerController {
       t.label = sub.label
       if (sub.lang) t.srclang = sub.lang.slice(0, 2)
       // (a provider's film has its lines put on the track a stretch at a time: see feedSubs)
+      t.addEventListener('load', () => this.timeSubtitles())
       if (!sub.kept) t.src = base ? `${sub.url}?t=${Math.round(base * 1000) / 1000}` : sub.url
       t.default = i === want
       this.video.appendChild(t)
@@ -780,6 +783,27 @@ class PlayerController {
     const tracks = this.video.textTracks
     // (`hidden`: the track keeps its lines and says which are due; the app draws them itself, see Subtitles.tsx)
     for (let i = 0; i < tracks.length; i++) tracks[i].mode = i === want ? 'hidden' : 'disabled'
+    this.timeSubtitles()
+    void this.feedSubs()
+  }
+
+  /** Moves the lines that are here by what was set for this title. (Those on their way are when they are here.) */
+  private timeSubtitles () {
+    const { item } = get()
+    if (!item || get().subtitles[0]?.live) return
+    const delay = subDelayOf(itemId(item))
+    for (const el of Array.from(this.video.querySelectorAll('track'))) {
+      if (!el.src || el.readyState === HTMLTrackElement.LOADED) moveLines(el.track, delay)
+    }
+  }
+
+  /** Subtitles later than the file has them (s; less than nothing: earlier), for this title from now on */
+  setSubDelay (delay: number) {
+    const { item } = get()
+    if (!item) return
+    keepSubDelay(itemId(item), delay)
+    this.timeSubtitles()
+    this.subAsked = undefined
     void this.feedSubs()
   }
 
@@ -811,8 +835,11 @@ class PlayerController {
     const sub = s.subtitles[s.subtitle]
     if (!sub?.kept || !s.item) return
     const track = this.video.querySelectorAll('track')[s.subtitle]?.track
-    const at = this.currentSeconds()
-    if (!track || at === undefined) return
+    const place = this.currentSeconds()
+    if (!track || place === undefined) return
+    // (the lines that are due here are others when they were moved)
+    const delay = subDelayOf(itemId(s.item))
+    const at = Math.max(0, place - delay)
     // (from a little before: a line that began just now is on the screen still)
     // (to the tenth of a second, as it is asked for: the same line then has the same times whenever it comes)
     const from = Math.round(Math.max(0, at - SUBS_BEFORE) * 10) / 10
@@ -840,12 +867,15 @@ class PlayerController {
     } catch { /* asked for elsewhere since, or the server is away: the next time */ }
     mine.asking = undefined
     if (token !== this.token || get().subtitle !== s.subtitle) return
+    if (subDelayOf(itemId(s.item)) !== delay) return
+    moveLines(track, delay)
     // (they come with the film's own times: the picture's clock begins at `subBase` of those)
     for (const c of parseVtt(text, -this.subBase)) {
       const key = `${s.subtitle}|${cueKey(c)}`
       if (this.subFed.has(key)) continue
       this.subFed.add(key)
-      try { track.addCue(new VTTCue(c.start, c.end, c.text)) } catch { /* a line the browser won't take */ }
+      // (one the browser won't take is left out)
+      try { track.addCue(new VTTCue(c.start + delay, c.end + delay, c.text)) } catch { /* as it says */ }
     }
   }
 
@@ -2059,20 +2089,48 @@ class PlayerController {
     if (this.person({ what: 'episode', by: 1 })) return
     this.over = get().item
     this.saveProgress(true)
-    this.onEnded()
+    this.onEnded(true)
   }
 
-  private onEnded () {
+  /** The next episode is about to begin by itself: may it? (goesOn.ts) */
+  mayGoOn: (name: string) => Promise<boolean> = async () => true
+  /** What is playing, and how */
+  get now () { return get() }
+
+  /** `asked`: somebody said that this was the end, and so what comes next is wanted */
+  private onEnded (asked = false) {
     const s = get()
     if (this.whenOver() || this.led) return
     // TV layout: the picture in the corner goes when it is over, not stay there on its last frame
     const over = () => { if (isCouch() && get().mode === 'mini') this.stop() }
-    if (s.item?.kind !== 'episode') over()
-    else void this.episodeStep(1).then((found) => { if (!found) over() })
+    if (s.item?.kind === 'recording') {
+      void this.recordingAfter(s.item.recording, asked).then((found) => { if (!found) over() })
+    }
+    else if (s.item?.kind !== 'episode') over()
+    else void this.episodeStep(1, !asked).then((found) => { if (!found) over() })
   }
 
-  /** On to the next episode, or back to the one before. False: there is none. */
-  async episodeStep (dir: 1 | -1): Promise<boolean> {
+  /** On to the next recording of the same show that wasn't seen yet. False: there is none, or it isn't wanted. */
+  private async recordingAfter (recording: Recording, asked: boolean): Promise<boolean> {
+    const token = this.token
+    const all = await backend.recordings().catch(() => [])
+    if (token !== this.token) return true
+    const next = nextRecording(all, recording)
+    if (!next) return false
+    const name = [next.title, next.sub].filter(Boolean).join(' · ')
+    if (!asked && !await this.mayGoOn(name)) return token !== this.token
+    if (token !== this.token) return true
+    toast(`Up next: ${name}`)
+    const at = canResume(next.progress) ? next.progress.position : undefined
+    void this.play({ kind: 'recording', recording: next }, { here: true, at })
+    return true
+  }
+
+  /**
+   * On to the next episode, or back to the one before. False: there is none, or it isn't wanted (`byItself`: nobody
+   * asked for it, so that is looked into).
+   */
+  async episodeStep (dir: 1 | -1, byItself = false): Promise<boolean> {
     const { item } = get()
     if (item?.kind !== 'episode') return false
     if (this.person({ what: 'episode', by: dir })) return true
@@ -2084,6 +2142,8 @@ class PlayerController {
     const i = eps.findIndex((e) => e.id === episode.id)
     const next = i < 0 ? undefined : eps[i + dir]
     if (!next) return false
+    if (byItself && !await this.mayGoOn(`S${next.season}E${numberOf(next)} ${next.title}`)) return token !== this.token
+    if (token !== this.token) return true
     toast(`${dir > 0 ? 'Up next' : 'Back to'}: S${next.season}E${numberOf(next)} ${next.title}`)
     // (here: what ends on this device goes on here. Without it, a phone that was also the TV's remote sent its
     // next episode to the TV, which dropped what it was showing.)

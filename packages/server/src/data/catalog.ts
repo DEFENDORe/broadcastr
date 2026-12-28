@@ -396,7 +396,7 @@ export class Catalog {
   }
 
   /** Why something couldn't be read may have the provider's address in it, and only admins can do anything about it */
-  private tellAdmins (text: string) {
+  tellAdmins (text: string) {
     for (const u of this.app.auth.users()) if (u.role === 'admin') this.app.toast(text, 'error', u.id)
   }
 

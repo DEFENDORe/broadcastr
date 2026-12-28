@@ -4,7 +4,8 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -14,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), 'broadcastr-recorder-'))
 const out = join(dir, 'recorder.mjs')
 buildSync({
   stdin: {
-    contents: `export { Recorder, freeName, minutesAsked } from './record/recorder'; export { Db } from './db/sqlite'`,
+    contents: `export { Recorder, freeName, minutesAsked, missingFromAll } from './record/recorder'; export { Db } from './db/sqlite'; export { initFfmpeg } from './stream/ffmpeg'`,
     resolveDir: src,
     loader: 'ts',
   },
@@ -24,7 +25,7 @@ buildSync({
   outfile: out,
   logLevel: 'silent',
 })
-const { Recorder, freeName, minutesAsked, Db } = await import(pathToFileURL(out).href)
+const { Recorder, freeName, minutesAsked, missingFromAll, initFfmpeg, Db } = await import(pathToFileURL(out).href)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const DAY = 86400_000
@@ -132,4 +133,52 @@ test('the minutes somebody asks a recording to be are a sensible number, or it i
   for (const no of [-5, 0.2, 24 * 60 + 1, 1e9, Infinity, 'soon', {}, [1, 2]]) {
     assert.throws(() => minutesAsked(no), (e) => e.status === 400 && /between 1 minute and 24 hours/.test(e.message), String(no))
   }
+})
+
+test('a programme in parts lacks what none of them has', () => {
+  const start = Date.UTC(2026, 0, 2, 20), at = (min) => start + min * 60_000
+  const part = (from, to, minutes = to - from) => ({
+    programmeStart: start, programmeStop: at(60), started: at(from), ended: at(to), duration: minutes * 60,
+  })
+  assert.equal(missingFromAll([part(-2, 30), part(30.5, 62)]), undefined, 'half a minute is not worth a word')
+  assert.equal(missingFromAll([part(-2, 30), part(40, 62)]), 600)
+  assert.equal(missingFromAll([part(-2, 30, 27), part(30, 62)]), 300, 'with a gap in it')
+  assert.equal(missingFromAll([part(0, 30)]), 1800)
+  assert.equal(missingFromAll([]), undefined)
+})
+
+const skip = spawnSync('ffmpeg', ['-version']).status !== 0 && 'needs ffmpeg'
+test('the time a channel was away is no part of its recording', { skip }, async () => {
+  initFfmpeg({})
+  // Two stretches of a channel, a minute of which is missing between them by its own clock
+  const [one, two] = [0, 64].map((from) => {
+    const file = join(dir, `part${from}.ts`)
+    const r = spawnSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=r=48000', '-t', '4',
+      '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac',
+      '-output_ts_offset', String(from), '-f', 'mpegts', file,
+    ], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return readFileSync(file)
+  })
+  const left = [one, two]
+  const open = async () => {
+    const data = left.shift()
+    return {
+      recordings: new Set(), startTime: Date.now(), closed: false, error: 'It stopped.',
+      offsetAt: () => 0, keyframeBefore: (x) => x, liveOffset: () => 0, removeViewer () {},
+      async * readFrom (_, signal) {
+        if (data) yield data
+        if (left.length) { this.closed = true; return }
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      },
+    }
+  }
+  const own = new Recorder(app, { open })
+  const rec = await own.start(channel, { title: 'Broken', until: Date.now() + 60_000 })
+  await sleep(3500)
+  own.stop(rec.id, true)
+  const done = await saved(rec.id)
+  assert.equal(done.status, 'done')
+  assert.ok(done.duration > 7 && done.duration < 9.5, `${done.duration} s of the 8 that came`)
 })

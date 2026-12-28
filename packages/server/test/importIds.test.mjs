@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,7 +18,7 @@ buildSync({
   stdin: {
     contents: `export { Db } from './db/sqlite'
       export { importM3u } from './import/m3u'
-      export { importXtream } from './import/xtream'`,
+      export { importXtream, loadXtreamEpisodes } from './import/xtream'`,
     resolveDir: src,
   },
   bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'lib.mjs'), banner: { js }, logLevel: 'silent',
@@ -27,7 +27,7 @@ buildSync({
   entryPoints: [join(src, 'import/worker.ts')],
   bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'worker.mjs'), banner: { js }, logLevel: 'silent',
 })
-const { Db, importM3u, importXtream } = await import(pathToFileURL(join(dir, 'lib.mjs')).href)
+const { Db, importM3u, importXtream, loadXtreamEpisodes } = await import(pathToFileURL(join(dir, 'lib.mjs')).href)
 
 const LONG = 6000
 /** How the provider answers: `cut` breaks off after this much of the list, `stall` sends no more after it */
@@ -189,4 +189,116 @@ test('while a provider is read again, its groups stay in the list with what they
   assert.deepEqual(counts(), Array(29).fill(400))
   provider.closeAllConnections()
   provider.close()
+})
+
+/** Reads these lines as a playlist, again and again: [group, title, address] */
+function playlistOf (name) {
+  const db = new Db(join(dir, name + '.db'))
+  dbs.push(db)
+  const file = join(dir, name + '.m3u')
+  return {
+    db,
+    async read (lines) {
+      writeFileSync(file, '#EXTM3U\n' + lines.map(([g, t, u]) => `#EXTINF:-1 group-title="${g}",${t}\n${u}\n`).join(''))
+      await importM3u(db, { id: 's', type: 'm3u', name: 'S', enabled: true }, quiet, file)
+      const shows = db.all('SELECT id, name, grp FROM series ORDER BY rowid')
+      const episodes = db.all('SELECT id, series_key, url FROM episodes ORDER BY rowid')
+      for (const e of episodes) assert.ok(shows.some((s) => s.id === e.series_key), 'an episode of no show')
+      const of = (g, n) => shows.find((s) => s.grp === g && s.name === n)?.id
+      return { shows, episodes, of, ids: (show) => episodes.filter((e) => e.series_key === show).map((e) => e.id) }
+    },
+  }
+}
+const eps = (group, show, from, to, { login = 'old', dir: at = show } = {}) => Array.from({ length: to - from + 1 }, (_, i) =>
+  [group, `${show} S01E0${from + i}`, `http://tv.example/series/me/${login}/${at.length}${from + i}.mkv`])
+
+test('a show whose group or name is another keeps its id and its episodes\u2019, however often it is read', async () => {
+  const { db, read } = playlistOf('renamed')
+  const was = await read([...eps('Shows', 'Alpha', 1, 4), ...eps('Shows', 'Bravos', 1, 3), ...eps('Kids', 'Dog', 1, 2)])
+  const [alpha, bravos, dog] = [was.of('Shows', 'Alpha'), was.of('Shows', 'Bravos'), was.of('Kids', 'Dog')]
+  const same = (now, group = 'EN | Shows', name = 'Alpha') => {
+    assert.deepEqual([now.of(group, name), now.of(group, 'Bravos'), now.of('Kids', 'Dog')], [alpha, bravos, dog])
+    for (const id of [alpha, bravos, dog]) assert.deepEqual(now.ids(id).slice(0, was.ids(id).length), was.ids(id))
+    assert.equal(now.shows.length, 3)
+  }
+  // The group has another name, and there is a new episode
+  const list = [...eps('EN | Shows', 'Alpha', 1, 5), ...eps('EN | Shows', 'Bravos', 1, 3), ...eps('Kids', 'Dog', 1, 2)]
+  same(await read(list))
+  assert.deepEqual(db.all("SELECT name, count FROM groups WHERE kind = 'series' ORDER BY name").map((g) => [g.name, g.count]),
+    [['EN | Shows', 2], ['Kids', 1]])
+  // …read again as it is, with a new password, and with both at once
+  same(await read(list))
+  const later = (group, login) => [
+    ...eps(group, 'Alpha', 1, 5, { login }), ...eps(group, 'Bravos', 1, 3, { login }), ...eps('Kids', 'Dog', 1, 2, { login }),
+  ]
+  same(await read(later('EN | Shows', 'new')))
+  same(await read(later('Series', 'newer')), 'Series')
+  same(await read(later('Series', 'newer')), 'Series')
+  // The show itself is called something else
+  same(await read(later('Series', 'newer').map(([g, t, u]) => [g, t.replace('Alpha', 'Alpha (US)'), u])), 'Series', 'Alpha (US)')
+  // …and all is as it was in the beginning
+  same(await read(later('Shows', 'newer')), 'Shows')
+})
+
+test('a show gives its id to no other: a new one in its old group is new, and in doubt nothing is carried', async () => {
+  const { read } = playlistOf('doubt')
+  const was = await read([...eps('A', 'Alpha', 1, 4), ...eps('A', 'Bravos', 1, 4)])
+  const [alpha, bravos] = [was.of('A', 'Alpha'), was.of('A', 'Bravos')]
+  // Alpha moved to B, and A has another Alpha now
+  const list = [...eps('B', 'Alpha', 1, 4), ...eps('A', 'Bravos', 1, 4)]
+  assert.equal((await read(list)).of('B', 'Alpha'), alpha)
+  const two = [...eps('A', 'Alpha', 1, 4, { dir: 'something else' }), ...list]
+  let now = await read(two)
+  const other = now.of('A', 'Alpha')
+  assert.deepEqual([now.of('B', 'Alpha'), now.of('A', 'Bravos'), now.shows.length], [alpha, bravos, 3])
+  assert.notEqual(other, alpha)
+  assert.deepEqual([now.ids(alpha).length, now.ids(other).length], [4, 4])
+  now = await read(two)
+  assert.deepEqual([now.of('B', 'Alpha'), now.of('A', 'Alpha')], [alpha, other])
+  // Other episodes: another show, and one in place of two is neither of them
+  now = await read([...eps('C', 'Delta', 1, 4, { dir: 'nothing like it' })])
+  assert.deepEqual([now.shows.length, [alpha, bravos, other].includes(now.shows[0].id)], [1, false])
+  const pair = playlistOf('pair')
+  const before = await pair.read([...eps('A', 'Alpha', 1, 2), ...eps('A', 'Bravos', 1, 2)])
+  const mixed = [...eps('A', 'Alpha', 1, 2), ...eps('A', 'Bravos', 1, 2)].map(([, t, u], i) => ['A', `Both S01E0${i + 1}`, u])
+  const after = await pair.read(mixed)
+  assert.ok(!before.shows.some((s) => s.id === after.shows[0].id))
+  assert.equal(after.episodes.length, 4)
+})
+
+test('what an Xtream provider says of years and seasons, however it writes them', async () => {
+  let episodes
+  const films = [['2019-05-01', 'A'], ['01/05/2019', 'B'], [2019, 'C'], ['May 2019', 'D'], ['0000-00-00', 'E (2019)'], ['N/A', 'F']]
+  const provider = createServer((req, res) => {
+    const what = new URL(req.url, 'http://x').searchParams.get('action')
+    res.end(JSON.stringify(!what ? { user_info: { auth: 1 } } : what === 'get_series_info' ? { episodes }
+      : what === 'get_vod_streams' ? films.map(([year, name], i) => ({ stream_id: i + 1, name, year }))
+        : what === 'get_series' ? films.map(([releaseDate, name], i) => ({ series_id: i + 1, name, releaseDate })) : []))
+  }).listen(0, '127.0.0.1')
+  await new Promise((r) => provider.once('listening', r))
+  const db = new Db(join(dir, 'odd.db'))
+  dbs.push(db)
+  const source = {
+    id: 'x', type: 'xtream', name: 'X', server: 'http://127.0.0.1:' + provider.address().port, username: 'u', password: 'p',
+  }
+  try {
+    await importXtream(db, source, quiet)
+    for (const table of ['movies', 'series']) {
+      assert.deepEqual(db.all(`SELECT year FROM ${table} ORDER BY name`).map((r) => r.year),
+        ['2019', '2019', '2019', '2019', '2019', null], table)
+    }
+    const seasons = async (lists) => {
+      let id = 0
+      episodes = lists.map((l) => l.map((season) => ({ id: ++id, episode_num: id, title: 'T' + id, season })))
+      const all = await loadXtreamEpisodes(db, source, { id: 'x:s:1', sourceId: 'x', name: 'A', seriesId: 1 })
+      return all.sort((a, b) => a.episode - b.episode).map((e) => e.season)
+    }
+    assert.deepEqual(await seasons([[0], [1, 1], [2]]), [0, 1, 1, 2], 'the first list is the specials')
+    assert.deepEqual(await seasons([[1, 1], [2]]), [1, 1, 2])
+    assert.deepEqual(await seasons([[0], [0]]), [1, 2], 'all say 0, which says nothing')
+    assert.deepEqual(await seasons([[0], ['1']]), [0, 1])
+  } finally {
+    provider.closeAllConnections()
+    provider.close()
+  }
 })

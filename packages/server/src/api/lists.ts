@@ -6,6 +6,7 @@ import type { App } from '../app'
 import type { Ctx } from '../http/router'
 import type { Outputs, OutputServices } from './outputs'
 import { attr, oneLine, open, xmlEsc, xmltvTime } from './format'
+import type { Kind } from '@broadcastr/core/lib/genre'
 import { breathe, longAnswer, onlyHead } from './longAnswer'
 
 const M3U = ['audio/x-mpegurl; charset=utf-8', { 'content-disposition': 'inline; filename="broadcastr.m3u"' }] as const
@@ -13,6 +14,27 @@ const M3U = ['audio/x-mpegurl; charset=utf-8', { 'content-disposition': 'inline;
 const LINES = 2000
 /** Channels whose programmes are read at once: some ten thousand programmes, where they are short */
 const CHANNELS = 20
+
+/** What other apps call the kinds of programme there are: recording rules, colours and "is it sport" go by these */
+const PLAIN: Record<Kind, string> = {
+  sports: 'Sports', movie: 'Movie', news: 'News', kids: 'Kids', series: 'Series', docs: 'Documentary', music: 'Music',
+}
+/** Its own category, and a plain one with it: many a guide's own is one no other app knows ("Ligue 1", "Krimi") */
+function categories (p: Programme) {
+  const plain = PLAIN[p.genre as Kind] as string | undefined
+  const all = plain && plain.toLowerCase() !== p.cat?.trim().toLowerCase() ? [p.cat, plain] : [p.cat]
+  return all.filter(Boolean).map((c) => `<category>${xmlEsc(c!)}</category>`).join('')
+}
+
+/** "S2E5" both ways: as it is read, and counted from 0 (xmltv_ns), which is the only one Jellyfin looks at */
+function episodeNums (ep: string | undefined) {
+  if (!ep) return ''
+  const m = /^(?:S(\d+))?E(\d+)$/.exec(ep)
+  // (specials are season 0, and there is no number for that)
+  const ns = m && Number(m[2]) > 0 ? `${Number(m[1]) > 0 ? Number(m[1]) - 1 : ''}.${Number(m[2]) - 1}.` : ''
+  return (ns && m?.[1] !== '0' ? `<episode-num system="xmltv_ns">${ns}</episode-num>` : '')
+    + `<episode-num system="onscreen">${xmlEsc(ep)}</episode-num>`
+}
 
 export class Lists {
   constructor (private app: App, private s: OutputServices, private out: Outputs) {}
@@ -63,7 +85,7 @@ export class Lists {
         if (answer.gone) return
         out.push(
           `#EXTINF:-1 tvg-name="${attr(m.name)}" tvg-logo="${attr(m.poster)}" group-title="${attr('Movies: ' + m.group)}",${oneLine(m.name)}`,
-          `${base}/movie/${u}/${pw}/${this.out.num(m.id)}.${m.ext || 'mp4'}`
+          `${base}/movie/${u}/${pw}/${this.out.num(m.id)}.${/^[a-z0-9]{1,5}$/i.test(m.ext ?? '') ? m.ext : 'mp4'}`
         )
       }
     }
@@ -98,7 +120,7 @@ export class Lists {
       for (const c of batch) {
         const list: Programme[] = c.epgKey ? progs[c.epgKey] ?? [] : []
         for (const p of list) {
-          chunk += `  <programme start="${xmltvTime(p.start)}" stop="${xmltvTime(p.stop)}" channel="${xmlEsc(chId(c))}"><title>${xmlEsc(p.title)}</title>${p.sub ? `<sub-title>${xmlEsc(p.sub)}</sub-title>` : ''}${p.desc ? `<desc>${xmlEsc(p.desc)}</desc>` : ''}${p.cat ? `<category>${xmlEsc(p.cat)}</category>` : ''}${p.ep ? `<episode-num system="onscreen">${xmlEsc(p.ep)}</episode-num>` : ''}${p.icon ? `<icon src="${xmlEsc(p.icon)}"/>` : ''}${p.isNew ? '<new/>' : ''}</programme>\n`
+          chunk += `  <programme start="${xmltvTime(p.start)}" stop="${xmltvTime(p.stop)}" channel="${xmlEsc(chId(c))}"><title>${xmlEsc(p.title)}</title>${p.sub ? `<sub-title>${xmlEsc(p.sub)}</sub-title>` : ''}${p.desc ? `<desc>${xmlEsc(p.desc)}</desc>` : ''}${categories(p)}${p.icon ? `<icon src="${xmlEsc(p.icon)}"/>` : ''}${episodeNums(p.ep)}${p.repeat ? '<previously-shown/>' : ''}${p.isNew ? '<new/>' : ''}</programme>\n`
         }
       }
       await answer.write(chunk)

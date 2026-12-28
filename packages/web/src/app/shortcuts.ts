@@ -1,12 +1,13 @@
 // The keyboard's shortcuts, and a controller's button for the video.
 
 import { isTv, playerStore } from '../player/state'
+import { speedStep } from '../player/speed'
 import { closeVideo, leaveFull, player } from '../player/controller'
 import { feedback } from '../input/feedback'
 import { isCouch, toggleCouch } from '../input/couch'
 import { usingKeyboard } from '../input/mode'
 import { enterPage } from '../input/spatial'
-import { fullPlayerOnTop, toggleBrowserFullscreen } from '../player/fullscreen'
+import { dialogOnTop, fullPlayerOnTop, toggleBrowserFullscreen } from '../player/fullscreen'
 import { firstPress } from '../player/mediaKeys'
 import { pipSupported, togglePip } from '../player/pip'
 import { toLastChannel } from '../player/lastChannel'
@@ -97,6 +98,8 @@ export function installShortcuts () {
       : box === 'checkbox' || box === 'radio' ? /^(Arrow| $|Enter$)/.test(e.key)
       : !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
     if (its && !/^(Media|Channel)/.test(e.key)) return
+    // (with a dialog open and nothing in it in hand, M muted what played behind it and R began a recording)
+    if (!/^(Media|Channel)/.test(e.key) && dialogOnTop()) return
     // The TV layout, and back (not while a film fills the screen: there the layout makes no difference)
     if ((e.key === 't' || e.key === 'T') && !e.repeat && !inFull && toggleCouch()) {
       if (isCouch()) { usingKeyboard(); enterPage() }
@@ -155,6 +158,8 @@ export function installShortcuts () {
           handled = false
         }
         break
+      case '>': speedStep(1); break
+      case '<': speedStep(-1); break
       case '+': case '=': player.volumeStep(1); break
       case '-': case '_': player.volumeStep(-1); break
       case 'PageUp': if (full && !inList) player.channelStep(-1, e.repeat); else handled = false; break

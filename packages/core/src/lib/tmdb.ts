@@ -11,8 +11,8 @@ export const tmdbImg = (base = 'https://image.tmdb.org/t/p'): ImgFn => (path, si
 /** "|EN| The Batman (2022) 4K" → { title: "The Batman", year: "2022" } */
 export function cleanTitle (name: string): { title: string, year?: string } {
   let t = displayTitle(name) // tags, quality and trailing actor names removed
-    .replace(/^\s*(\|[^|]{1,8}\|\s*|\[[^\]]{1,8}\]\s*|[A-Z]{2,4}\s*[-:|]\s+|[A-Z]{2,3}\s*\|\s*)+/, '')
-    .replace(/\[[^\]]*\]/g, ' ')
+    // (between bars it is a tag whatever it says; before a dash or a colon only a known one is: leadTag.ts)
+    .replace(/^\s*(\|[^|]{1,8}\|\s*|[A-Z]{2,4}\s*\|\s*)+/, '')
   const found = t.match(/[([]\s*((?:19|20)\d{2})\s*[)\]]|\s-\s*((?:19|20)\d{2})\s*$|\s((?:19|20)\d{2})\s*$/)
   const ym = found && (found[1] || isPlainYear(found[2] ?? found[3])) ? found : null
   const year = ym?.[1] ?? ym?.[2] ?? ym?.[3]
@@ -32,7 +32,11 @@ export function cleanTitle (name: string): { title: string, year?: string } {
 export function titleQueries (name: string): { queries: string[], year?: string } {
   const { title, year } = cleanTitle(name)
   const out: string[] = []
-  const add = (t: string) => { t = t.replace(/\s+/g, ' ').trim(); if (t.length > 1 && !out.includes(t)) out.push(t) }
+  // (one letter is only asked for when it is all there is of a title: "9", "X", "M")
+  const add = (t: string) => {
+    t = t.replace(/\s+/g, ' ').trim()
+    if ((t.length > 1 || (t && t === title)) && !out.includes(t)) out.push(t)
+  }
   add(title)
   const noCountry = title.replace(
     /\s*[([]\s*(US|UK|AU|CA|NZ|IE|FR|DE|IT|ES|NL|BE|SE|NO|DK|FI|PL|PT|BR|MX|IN|JP|KR)\s*[)\]]\s*/gi,

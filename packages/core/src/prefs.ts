@@ -43,6 +43,8 @@ export interface UserPrefs {
   streamQuality: 'original' | '1080p' | '720p' | '480p'
   /** Intros and recaps: a button to skip them, skipped by themselves, or left alone */
   skipIntros: 'button' | 'auto' | 'off'
+  /** An episode is over: the next one, asking now and then whether anybody is still there, asking always, or nothing */
+  afterEpisode: 'next' | 'check' | 'ask' | 'stop'
   /** Preferred language for picking between copies ("en", "fr" …); '' = the browser's */
   lang: string
   /** The sound track movies and episodes start with ('': the file's first) */
@@ -82,6 +84,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   homeCountry: 'auto',
   streamQuality: 'original',
   skipIntros: 'button',
+  afterEpisode: 'next',
   lang: '',
   audioLang: '',
   subtitles: 'off',
@@ -129,6 +132,7 @@ const CHECKS: { [K in keyof UserPrefs]: Check<UserPrefs[K]> } = {
   homeCountry: code,
   streamQuality: oneOf('original', '1080p', '720p', '480p'),
   skipIntros: oneOf('button', 'auto', 'off'),
+  afterEpisode: oneOf('next', 'check', 'ask', 'stop'),
   lang: code,
   audioLang: code,
   subtitles: oneOf('off', 'foreign', 'on'),

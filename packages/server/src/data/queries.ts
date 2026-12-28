@@ -80,6 +80,47 @@ const listedIn = (key: string) => {
   return JSON.stringify(parts)
 }
 
+/** How long a step of `paced` may be (ms) */
+const STEP = 8
+
+/** Does something that says where it may be interrupted, and lets everything else that waits go first now and then */
+export async function paced<T> (steps: Generator<unknown, T>): Promise<T> {
+  for (let until = performance.now() + STEP; ;) {
+    const step = steps.next()
+    if (step.done) return step.value
+    if (performance.now() < until) continue
+    await new Promise((r) => setImmediate(r))
+    until = performance.now() + STEP
+  }
+}
+/** The same in one go */
+export function atOnce<T> (steps: Generator<unknown, T>): T {
+  for (;;) { const step = steps.next(); if (step.done) return step.value }
+}
+/** By name, as `sort` would: sorted some at a time and then joined, as a hundred thousand names take a second */
+function * sortedByName<T extends { name: string }> (list: T[]): Generator<undefined, T[]> {
+  let runs: T[][] = []
+  for (let i = 0; i < list.length; i += 1000) {
+    runs.push(list.slice(i, i + 1000).sort((a, b) => collator.compare(a.name, b.name)))
+    yield
+  }
+  while (runs.length > 1) {
+    const next: T[][] = []
+    for (let r = 0; r < runs.length; r += 2) {
+      const [a, b] = [runs[r], runs[r + 1]]
+      if (!b) { next.push(a); continue }
+      const out: T[] = []
+      for (let i = 0, k = 0; i < a.length || k < b.length;) {
+        out.push(k >= b.length || (i < a.length && collator.compare(a[i].name, b[k].name) <= 0) ? a[i++] : b[k++])
+        if (out.length % 1000 === 0) yield
+      }
+      next.push(out)
+    }
+    runs = next
+  }
+  return runs[0] ?? []
+}
+
 export class Queries {
   private lists = new ListCache(400_000, listedIn)
 
@@ -98,7 +139,10 @@ export class Queries {
     /** Which guide channels have anything to say, as far as that was asked */
     says: Map<string, boolean>
     v: string
+    epg: string
     until: number
+    /** Every channel's guide, looked up a little at a time (guidesFirst) */
+    all?: Promise<void>
     list: { id: string, country?: string, byName: Map<string, string>, ids: Set<string> }[]
     events: Set<string>
     found: Map<string, string | undefined>
@@ -124,7 +168,11 @@ export class Queries {
     const events = new Set(this.db.all<{ k: string }>(
       "SELECT DISTINCT epg_key k FROM programmes WHERE epg_key >= 'event|' AND epg_key < 'event}'"
     ).map((r) => r.k))
-    this.guides = { v, until: now + HOUR, list, events, found: new Map(), says: new Map() }
+    const epg = this.app.v('epg')
+    const before = this.guides?.epg === epg && now < this.guides.until ? this.guides : undefined
+    this.guides = {
+      v, epg, until: before?.until ?? now + HOUR, list, events, found: new Map(), says: before?.says ?? new Map(),
+    }
     return this.guides
   }
 
@@ -153,7 +201,7 @@ export class Queries {
       if (is === undefined) says.set(key, is = this.hasProgrammes(key))
       return is
     }
-    const names = channelNames(c.name)
+    const names = c.tvgName ? [...channelNames(c.name), ...channelNames(c.tvgName)] : channelNames(c.name)
     const suits = list.map((g) => guideSuits(g.country, c))
     let empty: string | undefined
     for (const loose of [false, true]) {
@@ -169,6 +217,28 @@ export class Queries {
       }
     }
     return empty
+  }
+
+  /** The guide of every channel, a little at a time: awaited before a list needs all of them at once */
+  guidesFirst (): Promise<void> {
+    const g = this.guideMaps()
+    return g.all ??= paced(this.lookUpGuides(g)).catch((e) => { g.all = undefined; throw e })
+  }
+  private * lookUpGuides (g: NonNullable<Queries['guides']>): Generator<undefined, void> {
+    let last = 0
+    const st = this.db.stmt(`SELECT rowid AS at, ${CHANNEL_COLS} FROM channels WHERE rowid > ? ORDER BY rowid LIMIT 500`)
+    // (a newer import: whoever waits for that asks again)
+    while (this.guides === g) {
+      const rows = st.all(last) as Record<string, unknown>[]
+      yield
+      for (const r of rows) {
+        if (this.guides !== g || this.guideMaps() !== g) return
+        if (!g.found.has(r.id as string)) g.found.set(r.id as string, this.findGuide(toChannel(r)))
+        yield
+      }
+      if (rows.length < 500) return
+      last = Number(rows[rows.length - 1].at)
+    }
   }
 
   private pinsCache: { v: string, map: Map<string, string> } | null = null
@@ -225,6 +295,19 @@ export class Queries {
     })
   }
 
+  /** The same for channels only just read, which nobody else has: set, not copied */
+  private giveGuide (channels: Channel[]): Channel[] {
+    const { found } = this.guideMaps()
+    const pins = this.pins()
+    for (const c of channels) {
+      const pinned = pins.get(c.id)
+      if (pinned === undefined && !found.has(c.id)) found.set(c.id, this.findGuide(c))
+      const key = pinned !== undefined ? (pinned || undefined) : found.get(c.id)
+      if (key) c.epgKey = key; else delete c.epgKey
+    }
+    return channels
+  }
+
   allGuideChannels () {
     const out: { key: string, name: string, source: string }[] = []
     for (const src of this.catalog.epgs().filter((e) => e.enabled)) {
@@ -263,7 +346,8 @@ export class Queries {
       viewer.kids,
       this.catalog.enabledIds(),
     ])
-    return this.lists.get(key, () => {
+    return this.lists.get(key, async () => {
+      await this.guidesFirst()
       const on = new Set(this.catalog.enabledIds())
       let list: Channel[] = []
       for (const r of this.db.stmt(
@@ -279,8 +363,8 @@ export class Queries {
       const shifts = this.shifts?.all()
       const names = on.size > 1 ? this.sourceNames() : undefined
       const rows: ChannelWithVariants[] = p.combineVariants
-        ? mergeVariants(this.withGuide(list), p.qualityPref, first, this.joins.key)
-        : this.withGuide(list)
+        ? mergeVariants(this.giveGuide(list), p.qualityPref, first, this.joins.key)
+        : this.giveGuide(list)
       // Where a version that was taken out came from: the channel that still has the others of its name
       const homes = new Map<string, ChannelWithVariants>()
       if (this.joins.any) {
@@ -444,8 +528,9 @@ export class Queries {
     const v = this.app.v('matches', 'art')
     if (this.genreIds?.v !== v) {
       const map = new Map<number, string[]>()
+      // (in an order of their own: as they were stored, a title went to the end of its row once its page was opened)
       for (const r of this.db.stmt(
-        "SELECT a.id id, j.value genre FROM art a, json_each(a.data, '$.genres') j WHERE json_extract(a.data, '$.manual') IS NOT 'none'"
+        "SELECT a.id id, j.value genre FROM art a, json_each(a.data, '$.genres') j WHERE json_extract(a.data, '$.manual') IS NOT 'none' ORDER BY a.id"
       ).iterate() as Iterable<{ id: string, genre: number }>) {
         const l = map.get(r.genre); if (l) l.push(r.id); else map.set(r.genre, [r.id])
       }
@@ -885,8 +970,10 @@ export class Queries {
   channelsFor (viewer: Viewer, groupKey: string, sort: 'provider' | 'name' = 'provider'): Promise<Channel[]> {
     const key = this.channelsKey(viewer, groupKey, sort)
     if (!key) return Promise.resolve(this.parental.markChannels(this.buildChannels(viewer, groupKey, sort)))
-    return this.lists.get(key, () =>
-      this.buildChannels(viewer, groupKey, sort)).then((l) => this.parental.markChannels(l))
+    return this.lists.get(key, async () => {
+      await this.guidesFirst()
+      return paced(this.makeChannels(viewer, groupKey, sort))
+    }).then((l) => this.parental.markChannels(l))
   }
 
   /**
@@ -905,7 +992,7 @@ export class Queries {
       'ch',
       groupKey,
       sort,
-      this.app.v('channels', 'chanPrefs', 'epg', 'pins', 'sources'),
+      this.app.v('channels', 'chanPrefs', 'epg', 'pins'),
       p.showHidden,
       p.combineVariants,
       p.qualityPref,
@@ -965,6 +1052,13 @@ export class Queries {
   }
 
   private buildChannels (viewer: Viewer, groupKey: string, sort: 'provider' | 'name'): Channel[] {
+    return atOnce(this.makeChannels(viewer, groupKey, sort))
+  }
+
+  /** (in steps, for the lists of everything: see `paced`) */
+  private * makeChannels (
+    viewer: Viewer, groupKey: string, sort: 'provider' | 'name'
+  ): Generator<undefined, Channel[]> {
     const ids = new Set(this.catalog.enabledIds())
     const p = viewer.prefs
     let list: Channel[]
@@ -986,12 +1080,11 @@ export class Queries {
     } else if (groupKey.startsWith(MY_GROUP)) {
       list = this.channelsByIds(this.myItems(groupKey)).filter((c) => ids.has(c.sourceId))
     } else if (groupKey === 'all') {
-      list = []
-      for (const r of this.db.stmt(
-        `SELECT ${CHANNEL_COLS} FROM channels`
-      ).iterate() as Iterable<Record<string, unknown>>) {
-        if (ids.has(r.source_id as string)) list.push(toChannel(r))
-      }
+      const all: Channel[] = []
+      yield * this.rowsOf('channels', CHANNEL_COLS, (r) => {
+        if (ids.has(r.source_id as string)) all.push(toChannel(r))
+      })
+      list = all
       if (p.hideAdult || viewer.kids) list = list.filter((c) => !ADULT.test(c.group))
       list = this.shownGroups('live', list)
     } else if (this.allOf(groupKey)) {
@@ -1027,6 +1120,7 @@ export class Queries {
       if (groupKey === 'all' || this.allOf(groupKey)) list = this.lineupOrder(list)
       list = this.inOrder(groupKey, list, viewer.id)
     }
+    yield
     if (p.combineVariants && this.joins.any) {
       // What was joined by hand may be listed elsewhere (another group, another provider): it is of the row all
       // the same, so the row has every version wherever one of them is listed
@@ -1034,8 +1128,10 @@ export class Queries {
         ids.has(c.sourceId) && (p.showHidden || !hidden.has(c.id))
           && !((p.hideAdult || viewer.kids) && ADULT.test(c.group)))]
     }
-    let out = this.withGuide(list)
+    let out = this.giveGuide(list)
+    yield
     if (p.combineVariants) out = mergeVariants(out, p.qualityPref, this.firstSet(), this.joins.key)
+    yield
     if (p.hideNoGuide) out = out.filter((c) => c.epgKey)
     return this.offerArchive(out)
   }
@@ -1071,9 +1167,14 @@ export class Queries {
     sort: 'provider' | 'name' | 'added' = 'provider'
   ): Promise<(Movie | Series)[]> {
     const key = this.vodKey(viewer, kind, groupKey, sort)
-    if (!key) return Promise.resolve(this.parental.markVod(kind, this.buildVod(viewer, kind, groupKey, sort)))
-    return this.lists.get(key, () =>
-      this.buildVod(viewer, kind, groupKey, sort)).then((l) => this.parental.markVod(kind, l))
+    if (!key) {
+      return (async () => {
+        if (isPicks(groupKey)) await this.titlesFirst?.()
+        return this.parental.markVod(kind, this.buildVod(viewer, kind, groupKey, sort))
+      })()
+    }
+    return this.lists.get(key, () => paced(this.makeVod(viewer, kind, groupKey, sort)))
+      .then((l) => this.parental.markVod(kind, l))
   }
 
   /** What a list of titles is kept under, as `channelsKey`. None for a profile's own lists and what is new to it. */
@@ -1090,7 +1191,7 @@ export class Queries {
       kind,
       groupKey,
       sort,
-      this.app.v(kind === 'movie' ? 'movies' : 'series', 'sources', 'matches', ...(viewer.kids ? ['art'] : [])),
+      this.app.v(kind === 'movie' ? 'movies' : 'series', 'matches', ...(viewer.kids ? ['art'] : [])),
       p.combineVariants,
       p.qualityPref,
       p.lang,
@@ -1119,14 +1220,20 @@ export class Queries {
     return this.parental.markVod(kind, this.buildVod(viewer, kind, 'ids', 'provider', ids))
   }
 
-  private buildVod (
+  /** What finds titles by their names, made ready a little at a time (set by the server: Meta.titlesFirst) */
+  titlesFirst?: () => Promise<void>
+
+  private buildVod (...of: Parameters<Queries['makeVod']>): (Movie | Series)[] { return atOnce(this.makeVod(...of)) }
+
+  /** (in steps, for the lists of everything: see `paced`) */
+  private * makeVod (
     viewer: Viewer,
     kind: 'movie' | 'series',
     groupKey: string,
     sort: 'provider' | 'name' | 'added',
     /** Not a group: these titles */
     given?: string[]
-  ): (Movie | Series)[] {
+  ): Generator<undefined, (Movie | Series)[]> {
     const table = kind === 'movie' ? 'movies' : 'series'
     const cols = kind === 'movie' ? MOVIE_COLS : SERIES_COLS
     const rowMap = kind === 'movie' ? toMovie : toSeries
@@ -1170,10 +1277,9 @@ export class Queries {
       }
       return this.asTitles(viewer, kind, list)
     } else if (groupKey === 'all') {
-      list = []
-      for (const r of this.db.stmt(`SELECT ${cols} FROM ${table}`).iterate() as Iterable<Record<string, unknown>>) {
-        if (ids.has(r.source_id as string)) list.push(map(r))
-      }
+      const all: (Movie | Series)[] = []
+      yield * this.rowsOf(table, cols, (r) => { if (ids.has(r.source_id as string)) all.push(map(r)) })
+      list = all
       // All: your own titles first (sorting by name or date mixes them in as usual)
       if (sort === 'provider') {
         const a = list.filter((x) => isOwnSource(x.sourceId))
@@ -1195,8 +1301,12 @@ export class Queries {
       const levels = this.parental.levels()
       list = list.filter((x) => this.kidsOk(viewer, x, levels))
     }
-    if (sort === 'name') list.sort((a, b) => collator.compare(a.name, b.name))
+    yield
+    if (sort === 'name') list = yield * sortedByName(list)
     else if (sort === 'added') list.sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
+    yield
+    this.tmdbIndex(kind)
+    yield
     return this.asTitles(viewer, kind, list)
   }
 
@@ -1308,9 +1418,7 @@ export class Queries {
     for (const r of this.db.stmt(
       `SELECT id, name, source_id FROM ${table}`
     ).iterate() as Iterable<{ id: string, name: string, source_id: string }>) {
-      // (a channel is found by what an admin called it as well)
-      const named = table === 'channels' ? shownName({ id: r.id, sourceId: r.source_id, name: r.name }) : r.name
-      rows.push([r.id, fold(named !== r.name ? named + ' ' + r.name : r.name), r.source_id])
+      rows.push(this.namedRow(table, r))
     }
     this.index.set(table, { v, rows })
     return rows
@@ -1330,6 +1438,32 @@ export class Queries {
       this.vocabulary = { v, words }
     }
     return this.vocabulary.words
+  }
+
+  /** The names of everything, made ready for a search a little at a time */
+  private namesReady = new Map<string, Promise<void>>()
+  async searchFirst () {
+    for (const table of ['channels', 'movies', 'series'] as const) {
+      const v = this.app.v(table)
+      if (this.index.get(table)?.v === v) continue
+      const key = table + v
+      let run = this.namesReady.get(key)
+      if (!run) {
+        run = paced(this.readNames(table, v)).finally(() => this.namesReady.delete(key))
+        this.namesReady.set(key, run)
+      }
+      await run
+    }
+  }
+  private * readNames (table: 'channels' | 'movies' | 'series', v: string): Generator<undefined, void> {
+    const rows: [string, string, string][] = []
+    yield * this.rowsOf(table, 'id, name, source_id', (r) => rows.push(this.namedRow(table, r as never)))
+    this.index.set(table, { v, rows })
+  }
+  private namedRow (table: string, r: { id: string, name: string, source_id: string }): [string, string, string] {
+    // (a channel is found by what an admin called it as well)
+    const named = table === 'channels' ? shownName({ id: r.id, sourceId: r.source_id, name: r.name }) : r.name
+    return [r.id, fold(named !== r.name ? named + ' ' + r.name : r.name), r.source_id]
   }
 
   /**
@@ -1416,7 +1550,7 @@ export class Queries {
     const shown = this.shownGroups('live', all)
     const byKey = new Map<string, Channel[]>()
     const sporty: Channel[] = []
-    for (const c of this.withGuide(shown)) {
+    for (const c of this.giveGuide(shown)) {
       if (!c.epgKey) {
         if (sportyChannel(asGiven(c)) && !isDated(givenName(c))) sporty.push(c)
         continue
@@ -1429,7 +1563,7 @@ export class Queries {
   private byGuide: (ByGuide & { v: string, mild?: ByGuide }) | null = null
   /** (one for everybody, and one without what is for adults, for the profiles that don't get that) */
   private byGuideCached (viewer: Viewer): ByGuide {
-    const v = this.app.v('channels', 'epg', 'pins', 'sources', 'chanPrefs', 'groups')
+    const v = this.app.v('channels', 'epg', 'pins', 'chanPrefs', 'groups') + this.catalog.enabledIds().join()
     if (this.byGuide?.v !== v) this.byGuide = { v, ...this.sortByGuide() }
     const all = this.byGuide
     if (!viewer.prefs.hideAdult && !viewer.kids) return all

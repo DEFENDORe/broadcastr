@@ -22,7 +22,7 @@ const load = (name, folder = 'sports') => {
   })
   return import(pathToFileURL(outfile).href)
 }
-const { matchGames, matchingGames } = await load('match')
+const { afterGame, matchGames, matchingGames } = await load('match')
 const { replaysOf } = await load('replay')
 const { laterStart } = await load('catchup', 'lib')
 const { packOptions, unpackOptions } = await load('sent')
@@ -264,4 +264,18 @@ test('a scoreboard is read again as often as something on it can change', () => 
   // All over, or nothing on that day: an hour
   assert.equal(boardGoodFor([game('post', -300), game('post', -200)], t0), 60 * M)
   assert.equal(boardGoodFor([], t0), 60 * M)
+})
+
+test('a game that is over is only offered where it can still be watched', () => {
+  const now = t0 + 3 * H
+  const on = P('a', 'NHL Hockey: Bruins at Maple Leafs', '', t0, now + 10 * 60_000)
+  const list = [
+    { channel: ch('a'), kind: 'guide', programme: on, live: true },
+    { channel: ch('b'), kind: 'guide', programme: { ...on, stop: now - 1 }, live: true },
+    { channel: ch('c'), kind: 'guide', programme: { ...on, start: now - H, stop: now + H }, live: true },
+    { channel: ch('d'), kind: 'network', live: true },
+    { channel: ch('e'), kind: 'guide', live: false, replay: { start: t0, stop: now, from: 0 } },
+    { channel: ch('f'), kind: 'guide', live: true, rerun: true },
+  ]
+  assert.deepEqual(afterGame(games[0], list, now).map((o) => o.channel.id), ['a', 'e', 'f'])
 })

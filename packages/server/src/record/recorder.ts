@@ -9,6 +9,7 @@ import type { App } from '../app'
 import { fitFor } from '../data/parental'
 import type { Tuners } from '../stream/tuners'
 import { BehindError, type Tuner } from '../stream/tuner'
+import { Stitcher } from '../stream/stitch'
 import { probe } from '../stream/probe'
 import { giveRoom } from '../stream/filmKept'
 import { diskSays, freeOn, sameDisk } from '../disk'
@@ -135,6 +136,25 @@ function missingFrom (r: Kept): number | undefined {
   const early = Math.max(0, programmeStop - ended)
   const gaps = duration === undefined ? 0 : Math.max(0, ended - started - duration * 1000)
   const missing = Math.round(Math.min(programmeStop - programmeStart, late + early + gaps) / 1000)
+  return missing > MISSED ? missing : undefined
+}
+
+/**
+ * The same for a programme that was recorded in parts, as the server was restarted meanwhile: what none of them has.
+ * Each by itself lacks what the others have.
+ */
+export function missingFromAll (parts: Recording[]): number | undefined {
+  const [first] = parts
+  if (!first?.programmeStart || !first.programmeStop) return undefined
+  const { programmeStop } = first
+  const from = Math.max(first.programmeStart, Math.min(...parts.map((r) => (r as Kept).from ?? 0)))
+  let there = 0
+  for (const { started, ended, duration } of parts) {
+    if (!ended) continue
+    const gaps = duration === undefined ? 0 : Math.max(0, ended - started - duration * 1000)
+    there += Math.max(0, Math.min(ended, programmeStop) - Math.max(started, from) - gaps)
+  }
+  const missing = Math.round((programmeStop - from - there) / 1000)
   return missing > MISSED ? missing : undefined
 }
 
@@ -410,6 +430,10 @@ export class Recorder {
     let tuner = a.tuner
     let pos = offset
     let failures = 0
+    // A channel that is opened anew has a clock of its own. It is carried on here, or the time it was away is a hole in
+    // the file that counts as recorded: nobody was told, and the archive wasn't asked for the whole of it.
+    const joint = new Stitcher(Date.now, true)
+    let anew = false
     a.at = pos
     while (!a.ctrl.signal.aborted && Date.now() < a.until) {
       try {
@@ -424,13 +448,17 @@ export class Recorder {
           tuner.recordings.add(a.rec.id)
           a.tuner = tuner
           pos = tuner.liveOffset(0)
+          joint.reconnected(true)
+          anew = true
         }
         for await (const chunk of tuner.readFrom(pos, a.ctrl.signal)) {
           pos += chunk.length
           a.at = pos
           a.rec.bytes += chunk.length
           this.makeRoom()
-          if (!a.out.write(chunk)) await writable(a.out)
+          // (it has to have seen what came before, too, and changes what it is given in place)
+          const joined = joint.push(Buffer.from(chunk))
+          if (!a.out.write(anew ? joined : chunk)) await writable(a.out)
           if (a.writeError) break
           if (Date.now() >= a.until) break
         }

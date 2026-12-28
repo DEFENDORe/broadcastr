@@ -8,33 +8,38 @@ import { backend } from '../backend'
 
 const enabledSourceIds = () => appStore.get().sources.filter((s) => s.enabled).map((s) => s.id)
 
-const cache = new Map<string, { p: Promise<unknown>, n: number }>()
-function cached<T> (key: string, build: () => Promise<T>): Promise<T> {
+/** So many titles and channels are kept in all */
+const MOST = 250_000
+/** By what a list is of; a newer one takes the older one's place, which nobody can ask for any more (`as`) */
+const cache = new Map<string, { p: Promise<unknown>, n: number, as: string }>()
+function cached<T> ([key, as]: [string, string], build: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
-  if (hit) {
+  if (hit?.as === as) {
     cache.delete(key)
     cache.set(key, hit)
     return hit.p as Promise<T>
   }
-  const entry = { p: build(), n: 0 }
+  const entry = { p: build(), n: 0, as }
+  cache.delete(key)
   cache.set(key, entry)
   entry.p.then((v) => {
     entry.n = Array.isArray(v) ? v.length : 1
     let total = 0
     for (const e of cache.values()) total += e.n
     for (const k of [...cache.keys()]) {
-      if (total <= 250_000 || cache.size <= 1 || k === key) continue
+      if (total <= MOST || cache.size <= 1 || k === key) continue
       total -= cache.get(k)!.n
       cache.delete(k)
     }
-  }, () => cache.delete(key))
+  }, () => { if (cache.get(key) === entry) cache.delete(key) })
   return entry.p as Promise<T>
 }
 
-const listKey = (...parts: unknown[]) => {
+/** `of`: which list; `versions`: what it was made from, with everything else that is */
+const listKey = (of: unknown[], ...versions: unknown[]): [string, string] => {
   const v = appStore.get().versions, s = settingsStore.get()
-  return [
-    ...parts,
+  return [of.join('|'), [
+    ...versions,
     v.sources,
     v.chanPrefs,
     v.favorites,
@@ -50,13 +55,13 @@ const listKey = (...parts: unknown[]) => {
     s.lang,
     s.showPicks,
     enabledSourceIds().join(','),
-  ].join('|')
+  ].join('|')]
 }
 
 export function groupsFor (kind: ItemKind): Promise<GroupEntry[]> {
   const v = appStore.get().versions
   return cached(
-    listKey('g', kind, v.groups, v.plays, v[kind === 'live' ? 'channels' : kind === 'movie' ? 'movies' : 'series']),
+    listKey(['g', kind], v.groups, v.plays, v[kind === 'live' ? 'channels' : kind === 'movie' ? 'movies' : 'series']),
     () => backend.groups(kind)
   )
 }
@@ -64,7 +69,7 @@ export function groupsFor (kind: ItemKind): Promise<GroupEntry[]> {
 export function channelsFor (groupKey: string, sort: 'provider' | 'name' = 'provider'): Promise<Channel[]> {
   const v = appStore.get().versions
   if (groupKey === 'recent') return backend.channels(groupKey, sort)
-  return cached(listKey('ch', groupKey, sort, v.channels), () => backend.channels(groupKey, sort))
+  return cached(listKey(['ch', groupKey, sort], v.channels), () => backend.channels(groupKey, sort))
 }
 
 export function vodFor (
@@ -75,8 +80,15 @@ export function vodFor (
 ): Promise<(Movie | Series)[]> {
   const v = appStore.get().versions
   // (matches: a TMDB match changed: titles from your own folders show it, and matched copies are one card)
-  return cached(listKey(kind, groupKey, sort, plots, kind === 'movie' ? v.movies : v.series, v.matches), () =>
+  return cached(listKey([kind, groupKey, sort, plots], kind === 'movie' ? v.movies : v.series, v.matches), () =>
     backend.vod(kind, groupKey, sort, plots))
+}
+
+/** The rows of Movies and Series: kept, so that coming back from a title has them at once */
+export function discoverFor (kind: 'movie' | 'series') {
+  const v = appStore.get().versions
+  const key = listKey(['disc', kind], kind === 'movie' ? v.movies : v.series, v.matches)
+  return cached(key, () => backend.discover(kind))
 }
 
 export const toggleFavorite = (itemId: string, kind: ItemKind) => backend.toggleFavorite(itemId, kind)

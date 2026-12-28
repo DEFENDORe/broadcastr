@@ -1,6 +1,8 @@
 // Where the user is (for "prefer local streams") and which country a channel belongs to.
 
 import type { Channel } from '../types'
+import { flagOf, plainMarks } from './marks'
+import { tagOf } from './tidyName'
 
 const CANADA_TZ =
   /^America\/(Toronto|Montreal|Vancouver|Edmonton|Winnipeg|Halifax|St_Johns|Regina|Moncton|Whitehorse|Yellowknife|Iqaluit|Glace_Bay|Goose_Bay|Swift_Current|Dawson_Creek|Fort_Nelson|Rankin_Inlet|Cambridge_Bay|Inuvik|Atikokan|Thunder_Bay|Nipigon|Rainy_River|Blanc-Sablon|Creston|Dawson)$/
@@ -24,7 +26,12 @@ export function autoCountry (): string {
   return 'US'
 }
 
-const ALIAS: Record<string, string> = { USA: 'US', UK: 'GB', CAN: 'CA', CDN: 'CA', ENG: 'GB' }
+const ALIAS: Record<string, string> = {
+  USA: 'US', UK: 'GB', CAN: 'CA', CDN: 'CA', ENG: 'GB',
+  GER: 'DE', DEU: 'DE', FRA: 'FR', ESP: 'ES', ITA: 'IT', NED: 'NL', POR: 'PT', SWE: 'SE', NOR: 'NO', DEN: 'DK',
+  FIN: 'FI',
+  POL: 'PL', TUR: 'TR', MEX: 'MX', BRA: 'BR', AUS: 'AU', IRL: 'IE', NZL: 'NZ', GRE: 'GR', AUT: 'AT', SUI: 'CH',
+}
 // Broadcasters that are clearly from one country (for channels with no country tag)
 const NETWORK_COUNTRY: [RegExp, string][] = [
   [
@@ -44,11 +51,19 @@ const NETWORK_COUNTRY: [RegExp, string][] = [
  */
 export function channelCountry (c: Pick<Channel, 'name' | 'group'>): string | undefined {
   for (const s of [c.name, c.group]) {
-    const m = s?.match(/^\s*[|[(]?\s*([A-Z]{2,3})\s*[|\]):-]/)
+    if (!s) continue
+    const flag = flagOf(s)?.country
+    if (flag) return flag
+    const m = plainMarks(s).match(/^\s*[|[(]?\s*([A-Z]{2,3})\s*[|\]):-]/)
     if (m) {
       const code = ALIAS[m[1]] ?? m[1]
       if (code.length === 2) return code
     }
+    // ("UK ★ NEWS", "VIP UK | NEWS")
+    const words = m ? [] : tagOf(s)?.tag.split(/[ /()+-]+/) ?? []
+    const code = words.filter((w) => !/^(VIP|HD|SD|FHD|UHD|[48]K|RAW|TV)$/.test(w)).map((w) => ALIAS[w] ?? w)
+      .find((w) => /^[A-Z]{2}$/.test(w))
+    if (code) return code
   }
   if (/\bcanad(a|ian)\b/i.test(c.group ?? '')) return 'CA'
   if (/\b(usa|united states)\b/i.test(c.group ?? '')) return 'US'

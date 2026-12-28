@@ -27,7 +27,7 @@ export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey, pinTries, fr
   r.post(
     '/api/libraries/:id/scan',
     (ctx) => {
-      void s.library.scan(ctx.params.id).catch((e) => app.toast((e as Error).message, 'error'))
+      void s.library.scan(ctx.params.id).catch((e) => s.catalog.tellAdmins((e as Error).message))
       return ctx.json({ ok: true })
     },
     'admin'
@@ -125,7 +125,7 @@ export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey, pinTries, fr
   r.post(
     '/api/servers/:id/sync',
     (ctx) => {
-      void s.servers.sync(ctx.params.id).catch((e) => app.toast((e as Error).message, 'error'))
+      void s.servers.sync(ctx.params.id).catch((e) => s.catalog.tellAdmins((e as Error).message))
       return ctx.json({ ok: true })
     },
     'admin'

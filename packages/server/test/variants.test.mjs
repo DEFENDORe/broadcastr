@@ -68,3 +68,14 @@ test('versions merge into one row', () => {
   assert.equal(rows.length, 2)
   assert.deepEqual(rows.map((r) => r.variants?.length), [2, 2])
 })
+
+test('a bracket loses its quality words, and not what else it says', () => {
+  for (const [a, b] of [
+    ['TSN 1', 'TSN 1 (Backup)'], ['RTL', 'RTL (720p)'], ['RTL', 'RTL [FHD 50fps]'], ['CNN', 'CNN (HD Backup Feed)'],
+    ['CNN', 'CNN (Backup 2)'], ['CNN', 'CNN (Full HD)'], ['CNN HD', 'CNN (4K)'], ['CNN', 'CNN (Low FPS)'],
+    ['CNN', 'CNN {HD+}'], ['FOX (WNYW)', 'FOX (WNYW HD)'], ['FOX (WNYW FHD)', 'FOX  [WNYW HD]'], ['TNT (East)', 'TNT (East) HD'],
+  ]) assert.equal(baseName(a), baseName(b), `${a} = ${b}`)
+  for (const [a, b] of [
+    ['FOX (WNYW HD)', 'FOX (KTTV HD)'], ['TNT (East HD)', 'TNT (West HD)'], ['FOX (WNYW HD)', 'FOX HD'], ['CNN (US)', 'CNN (UK)'],
+  ]) assert.notEqual(baseName(a), baseName(b), `${a} ≠ ${b}`)
+})

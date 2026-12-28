@@ -4,12 +4,13 @@
 import type { ServerResponse } from 'node:http'
 import type { App } from '../app'
 import { HttpError, type Ctx } from '../http/router'
-import { PROVIDER, upstream } from '../net/fetch'
+import { PROVIDER, onlyPublic, shortText, upstream } from '../net/fetch'
 import { isLimitStatus, limitBackoff, type Slot } from '../net/limiter'
 import { ArchiveRoom } from './archiveRoom'
 import { archiveEnded } from './archiveCounted'
 import { countedOn } from '../import/xtream'
 import { superseded } from './players'
+import { headersIn, withHeaders } from '@broadcastr/core/lib/streamHeaders'
 import { pipeTsFixed, pipeWeb } from './send'
 
 /** What was asked of an archive, for the log: how long and from when, never the address (it holds the login) */
@@ -152,7 +153,10 @@ export class StreamProxy {
       ctrl.signal.throwIfAborted()
       // Given back the moment it ends, not when the player has noticed
       ctrl.signal.addEventListener('abort', () => held?.done(playlist), { once: true })
-      return await this.pass(ctx, held.url(url), src, fix, ctrl, held.login(), () => { playlist = true })
+      const address = held.url(url)
+      const login = held.login()
+      return await onlyPublic.run(!!this.app.source(src)?.publicOnly, () =>
+        this.pass(ctx, address, src, fix, ctrl, login, () => { playlist = true }))
     } catch (err) {
       held?.done(playlist)
       if (!ctrl.signal.aborted) throw err
@@ -213,15 +217,18 @@ export class StreamProxy {
     const isPlaylist = /mpegurl/i.test(type) || /\.m3u8?(\?|$)/i.test(new URL(res.url || url).pathname)
     if (isPlaylist && res.ok) {
       isPlaylistSeen()
-      const text = await res.text()
+      const text = await shortText(res, 16 << 20)
       const base = res.url || url
+      // (its parts are asked for as the playlist was)
+      const { headers: as } = headersIn(url)
+      const part = (uri: string) => this.url(withHeaders(new URL(uri, base).href, as), src)
       const rewritten = text.split(/\r?\n/).map((line) => {
         const l = line.trim()
         if (!l) return line
         if (l.startsWith('#')) {
-          return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${this.url(new URL(uri, base).href, src)}"`)
+          return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${part(uri)}"`)
         }
-        return this.url(new URL(l, base).href, src)
+        return part(l)
       }).join('\n')
       ctx.res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' })
       ctx.res.end(rewritten)

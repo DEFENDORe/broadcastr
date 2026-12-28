@@ -57,6 +57,14 @@ export class Sharing {
     return out
   }
 
+  /** One more that is booked, in what `booked` said */
+  add (book: Map<string, Booked[]>, s: Schedule) {
+    const sourceId = this.queries.channel(s.channelId)?.sourceId
+    if (!sourceId || s.stop < Date.now()) return
+    const { id, channelId, title, channelName, start, stop } = s
+    book.set(sourceId, [...book.get(sourceId) ?? [], { id, channelId, title, channelName, start, stop }])
+  }
+
   /** `who`: whom it is for (left out: for the code) */
   clashes (want: Booking, book = this.booked(), who?: Who): ClashWith[] {
     const sourceId = this.queries.channel(want.channelId)?.sourceId

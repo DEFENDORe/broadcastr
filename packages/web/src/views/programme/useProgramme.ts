@@ -117,8 +117,6 @@ export function useProgramme ({ ch, block, lineup, onDone }: {
         channelName: ch.name,
         newOnly: true,
         keep: 0,
-        padBefore: 2,
-        padAfter: 5,
       })
       toast(`Recording new episodes of ${p.title} on ${ch.name}.${clash || ' Manage it under Recordings → Series.'}`)
     } catch (e) { toast(errMsg(e), 'error') }

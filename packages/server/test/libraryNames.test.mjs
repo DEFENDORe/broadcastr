@@ -57,6 +57,9 @@ test('a film is called what its name says before the year, and a year may be par
     ['Spider-Man.No.Way.Home.2021.mkv', 'Spider-Man No Way Home|2021'],
     ['Movie 43 (2013).mkv', 'Movie 43|2013'],
     ['10 Cloverfield Lane (2016).mkv', '10 Cloverfield Lane|2016'],
+    ['[REC] (2007)/[REC] (2007).mkv', '[REC]|2007'],
+    ['[REC].2007.1080p.BluRay.mkv', '[REC]|2007'],
+    ['[REC] 2 (2009) [1080p].mkv', '[REC] 2|2009'],
   ]) assert.equal(film(path), is, path)
 })
 
@@ -119,6 +122,13 @@ test('season and episode, by the name or by the folder it is in', () => {
     ['Show/Season 1/Show S01E06 - Internal Affairs.1080p.WEB.h264.mkv', '1x6|Internal Affairs'],
     ['Show/Season 1/Show S01E07 - The Proper Study.mkv', '1x7|The Proper Study'],
     ['Show/Season 1/Title Without Number.mkv', null],
+    // (a season that is a year)
+    ['MythBusters/Season 2003/MythBusters - S2003E02 - Jet Car.mkv', '2003x2|Jet Car'],
+    ['MythBusters/Season 2003/02 - Jet Car.mkv', '2003x2|Jet Car'],
+    ['MythBusters.S2003.1080p/MythBusters.S2003E02E03.mkv', '2003x2-3|'],
+    ['Show/2x05.mkv', '2x5|'],
+    ['Show/2x05 - Title.mkv', '2x5|Title'],
+    ['Show/1920x1080.mkv', null],
   ]) assert.equal(episode(path), is, path)
   assert.equal(seasonOf('Show/Season 3/Title Without Number.mkv'), 3)
   assert.equal(seasonOf('Show/Title.mkv'), undefined)
@@ -147,6 +157,7 @@ test('which show a file is of', () => {
     ['Season 1/01 - Pilot.mkv', 'Bluey|Bluey|0'],
     ['24/Season 1/24 - S01E01.mkv', '24|24|1'],
     ['1923/Season 1/1923 - S01E01.mkv', '1923|1923|1'],
+    ['MythBusters/Season 2003/MythBusters - S2003E01.mkv', 'MythBusters|MythBusters|1'],
   ]) assert.equal(show(path), is, path)
 })
 
@@ -179,4 +190,14 @@ test('an .nfo of today: ratings in a list, a season 0, and signs written as numb
   )
   assert.equal(readNfo('<movie><rating>6.5</rating><season>-1</season></movie>').rating, 6.5)
   assert.equal(readNfo('<movie><season>-1</season></movie>').season, undefined)
+})
+
+test('an .nfo with nothing but beginnings in it is read in no time', () => {
+  // (they come along with downloads, and everything that plays waits for whoever reads one)
+  for (const piece of ['<title>', '<title ', '<uniqueid ', '<uniqueid type="tmdb"', '<title></titl']) {
+    const began = performance.now()
+    readNfo(piece.repeat(60_000))
+    const ms = Math.round(performance.now() - began)
+    assert.ok(ms < 1500, `${piece} took ${ms} ms`)
+  }
 })

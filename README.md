@@ -18,7 +18,7 @@ broadcastr comes with no channels, playlists or logins, and doesn't link to any.
 - **Plays on everything.** Dolby and DTS sound converted to AAC, MKV repackaged, HEVC and HDR converted when a device can't show them, with optional hardware encoding and decoding (NVIDIA, Intel, AMD, Apple, VAAPI).
 - **A home page.** What you were watching, your channels and what's on them now, new episodes, upcoming recordings and today's games.
 - **A real TV guide.** Your provider's guide, free guides for 32 countries one click away, and careful matching of guides to channels.
-- **Recordings.** One-off recordings, series rules, programmes you missed saved from your provider's catch-up, and warnings when two recordings need more streams than your provider allows.
+- **Recordings.** One-off recordings, series rules, recordings from one time to another, programmes you missed saved from your provider's catch-up, and warnings when two recordings need more streams than your provider allows.
 - **Your own library.** Movie and TV folders with artwork from TMDB, plus your Plex, Jellyfin and Emby servers.
 - **Away from home.** One switch opens your router's port, gets a certificate and answers over https. From out there every profile needs a password.
 - **Your phone is the remote.** Browse on the phone and play it on the TV, move what you're watching between devices, and type searches on the phone's keyboard.

@@ -21,6 +21,11 @@ import { KnownKinds, shareKinds } from './kinds'
 const PAST = 12 * HOUR
 /** How often it is told that there is more of a guide, while it is read (ms) */
 const TELL_EVERY = 5000
+/**
+ * A programme whose guide doesn't say when it ends goes on until the next one of its channel begins, but no longer than
+ * this (after it there is a hole in the guide), and for an hour when there is no next one
+ */
+const LONGEST_GUESS = 6 * HOUR
 /** Programmes are written once this many were read (each time as many as fit in a turn: A_TURN) */
 const AT_ONCE = 1000
 
@@ -62,11 +67,12 @@ function wantedChannels (db: Db, guideId: string, country: string | undefined) {
   const ids = new Set<string>()
   const names = new Set<string>()
   for (const c of db.stmt(
-    'SELECT name, grp, tvg_id FROM channels'
-  ).iterate() as Iterable<{ name: string, grp: string, tvg_id: string | null }>) {
+    "SELECT name, grp, tvg_id, json_extract(extra, '$.tvgName') called FROM channels"
+  ).iterate() as Iterable<{ name: string, grp: string, tvg_id: string | null, called: string | null }>) {
     if (c.tvg_id) ids.add(c.tvg_id)
     if (!guideSuits(country, { name: c.name, group: c.grp })) continue
     for (const k of channelNames(c.name)) names.add(k)
+    if (c.called) for (const k of channelNames(c.called)) names.add(k)
   }
   const any = ids.size > 0 || names.size > 0
   const prefix = guideId + '|'
@@ -227,6 +233,17 @@ async function readGuide (
       if (ch['display-name'][0]?.value) displayOf.set(id, ch['display-name'][0].value)
       decide(id, epgChannelNames(id, ch['display-name'].map((d) => d.value)))
     })
+    /** By channel, what still waits for the next one to say when it ends (two may begin together) */
+    const open = new Map<string, { start: number, before?: number, list: SimpleProgramme[] }>()
+    /** When the one read last begins, by channel */
+    const lastStart = new Map<string, number>()
+    const close = (id: string) => {
+      const o = open.get(id)
+      if (!o) return
+      open.delete(id)
+      const stop = o.before === undefined ? o.start + HOUR : Math.min(o.before, o.start + LONGEST_GUESS)
+      for (const x of o.list) add(id, x, stop)
+    }
     parser.on('programme', (p) => {
       const sp = p as SimpleProgramme
       if (!Number.isFinite(sp.start)) return
@@ -235,9 +252,22 @@ async function readGuide (
       let ok = keep.get(id)
       if (ok === undefined) ok = decide(id, epgChannelNames(id, []))
       if (!ok) { skipped++; return }
+      // (some guides are in another order, the last one first even: then the one read before it says when it ends)
+      const o = open.get(id)
+      const last = lastStart.get(id)
+      lastStart.set(id, sp.start)
+      const before = last !== undefined && last > sp.start ? last
+        : o?.before !== undefined && o.before > sp.start ? o.before : undefined
+      if (o && sp.start > o.start) o.before = Math.min(o.before ?? Infinity, sp.start)
+      if (o && (sp.start > o.start || (sp.start < o.start && sp.stop === undefined))) close(id)
+      if (sp.stop !== undefined) { add(id, sp, sp.stop); return }
+      const same = open.get(id)
+      if (same) same.list.push(sp); else open.set(id, { start: sp.start, before, list: [sp] })
+    })
+    const add = (id: string, sp: SimpleProgramme, end: number) => {
       const by = whole + (shifts.get(id) ?? 0)
       const start = sp.start + by
-      const stop = (sp.stop ?? sp.start + HOUR) + by
+      const stop = end + by
       if (stop < keepSport || start > keepUntil) return
       const title = sp.title || 'Untitled'
       const genre = (nothingOn(title) ? undefined : kindOfCategories(sp.categories))
@@ -263,7 +293,7 @@ async function readGuide (
         extra,
       ])
       count++
-    })
+    }
     // Written between two pieces of the guide, with a pause after each time
     parser.throttle = async () => {
       while (batch.length >= AT_ONCE) { flush(); await step() }
@@ -279,6 +309,7 @@ async function readGuide (
         reject(new Error('The guide came with nothing in it. What was there before is kept.'))
         return
       }
+      for (const id of [...open.keys()]) close(id)
       void (async () => { do { flush(); await step() } while (batch.length) })().then(resolve, reject)
     })
     parser.on('error', reject)

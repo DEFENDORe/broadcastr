@@ -36,7 +36,7 @@ const OF_SOURCE = {
 }
 
 /** The last part of an address: the number of the stream, as a rule, with neither host nor login */
-const tail = (url: string | null | undefined) =>
+export const tail = (url: string | null | undefined) =>
   /([^/?#]*)\/*(?:[?#]|$)/.exec((url ?? '').replace(/^[a-z]+:\/\//i, ''))?.[1] ?? ''
 
 export class ItemIds<T extends Table = Table> {
@@ -75,6 +75,14 @@ export class ItemIds<T extends Table = Table> {
     if (this.seen.has(id)) return undefined
     this.seen.set(id, url)
     return id
+  }
+
+  /** Its show turned out to be one there was before (showIds.ts): the id it has there */
+  move (prefix: string, item: { id: string, url?: string }) {
+    if (!item.url || !this.seen.delete(item.id)) return
+    const was = item.id
+    item.id = this.take(prefix, item.url) ?? was
+    this.seen.set(item.id, item.url)
   }
 
   /** Once the whole list is here, before it is written: items with a new address get the id they had */

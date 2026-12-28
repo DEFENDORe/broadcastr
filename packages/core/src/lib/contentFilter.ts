@@ -8,6 +8,10 @@
 //   "NETFLIX MOVIES"       → no tag ("unlabeled"), handled by its own switch
 // It runs inside the import worker, so skipped items never touch the database.
 
+import { leadTag } from './leadTag'
+import { SIGN, flagOf, plainMarks, withoutSigns } from './marks'
+import { tagOf } from './tidyName'
+
 export interface FilterPrefs {
   enabled: boolean
   /** ISO 639-1 language codes to keep, e.g. ['en'] */
@@ -129,6 +133,42 @@ const CODES: Record<string, Code> = {
   MT: C('MT', ['mt']),
   AM: C('AM', ['hy']),
   AFG: C('AF', ['fa']),
+  NED: L('nl'),
+  POL: C('PL', ['pl']),
+  ITA: L('it'),
+  POR: L('pt'),
+  ESP: { langs: ['es'], regions: ['ES'], explicit: true },
+  TUR: L('tr'),
+  RUS: L('ru'),
+  SWE: C('SE', ['sv']),
+  NOR: C('NO', ['no']),
+  DEN: C('DK', ['da']),
+  FIN: C('FI', ['fi']),
+  GRE: C('GR', ['el']),
+  ALB: C('AL', ['sq']),
+  BUL: C('BG', ['bg']),
+  ROM: C('RO', ['ro']),
+  ROU: C('RO', ['ro']),
+  HUN: C('HU', ['hu']),
+  CZE: C('CZ', ['cs']),
+  SVK: C('SK', ['sk']),
+  SRB: C('RS', ['sh']),
+  CRO: C('HR', ['sh']),
+  BIH: C('BA', ['sh']),
+  UKR: C('UA', ['uk']),
+  BRA: C('BR', ['pt']),
+  MEX: C('MX', ['es']),
+  LATAM: { langs: ['es'], regions: ['LATAM'], explicit: true },
+  LATINO: { langs: ['es'], regions: ['LATAM'], explicit: true },
+  IND: { langs: ['hi'], regions: ['IN'] },
+  HIN: L('hi'),
+  TAM: L('ta'),
+  TEL: L('te'),
+  PUN: L('pa'),
+  JP: C('JP', ['ja']),
+  KR: C('KR', ['ko']),
+  CN: C('CN', ['zh']),
+  PH: C('PH', ['tl']),
   NP: C('NP', ['ne']),
   KU: C('KURD', ['ku']),
   SO: C('SO', ['so']),
@@ -141,11 +181,11 @@ const LANG_WORDS: [RegExp, string][] = [
   [/\b(english|eng)\b/, 'en'],
   [/\b(french|francais|français|fran[cç]ais)\b/, 'fr'],
   [/\b(spanish|espanol|español|castellano|latino|latin|univision|unimas|telemundo|vix\+?|deportes)\b/, 'es'],
-  [/\b(german|deutsch)\b/, 'de'],
+  [/\b(german|deutsch(?:e|er|es)?)\b/, 'de'],
   [/\b(italian|italiano)\b/, 'it'],
   [/\b(portuguese|portugues|português)\b/, 'pt'],
   [/\b(arabic|arab)\b/, 'ar'],
-  [/\b(turkish|turk)\b/, 'tr'],
+  [/\b(turkish|turk|t[uü]rk[cç]e)\b/, 'tr'],
   [/\b(hindi|bollywood)\b/, 'hi'],
   [/\b(tamil)\b/, 'ta'],
   [/\b(telugu|telegu)\b/, 'te'],
@@ -156,7 +196,7 @@ const LANG_WORDS: [RegExp, string][] = [
   [/\b(bengali|bangla|bangal)\b/, 'bn'],
   [/\b(gujarati)\b/, 'gu'],
   [/\b(urdu)\b/, 'ur'],
-  [/\b(polish|polskie)\b/, 'pl'],
+  [/\b(polish|polskie|polski)\b/, 'pl'],
   [/\b(russian)\b/, 'ru'],
   [/\b(hebrew)\b/, 'he'],
   [/\b(greek)\b/, 'el'],
@@ -184,7 +224,34 @@ const REGION_WORDS: [RegExp, string, string[]][] = [
   [/\b(united kingdom|britain|british)\b/, 'GB', ['en']],
   [/\b(australia)\b/, 'AU', ['en']],
   [/\b(ireland|irish)\b/, 'IE', ['en']],
-  [/\b(germany)\b/, 'DE', ['de']],
+  [/\b(germany|deutschland)\b/, 'DE', ['de']],
+  [/\b(austria)\b|österreich/, 'AT', ['de']],
+  [/\b(switzerland|swiss|schweiz|suisse)\b/, 'CH', ['de', 'fr', 'it']],
+  [/\b(new zealand)\b/, 'NZ', ['en']],
+  [/\b(albania|albanian|shqip)\b/, 'AL', ['sq']],
+  [/\b(romania|romanian)\b|rom[aâ]nia/, 'RO', ['ro']],
+  [/\b(czech|czechia)\b/, 'CZ', ['cs']],
+  [/\b(slovakia|slovak)\b/, 'SK', ['sk']],
+  [/\b(slovenia|slovenian)\b/, 'SI', ['sl']],
+  [/\b(hungary|hungarian|magyar)\b/, 'HU', ['hu']],
+  [/\b(bulgaria|bulgarian)\b/, 'BG', ['bg']],
+  [/\b(serbia|serbian|srbija)\b/, 'RS', ['sh']],
+  [/\b(croatia|croatian|hrvatska)\b/, 'HR', ['sh']],
+  [/\b(ex[ -]?yu|yugoslavia|balkans?)\b/, 'BALKAN', ['sh']],
+  [/\b(russia)\b|россия|русск/, 'RU', ['ru']],
+  [/\b(ukraine|ukrainian)\b|україн/, 'UA', ['uk']],
+  [/\b(china)\b/, 'CN', ['zh']],
+  [/\b(japan)\b/, 'JP', ['ja']],
+  [/\b(korea)\b/, 'KR', ['ko']],
+  [/\b(philippines)\b/, 'PH', ['tl']],
+  [/\b(vietnam|vietnamese)\b/, 'VN', ['vi']],
+  [/\b(thailand|thai)\b/, 'TH', ['th']],
+  [/\b(indonesia|indonesian)\b/, 'ID', ['id']],
+  [/\b(iran|iranian)\b/, 'IR', ['fa']],
+  [/\b(afghanistan|afghan)\b/, 'AF', ['fa']],
+  [/\b(kurdistan|kurdish|kurd)\b/, 'KURD', ['ku']],
+  [/\b(latin america|latam|argentina|colombia|chile|peru|venezuela|ecuador|uruguay)\b/, 'LATAM', ['es']],
+  [/\b(scandinavian?|nordic)\b/, 'NORDIC', []],
   [/\b(france)\b/, 'FR', ['fr']],
   [/\b(spain|espana|españa)\b/, 'ES', ['es']],
   [/\b(mexico)\b/, 'MX', ['es']],
@@ -192,35 +259,47 @@ const REGION_WORDS: [RegExp, string, string[]][] = [
   [/\b(portugal)\b/, 'PT', ['pt']],
   [/\b(brazil|brasil)\b/, 'BR', ['pt']],
   [/\b(greece)\b/, 'GR', ['el']],
-  [/\b(poland)\b/, 'PL', ['pl']],
+  [/\b(poland|polska)\b/, 'PL', ['pl']],
   [/\b(india|indian)\b/, 'IN', ['hi']],
   [/\b(pakistan|pakistani)\b/, 'PK', ['ur']],
-  [/\b(turkey)\b/, 'TR', ['tr']],
+  [/\b(turkey|t[uü]rkiye)\b/, 'TR', ['tr']],
   [/\b(israel)\b/, 'IL', ['he']],
   [/\b(netherlands|holland)\b/, 'NL', ['nl']],
-  [/\b(belgium)\b/, 'BE', ['nl', 'fr']],
+  [/\b(belgium|belgique|belgi[eë])\b/, 'BE', ['nl', 'fr']],
   [/\b(africa|african)\b/, 'AFRICA', []],
   [/\b(asia|asian)\b/, 'ASIA', []],
   [/\b(arab|arabic)\b/, 'ARAB', ['ar']],
   [/\b(caribbean|haiti|jamaica)\b/, 'CARIB', ['en']],
 ]
 /**
- * A category for adults, going by its name, in the languages providers write them in ("ADULTES", "+18", "Erotik").
+ * A category for adults, going by its name, in the languages providers write them in ("ADULTES", "+18", "Erotik",
+ * "Erwachsene", "Для взрослых").
  * Everything that hides or refuses such a category asks this one, so that what isn't listed doesn't play either.
  */
-export const ADULT = /\b(adult|xxx|18 ?\+|porn|eroti)|[eé]rotique|\+ ?18\b/i
+export const ADULT = new RegExp('\\b(?:adult|xxx|18 ?\\+|porn|eroti|18 ?plus\\b|plus ?18\\b|fsk[ -]?18\\b|x[- ]rated|nsfw|sex\\b|sexy\\b'
+  + '|playboy|brazzers|hustler ?tv|erwachsen|volwassen|vuxen|voksen|aikuis|felnott|doros[lł]|dospel)'
+  + '|[eé]rotique|\\+ ?18\\b|^\\W*18\\W*$|feln[oő]tt|dospěl|yeti[sş]kin|взросл|эротик|порно|ενηλικ|ενήλικ|للكبار|成人|🔞', 'i')
 
 const TAG_RE = /^\s*(?:\|\s*([A-Z0-9]{2,5})\s*\||\[([A-Z0-9]{2,5})\]|([A-Z0-9]{2,5})\s*(?:\||:|\s-\s))/
 
+/** A country by the two letters of its flag, with what is spoken there as far as that is known */
+const countryOf = (iso: string): Code =>
+  Object.values(CODES).find((c) => c.regions?.length === 1 && c.regions[0] === iso && c.langs?.length)
+    ?? { regions: [iso], langs: REGION_WORDS.find(([, r]) => r === iso)?.[2] ?? [] }
+
 /** Reads the language/region tags out of a group name. */
 export function analyzeGroup (name: string): GroupInfo {
-  const m = TAG_RE.exec(name)
-  const code = m ? (m[1] || m[2] || m[3]).toUpperCase() : ''
+  // (a flag says the country as the world writes it, and not as providers do: "IS" is Israel to some)
+  const flag = flagOf(name)
+  const m = TAG_RE.exec(plainMarks(name))
+  // Written in one of the other ways ("UK ★ SPORTS", "VIP UK | SPORTS", "UK SPORTS"), only what is known counts
+  const code = m ? (m[1] || m[2] || m[3]).toUpperCase()
+    : (flag ? undefined : tagOf(name)?.tag.replace('EX-YU', 'EXYU').split(/[ /()+-]+/).find((w) => CODES[w])) ?? ''
   // A tag we don't know (e.g. "XY|") is still a country/region tag, not "untagged"
-  const c: Code | undefined = code
+  const c: Code | undefined = flag ? countryOf(flag.country) : code
     ? (CODES[code] ?? (/^[A-Z]{2,4}$/.test(code) && !/^\d/.test(code) ? { regions: [code], langs: [] } : undefined))
     : undefined
-  const lower = name.toLowerCase()
+  const lower = withoutSigns(name).toLowerCase()
   let langs = [...(c?.langs ?? [])]
   let explicitLang = !!c?.explicit
   const regions = new Set(c?.regions ?? [])
@@ -268,13 +347,15 @@ export function keepGroup (name: string, info: GroupInfo, p: FilterPrefs): boole
 
 /**
  * Item-level check for mixed groups: titles like "DE - Show S01 E01" or "QFR - Film" carry their
- * own language tag. Items tagged with an unwanted language are dropped.
+ * own language tag. Items tagged with an unwanted language are dropped. "IT" and "NO" are words too: "IT: Chapter
+ * Two" was dropped as Italian.
  */
 export function keepTitle (title: string, p: FilterPrefs): boolean {
   if (!p.enabled || !p.langs.length) return true
   const m = /^\s*\|?([A-Z]{2,4})\s*(?:\||-|:)\s/.exec(title)
   if (!m) return true
   const c = CODES[m[1]]
+  if (/^(IT|NO)$/.test(m[1]) && !m[0].includes('|') && !leadTag(title)) return true
   if (!c || !c.explicit || !c.langs?.length) return true
   return c.langs.some((l) => p.langs.includes(l))
 }
@@ -329,6 +410,9 @@ const LANG_NAMES: Record<string, string> = {
   hy: 'Armenian',
   ne: 'Nepali',
   ku: 'Kurdish',
+  vi: 'Vietnamese',
+  th: 'Thai',
+  id: 'Indonesian',
 }
 const REGION_NAMES: Record<string, string> = {
   CA: 'Canada',
@@ -383,6 +467,20 @@ const REGION_NAMES: Record<string, string> = {
   NP: 'Nepal',
   KURD: 'Kurdistan',
   SO: 'Somalia',
+  AL: 'Albania',
+  RO: 'Romania',
+  HU: 'Hungary',
+  CZ: 'Czechia',
+  SK: 'Slovakia',
+  BG: 'Bulgaria',
+  UA: 'Ukraine',
+  CN: 'China',
+  JP: 'Japan',
+  KR: 'South Korea',
+  PH: 'Philippines',
+  VN: 'Vietnam',
+  TH: 'Thailand',
+  ID: 'Indonesia',
 }
 export const langName = (l: string) => LANG_NAMES[l] ?? l.toUpperCase()
 export const regionName = (r: string) => REGION_NAMES[r] ?? r
@@ -415,6 +513,10 @@ export function defaultPrefs (): FilterPrefs {
   }
 }
 
+const LINED = new RegExp(`^\\s*(?:${SIGN}|[<>|=#*_~-]){3,}[^<>|=#*_~]+?(?:${SIGN}|[<>|=#*_~-]){3,}\\s*$`, 'u')
 /** Provider "header" entries like "##### ENGLISH #####" or "===== SPORTS =====" aren't real channels. */
-export const isSeparator = (title: string) =>
-  /^\s*([#=*~_\-●★♦]{3,}|[•|]{2,}).*?\1?\s*$/.test(title) && /^[\s#=*~_\-●★♦•|]{3}/.test(title)
+export const isSeparator = (title: string) => {
+  // ("▬▬▬ UK ▬▬▬", "✦●✦ SPORTS ✦●✦", "<<< UK >>>", "|-- SPORTS --|")
+  if (/^[^\p{L}\p{N}]*$/u.test(title)) return /[^\s]{3}/.test(title)
+  return LINED.test(title) || /^\s*([#=*~_\-●★♦]{3,}|[•|]{2,}).*?\1?\s*$/.test(title) && /^[\s#=*~_\-●★♦•|]{3}/.test(title)
+}

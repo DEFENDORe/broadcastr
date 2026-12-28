@@ -53,6 +53,13 @@ export function useFullscreen () {
   return fs
 }
 
+/** A dialog, a question or a menu is open over the page (or over the picture): the keys are for that */
+export function dialogOnTop (): boolean {
+  const scopes = document.querySelectorAll('[data-nav-scope]')
+  const top = scopes[scopes.length - 1]
+  return !!top && !top.closest('.player-frame')
+}
+
 /**
  * The full-screen player is what is in front: no dialog and no on-screen keyboard over it (a PIN asked for over the
  * picture, a question about a recording), which have the keys and buttons then. Its own panels are part of it.

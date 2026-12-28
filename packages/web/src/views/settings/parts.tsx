@@ -244,7 +244,8 @@ export function FolderInput ({ value, placeholder, onChange }: {
       </button>
       {browse && (
         <FolderPicker
-          start={v || placeholder}
+          // (a placeholder may be the folder used without one, or a word such as "None")
+          start={v || (placeholder && /[\\/]/.test(placeholder) ? placeholder : undefined)}
           onPick={(p) => {
             setBrowse(false)
             setV(p)

@@ -2,6 +2,7 @@
 // readable errors and (optionally) refusing private-network addresses.
 
 import { lookup } from 'node:dns'
+import { promisify } from 'node:util'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -10,6 +11,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Readable, pipeline } from 'node:stream'
+import { headersIn } from '@broadcastr/core/lib/streamHeaders'
 
 export class UpstreamError extends Error {
   /** `code`: what Node calls it, when no answer came at all */
@@ -87,6 +89,12 @@ const publicLookup: net.LookupFunction = (host, opts, done) => {
     else if (opts.all) done(null, addrs)
     else done(null, addrs[0].address, addrs[0].family)
   })
+}
+/** For what isn't fetched here but by ffmpeg: refuses an address that leads into the home network */
+export async function mustBePublic (url: string) {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '')
+  const found = net.isIP(host) ? [host] : (await promisify(lookup)(host, { all: true })).map((a) => a.address)
+  if (found.some(isPrivateIp)) throw blocked(host)
 }
 /** Connections of their own: one that somebody else opened to a device at home must never be used again here */
 const agents = {
@@ -166,8 +174,10 @@ export const setUserAgent = (ua: string) => { if (ua) defaultUA = ua }
 /** fetch() with the provider-friendly User-Agent, a header timeout, and errors people can read. */
 export async function upstream (url: string, opts: FetchOpts = {}): Promise<Response> {
   let u: URL
+  // (what a playlist says this is to be asked for with: it goes before our own)
+  const given = headersIn(String(url))
   // (never the address itself: there may be a login in it, and whoever plays something reads this)
-  try { u = new URL(url) } catch {
+  try { u = new URL(given.url) } catch {
     throw new UpstreamError(opts.who
       ? `The address ${opts.who} gave for this can't be used.`
       : "That address can't be used. Check how it is written.", 400)
@@ -187,7 +197,9 @@ export async function upstream (url: string, opts: FetchOpts = {}): Promise<Resp
     opts.timeout ?? 20_000
   )
   try {
-    const asked: Record<string, string> = { 'user-agent': opts.userAgent || defaultUA, accept: '*/*', ...opts.headers }
+    const asked: Record<string, string> = {
+      'user-agent': opts.userAgent || defaultUA, accept: '*/*', ...given.headers, ...opts.headers,
+    }
     const init = { method: opts.method ?? 'GET', body: opts.body, signal: ctrl.signal }
     const own = Object.keys(asked).some((k) => k.toLowerCase() === 'authorization')
     /** The headers for one address: with the login it carries, unless the caller has one of its own */
@@ -272,9 +284,12 @@ async function upstreamOk (url: string, opts: FetchOpts = {}) {
   return res
 }
 
+/** A provider's list of films may well be 200 MB; one that never ends would fill the memory */
+const LONGEST_JSON = 400 << 20
+
 export async function getJson<T = unknown> (url: string, opts: FetchOpts = {}): Promise<T> {
   const res = await upstreamOk(url, { timeout: 60_000, ...opts })
-  const text = await res.text()
+  const text = await shortText(res, LONGEST_JSON)
   try {
     return JSON.parse(text) as T
   } catch {

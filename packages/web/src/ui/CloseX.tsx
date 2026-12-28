@@ -27,7 +27,12 @@ function useDialog (button: React.RefObject<HTMLButtonElement | null>) {
     const before = document.activeElement
     if (keysMode() || box.contains(before) || !box.closest('.dialog-backdrop')) return
     // (only for as long as it has it: a dialog that can have the focus is a stop on the highlight's way)
-    const leave = (e: KeyboardEvent) => { if (e.target === box && /^(Tab|Arrow)/.test(e.key)) box.blur() }
+    const leave = (e: KeyboardEvent) => {
+      if (e.target !== box || !/^(Tab|Arrow)/.test(e.key)) return
+      box.blur()
+      // (a page without the system's focus is told of no blur)
+      done()
+    }
     const done = () => {
       box.removeAttribute('tabindex')
       box.removeEventListener('blur', done)

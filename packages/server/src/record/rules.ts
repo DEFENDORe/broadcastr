@@ -10,8 +10,11 @@ import { HttpError } from '../http/router'
 import type { Recorder } from './recorder'
 import { scheduleId } from './clashes'
 import type { Scheduler } from './scheduler'
+import { isAround } from './timeOfDay'
 import { mostlyTogether, normTitle } from './titles'
 
+/** So long (ms) at a time is spent on booking what the rules find */
+const STEP = 50
 /** How many episodes a rule remembers having recorded, and how many it was told to leave out */
 const REMEMBERED = 1000, SKIPPED = 200
 /** An episode counts as recorded with at least this part of it there */
@@ -48,6 +51,9 @@ function takesOf (recs: Recording[], ruleId: string): Take[] {
   }).sort((a, b) => b.started - a.started)
 }
 
+/** What a rule looks for */
+type Wanted = Pick<SeriesRule, 'title' | 'channelId' | 'newOnly' | 'around' | 'userId'>
+
 export class SeriesRules {
   constructor (
     private app: App,
@@ -80,6 +86,7 @@ export class SeriesRules {
     const prev = r.id ? this.get(r.id) : this.list().find((x) =>
       x.userId === (r.userId ?? userId) && x.channelId === (r.channelId || undefined)
       && normTitle(x.title) === normTitle(title))
+    const pad = this.app.settings.recordPaddingMinutes
     const rule: SeriesRule = {
       id: r.id || prev?.id || uid(),
       title,
@@ -87,8 +94,10 @@ export class SeriesRules {
       channelName: r.channelName,
       newOnly: !!r.newOnly,
       keep: Math.max(0, Number(r.keep) || 0),
-      padBefore: minutes(r.padBefore, 2, 30),
-      padAfter: minutes(r.padAfter, 5, 60),
+      around: r.around,
+      // (nothing said: as the settings have it for every recording, and more at the end, where series run late)
+      padBefore: minutes(r.padBefore, pad, 30),
+      padAfter: minutes(r.padAfter, pad && Math.max(pad, 5), 60),
       enabled: r.enabled !== false,
       created: r.created || prev?.created || Date.now(),
       userId: prev?.userId ?? r.userId ?? userId,
@@ -99,7 +108,7 @@ export class SeriesRules {
     this.put(rule)
     // What it booked as it was before goes: turned off it records nothing, and what still fits is booked again
     const other = prev && (prev.title !== rule.title || prev.channelId !== rule.channelId
-      || prev.newOnly !== rule.newOnly)
+      || prev.newOnly !== rule.newOnly || prev.around?.at !== rule.around?.at)
     if (other || !rule.enabled) for (const s of this.bookedFor(rule.id)) this.scheduler.cancel(s.id)
     await this.apply()
     return rule
@@ -126,13 +135,13 @@ export class SeriesRules {
   }
 
   /** Upcoming airings for a rule (shown in the rule editor) */
-  async upcoming (rule: Pick<SeriesRule, 'title' | 'channelId' | 'newOnly' | 'userId'>, limit = 30) {
+  async upcoming (rule: Wanted, limit = 30) {
     const [rows] = await this.queries.programmesCalled([{ title: rule.title, key: this.guideOf(rule) }])
     return this.among(rule, rows, limit)
   }
 
   /** Those of what the guide has under a rule's title (`rows`) that it is for, each airing once, with its channel */
-  among (rule: Pick<SeriesRule, 'title' | 'channelId' | 'newOnly' | 'userId'>, rows: Programme[], limit = 30) {
+  among (rule: Wanted, rows: Programme[], limit = 30) {
     const want = normTitle(rule.title)
     if (!want) return []
     const viewer = { id: '', prefs: DEFAULT_PREFS }
@@ -150,6 +159,7 @@ export class SeriesRules {
     for (const p of rows) {
       if (!keySet.has(p.epgKey) || normTitle(p.title) !== want) continue
       if (rule.newOnly && p.repeat) continue
+      if (rule.around && !isAround(rule.around, p.start)) continue
       const chans = rule.channelId ? [this.queries.channel(rule.channelId)!] : (byKey.get(p.epgKey) ?? [])
       const ch = rule.channelId
         ? chans[0]
@@ -224,31 +234,58 @@ export class SeriesRules {
     if (!asked.length) return
     // (looked for in a thread of its own: in a big guide this held up every stream for a second and more)
     const found = await this.queries.programmesCalled(asked.map((r) => ({ title: r.title, key: this.guideOf(r) })))
+    await this.queries.guidesFirst()
     if (this.closed) return
     // (one that was changed, turned off or taken away meanwhile: whoever did that has it looked up again)
-    const rules = asked.flatMap((was, i) => {
+    const still = (was: SeriesRule) => {
       const rule = this.get(was.id)
-      const same = rule?.enabled && rule.title === was.title && rule.channelId === was.channelId
-      return same ? [{ rule, rows: found[i] }] : []
+      return rule?.enabled && rule.title === was.title && rule.channelId === was.channelId ? rule : undefined
+    }
+    const rules = asked.flatMap((was, i) => {
+      const rule = still(was)
+      return rule ? [{ rule, rows: found[i] }] : []
     })
     const recs = this.recorder.list()
     const schedules = this.scheduler.list()
     let added = 0
-    for (const { rule, rows } of rules) {
+    // What is booked is looked up once and added to here: read anew for each booking, a few hundred of them stopped
+    // every stream for a quarter of a minute. Now and then everything else that waits goes first (`rest`), and as
+    // somebody may have booked, skipped or changed something by then, it is looked up again after that.
+    let book = this.scheduler.sharing.booked()
+    let since = performance.now()
+    const rest = async () => {
+      if (performance.now() - since < STEP) return false
+      await new Promise((r) => setImmediate(r))
+      since = performance.now()
+      book = this.scheduler.sharing.booked()
+      return true
+    }
+    for (const { rule: was, rows } of rules) {
+      await rest()
+      let rule = still(was)
+      if (this.closed) return
+      if (!rule) continue
       const have = this.has(rule, recs, schedules)
-      const left = new Set(rule.skipped?.map((x) => x.id))
+      let left = new Set(rule.skipped?.map((x) => x.id))
       for (const { p, channel } of this.among(rule, rows, 60)) {
+        if (await rest()) {
+          if (this.closed) return
+          rule = still(was)
+          if (!rule) break
+          left = new Set(rule.skipped?.map((x) => x.id))
+          for (const x of rule.skipped ?? []) if (x.sub) have.add(x.sub)
+        }
+        const ruleId = rule.id
         const id = scheduleId(channel.id, p.start, 'record')
         if (this.scheduler.get(id) || left.has(id)) continue
         const epKey = (p.ep ?? p.sub)?.toLowerCase()
         if (epKey && have.has(epKey)) continue
         // Being recorded at this moment, and the guide has only moved it a little
-        const same = schedules.some((s) => s.ruleId === rule.id && s.status === 'active' && !s.archive
+        const same = schedules.some((s) => s.ruleId === ruleId && s.status === 'active' && !s.archive
           && s.channelId === channel.id && (!epKey || !s.sub) && mostlyTogether(s, p))
         if (same) continue
         if (epKey) have.add(epKey)
         // No stream for it then? The same episode is often on again: that showing, if it is free
-        const book = this.scheduler.sharing.booked()
         const clash = this.scheduler.sharing.clashes(
           { id, channelId: channel.id, start: p.start, stop: p.stop },
           book
@@ -260,7 +297,7 @@ export class SeriesRules {
         if (otherId && this.scheduler.get(otherId)) continue
         const first = { channelId: channel.id, channelName: channel.name, start: p.start, stop: p.stop }
         const at = other && !left.has(otherId!) ? other : first
-        this.scheduler.save({
+        const made: Schedule = {
           id: scheduleId(at.channelId, at.start, 'record'),
           kind: 'record',
           channelId: at.channelId,
@@ -272,7 +309,9 @@ export class SeriesRules {
           status: 'pending',
           ruleId: rule.id,
           userId: rule.userId,
-        })
+        }
+        this.scheduler.save(made)
+        this.scheduler.sharing.add(book, made)
         added++
       }
     }

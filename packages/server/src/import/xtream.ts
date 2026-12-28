@@ -10,7 +10,7 @@ import {
 } from '@broadcastr/core/types'
 import { isSeparator } from '@broadcastr/core/lib/contentFilter'
 import { accountOf, archiveDaysOf, formatsOf, liveOffers } from '@broadcastr/core/import/offers'
-import { XtreamClient, toArray, type XtreamCategory, type XtreamAuth } from '@broadcastr/core/import/xtream'
+import { XtreamClient, accepted, toArray, type XtreamCategory, type XtreamAuth } from '@broadcastr/core/import/xtream'
 import type { Db } from '../db/sqlite'
 import { channelParams, movieParams, seriesParams, episodeParams } from '../db/rows'
 import { getJson } from '../net/fetch'
@@ -19,15 +19,31 @@ import { BATCH, upserts, GroupCollector, GroupFilter, activeFilter, hasAny, prun
 import { importEvents } from './xmltv'
 import { letOthers } from '../db/turns'
 
+/** How often it is told that there is more, while a list is read for the first time (ms) */
+const TELL_EVERY = 5000
+
 const catMap = (cats: XtreamCategory[]) => {
   const m = new Map<string, { name: string, order: number }>()
   toArray<XtreamCategory>(cats).forEach((c, i) =>
     c && m.set(String(c.category_id), { name: text(c.category_name)?.trim() || UNCATEGORIZED, order: i }))
   return m
 }
+/** A provider's group for an entry. Some only send the list of all it is in */
+const categoryOf = (x: { category_id?: unknown, category_ids?: unknown }) =>
+  text(x.category_id) ?? text(toArray(x.category_ids)[0]) ?? ''
+/** ".mkv" from some, "mkv" from others */
+const extOf = (v: unknown) => text(v)?.replace(/^\./, '').toLowerCase() || 'mp4'
 const num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : undefined }
 /** Whatever a provider puts where a text belongs (a year as a number, a list, an object), as a text or as nothing */
 const text = (v: unknown) => (typeof v === 'number' ? String(v) : typeof v === 'string' && v ? v : undefined)
+/** The year in what a provider says ("2019-05-01", "01/05/2019", "May 2019"), else the one its name ends with */
+const yearOf = (name: unknown, ...said: unknown[]) => {
+  for (const s of said) {
+    const y = /(?<!\d)(?:19|20)\d{2}(?!\d)/.exec(text(s) ?? '')?.[0]
+    if (y) return y
+  }
+  return /\(((?:19|20)\d{2})\)\s*$/.exec(text(name) ?? '')?.[1]
+}
 /**
  * A list's entries, without what is none: nothing at all, or something with no number of its own. One such entry
  * must not cost the whole list; and an error sent in place of a list has none that count, so it reads as empty.
@@ -71,7 +87,7 @@ export async function checkLogins (source: Source): Promise<SourceLogin[]> {
       ).account()
     } catch { return login }
     const ui = a?.user_info
-    if (!ui || String(ui.auth) !== '1') {
+    if (!ui || !accepted(ui)) {
       return { ...kept, problem: 'The provider did not accept this username and password.' }
     }
     const account = {
@@ -113,6 +129,14 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
   const sid = source.id
   const x = xtreamFor(source)
   const st = upserts(db)
+  // (each time it is said, every page that is open has its lists made again. One that is read again has them all
+  // already: there it is said once a list is through)
+  let told = 0
+  const tell = (tables: string[], last: boolean) => {
+    if (!last && (source.lastSync || Date.now() - told < TELL_EVERY)) return
+    told = Date.now()
+    report.changed(tables)
+  }
   report.progress({ phase: 'Signing in' })
   const auth = await x.auth()
   const offers: ProviderOffers = { formats: formatsOf(auth) }
@@ -160,7 +184,7 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
     for (const s of liveArr.slice(i, i + BATCH)) {
       const id = `${sid}:l:${s.stream_id}`
       if (liveSeen.has(id)) continue
-      const group = lc.get(String(s.category_id ?? ''))?.name || UNCATEGORIZED
+      const group = lc.get(categoryOf(s))?.name || UNCATEGORIZED
       filter.count(group, 'live')
       if (!filter.group(group, 'live') || !filter.title(String(s.name ?? ''))) { filter.skipped++; continue }
       if (isSeparator(String(s.name ?? ''))) continue
@@ -174,7 +198,7 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
     }
     db.tx(() => { for (const r of rows) st.channel.run(...channelParams(r)) })
     groups.flush(db)
-    report.changed(['channels', 'groups'])
+    tell(['channels', 'groups'], i + BATCH >= liveArr.length)
     report.progress({
       phase: 'Loading live channels',
       percent: Math.min(100, ((i + BATCH) / liveArr.length) * 100),
@@ -201,7 +225,7 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
       for (const v of arr.slice(i, i + BATCH)) {
         const id = `${sid}:m:${v.stream_id}`
         if (movieSeen.has(id)) continue
-        const group = vc.get(String(v.category_id ?? ''))?.name || UNCATEGORIZED
+        const group = vc.get(categoryOf(v))?.name || UNCATEGORIZED
         filter.count(group, 'movie')
         if (!filter.group(group, 'movie') || !filter.title(String(v.name ?? ''))) { filter.skipped++; continue }
         movieSeen.add(id)
@@ -214,15 +238,15 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
           group,
           poster: text(v.stream_icon),
           rating: rating || undefined,
-          year: text(v.year) || /\((\d{4})\)\s*$/.exec(v.name || '')?.[1],
+          year: yearOf(v.name, v.year),
           added: num(v.added) ? num(v.added)! * 1000 : undefined,
           streamId: Number(v.stream_id),
-          ext: text(v.container_extension) || 'mp4',
+          ext: extOf(v.container_extension),
         })
       }
       db.tx(() => { for (const r of rows) st.movie.run(...movieParams(r)) })
       groups.flush(db)
-      report.changed(['movies', 'groups'])
+      tell(['movies', 'groups'], i + BATCH >= arr.length)
       report.progress({
         phase: 'Loading movies',
         percent: Math.min(100, ((i + BATCH) / arr.length) * 100),
@@ -252,7 +276,7 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
       for (const s of arr.slice(i, i + BATCH)) {
         const id = `${sid}:s:${s.series_id}`
         if (seriesSeen.has(id)) continue
-        const group = sc.get(String(s.category_id ?? ''))?.name || UNCATEGORIZED
+        const group = sc.get(categoryOf(s))?.name || UNCATEGORIZED
         filter.count(group, 'series')
         if (!filter.group(group, 'series') || !filter.title(String(s.name ?? ''))) { filter.skipped++; continue }
         seriesSeen.add(id)
@@ -265,14 +289,14 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
           poster: text(s.cover),
           plot: text(s.plot),
           rating: num(s.rating) || undefined,
-          year: (text(s.releaseDate) || text(s.release_date) || text(s.year))?.slice(0, 4),
+          year: yearOf(s.name, s.releaseDate, s.release_date, s.year),
           seriesId: Number(s.series_id),
           added: num(s.last_modified) ? num(s.last_modified)! * 1000 : undefined,
         })
       }
       db.tx(() => { for (const r of rows) st.series.run(...seriesParams(r)) })
       groups.flush(db)
-      report.changed(['series', 'groups'])
+      tell(['series', 'groups'], i + BATCH >= arr.length)
       report.progress({
         phase: 'Loading series',
         percent: Math.min(100, ((i + BATCH) / arr.length) * 100),
@@ -311,6 +335,18 @@ export async function importXtream (db: Db, source: Source, report: Reporter) {
   return { counts, epgUrl: source.epgUrl || x.xmltvUrl }
 }
 
+/**
+ * Seasons sent as a list, with no number of their own: what an episode says of its season tells whether the first of
+ * them is the specials. (PHP sends a list, and not an object, just when its seasons count from 0.) Where all say 0,
+ * which says nothing, they count from 1.
+ */
+function seasonsInOrder (lists: any[][]) {
+  const at = lists.findIndex((l) => rowsOf(l, 'id').some((e) => num(e.season)))
+  const said = at < 0 ? undefined : num(rowsOf(lists[at], 'id').find((e) => num(e.season))!.season)
+  const first = said === at ? 0 : 1
+  return lists.map((l, i) => [String(i + first), l] as const)
+}
+
 /** A show's episodes, asked for when somebody opens it or it may have a new one */
 export async function loadXtreamEpisodes (db: Db, source: Source, series: Series): Promise<Episode[]> {
   const x = xtreamFor(source)
@@ -318,7 +354,7 @@ export async function loadXtreamEpisodes (db: Db, source: Source, series: Series
   const eps: Episode[] = []
   const bySeason = info.episodes && !Array.isArray(info.episodes)
     ? Object.entries(info.episodes)
-    : toArray<any[]>(info.episodes).map((e, i) => [String(i + 1), e] as const)
+    : seasonsInOrder(toArray<any[]>(info.episodes))
   for (const [seasonKey, list] of bySeason) {
     for (const e of rowsOf(list, 'id')) {
       eps.push({
@@ -329,7 +365,7 @@ export async function loadXtreamEpisodes (db: Db, source: Source, series: Series
         episode: Number(e.episode_num) || 0,
         title: text(e.title) || `Episode ${e.episode_num}`,
         streamId: Number(e.id),
-        ext: text(e.container_extension) || 'mp4',
+        ext: extOf(e.container_extension),
         plot: text(e.info?.plot),
         duration: num(e.info?.duration_secs) || undefined,
         image: text(e.info?.movie_image),

@@ -55,3 +55,12 @@ test('the same thing asked for again goes on; after an error it is another play'
   assert.equal(told[1].stopped, 4000)
   assert.equal(told[2].start, 2000)
 })
+
+test('a locked channel left at the question for the PIN is not one without a picture', () => {
+  const told = run([
+    [0, at('a', 'loading')], [1, at('a', 'loading', { asks: true })], [61, at('a', 'loading')],
+    [63, at('a', 'playing')], [70, at(null, 'idle')],
+  ])
+  assert.deepEqual(told.map((t) => t.what), ['started', 'ended'])
+  assert.ok(told[0].start <= 3500, `${told[0].start} ms without the minute it was asked for`)
+})

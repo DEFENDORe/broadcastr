@@ -198,3 +198,26 @@ test('one that no longer accepts the sign-in says where to put that right', { sk
   const { said } = await refused(four.id)
   assert.match(said, /^Fake Plex no longer accepts the sign-in broadcastr has for it\. Connect it again in Settings/)
 })
+
+test('a provider that is not there: said once, and no other way of playing it is tried', { skip }, async () => {
+  const src = await api('POST', '/api/sources', { type: 'm3u', name: 'Gone', enabled: true })
+  const list = ['mp4', 'mkv'].map((x) => `#EXTINF:-1 group-title="Movies",Gone ${x} (2020)\nhttp://127.0.0.1:18806/${x}.${x}\n`)
+  const up = await fetch(`${base}/api/sources/${src.id}/upload`, {
+    method: 'POST', headers: { 'content-type': 'text/plain', cookie }, body: '#EXTM3U\n' + list.join(''),
+  })
+  assert.equal(up.status, 200)
+  for (const x of ['mp4', 'mkv']) {
+    const film = await until('the film', () => found(`Gone ${x} (2020)`, src.id))
+    const began = Date.now()
+    // (as it is, and repackaged by ffmpeg)
+    const plan = await press(film.id, x === 'mkv' ? { force: 'remux' } : {}).catch((e) => e)
+    if (plan.url) {
+      const r = await fetch(base + plan.url, { headers: { cookie } })
+      await r.arrayBuffer().catch(() => undefined)
+      assert.equal(r.status, 502)
+    }
+    const p = await why(film.id)
+    assert.deepEqual([p.why, p.final], ["Your provider didn't answer.", true], x)
+    assert.ok(Date.now() - began < 20_000, `${x} took ${Date.now() - began} ms`)
+  }
+})

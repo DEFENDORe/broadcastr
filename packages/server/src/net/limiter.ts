@@ -9,6 +9,10 @@ import { passed, passedAt } from './passed'
 export interface Slot {
   release: () => void
   readonly sourceId: string
+  /** Its source was given from outside the home: nothing but the internet is asked for on it */
+  readonly publicOnly?: boolean
+  /** Nobody was there when a film was last asked for on it: the other ways of playing it won't do better */
+  away?: boolean
   /** What is using it (shown when someone else can't get a connection) */
   readonly label: string
   /** Which of the source's logins it holds: 0 is the source's own, 1 and up its extra logins */
@@ -111,6 +115,8 @@ const LONG_WAIT_MS = 3000
 const RECENT_MS = 15_000
 
 export class ConnectionLimiter {
+  /** Set by the server */
+  publicOnly: (sourceId: string) => boolean | undefined = () => undefined
   private open = new Map<string, Set<Held>>()
   /** When a connection last closed, per source and login (the provider counts each login by itself) */
   private freedAt = new Map<string, number>()
@@ -382,6 +388,7 @@ export class ConnectionLimiter {
       sourceId,
       get label () { return key.label },
       login,
+      publicOnly: this.publicOnly(sourceId),
       rename: (to, what) => { key.label = to; key.kind = what },
       soon: this.recentlyFreed(sourceId, login),
       hungUp: (lag) => { this.hungUp(id, lag) },

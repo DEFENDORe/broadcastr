@@ -2,11 +2,13 @@
 //
 // Xtream: {server}/timeshift/{user}/{pass}/{minutes}/{YYYY-MM-DD:HH-MM}/{streamId}.ts (time in the provider's
 // time zone)
-// M3U:     catchup="xc|default|append|shift|flussonic" with optional catchup-source templates such as
-//          "?utc={utc}&lutc={lutc}" or "{Y}-{m}-{d}:{H}-{M}" (the conventions IPTV apps share).
+// M3U:     catchup="xc|default|append|shift|flussonic|flussonic-ts|flussonic-hls", with optional
+//          catchup-source templates such as "?utc={utc}&lutc={lutc}" or "{Y}-{m}-{d}:{H}-{M}" (the conventions IPTV
+//          apps share).
 
 import type { Channel, Source } from '../types'
 import { normalizeServer } from '../import/xtream'
+import { headersIn, withHeaders } from './streamHeaders'
 
 /** Days of archive the channel offers (0 = none). */
 export function archiveDays (ch: Channel): number {
@@ -64,7 +66,16 @@ function partsIn (ms: number, timeZone?: string) {
   }
 }
 
-/** Fill catch-up template placeholders ({utc}, ${start}, {Y}-{m}-{d}, {duration}, …). */
+/** A moment as a template wants it: "YmdHMS" → "20260105183000". In UTC, as Kodi has it */
+function written (seconds: number, form: string) {
+  const p: Record<string, string> = partsIn(seconds * 1000, 'UTC')
+  return form.replace(/[YmdHMS]/g, (k) => p[k])
+}
+
+/**
+ * Fill catch-up template placeholders ({utc}, ${start}, {Y}-{m}-{d}, {duration}, …). What stands after a colon is, as
+ * in Kodi, how a moment is written ({utc:Y-m-d}) or what a length is divided by ({duration:60}: in minutes).
+ */
 function fillTemplate (tpl: string, start: number, stop: number, now = Date.now(), timeZone?: string) {
   const utc = Math.floor(start / 1000)
   const end = Math.floor(stop / 1000)
@@ -86,7 +97,19 @@ function fillTemplate (tpl: string, start: number, stop: number, now = Date.now(
     M: p.M,
     S: p.S,
   }
-  return tpl.replace(/\$?\{(\w+)(?::[^}]*)?\}/g, (whole, key: string) => (key in map ? map[key] : whole))
+  // "${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}", as players in China have it: beginning and end, by the clock there
+  const both = tpl.replace(/\$?\{\((b|e)\)([^}]*)\}/g, (_all, which: string, form: string) => {
+    const at = partsIn(which === 'b' ? start : stop, timeZone)
+    if (/^(?:unix|timestamp)$/i.test(form)) return which === 'b' ? map.utc : map.end
+    return form.replace(/yyyy|MM|dd|HH|mm|ss/g, (k) =>
+      ({ yyyy: at.Y, MM: at.m, dd: at.d, HH: at.H, mm: at.M, ss: at.S } as Record<string, string>)[k])
+  })
+  return both.replace(/\$?\{(\w+)(?::([^}]*))?\}/g, (whole, key: string, form?: string) => {
+    if (!(key in map)) return whole
+    if (!form || key.length === 1) return map[key]
+    if (key !== 'duration' && key !== 'offset') return written(Number(map[key]), form)
+    return Number(form) > 0 ? String(Math.floor(Number(map[key]) / Number(form))) : map[key]
+  })
 }
 
 /** Xtream-style archive URL. `base` is the server root. */
@@ -111,7 +134,14 @@ export function catchupUrl (ch: Channel, src: Source, start: number, stop: numbe
   }
   const c = ch.catchup
   if (!c || !ch.url) return null
-  const url = ch.url
+  const { url, headers } = headersIn(ch.url)
+  const there = archiveAt(url, c, src, start, stop, now)
+  return there && withHeaders(there, headers)
+}
+
+function archiveAt (
+  url: string, c: NonNullable<Channel['catchup']>, src: Source, start: number, stop: number, now: number
+): string | null {
   switch (c.type) {
     case 'xc': {
       // http://host/[live/]user/pass/1234[.ts|.m3u8]
@@ -120,21 +150,38 @@ export function catchupUrl (ch: Channel, src: Source, start: number, stop: numbe
         ? xtreamTimeshiftUrl(m[1], decodeURIComponent(m[2]), decodeURIComponent(m[3]), m[4], start, stop, src.timezone)
         : null
     }
+    case 'flussonic':
+    case 'flussonic-hls':
+    case 'flussonic-ts':
+    case 'fs':
+      return flussonicUrl(url, c.type, start, stop, now)
     case 'append':
-      return url + fillTemplate(c.source || '', start, stop, now, src.timezone)
+      if (c.source) return url + fillTemplate(c.source, start, stop, now, src.timezone)
+      break
     case 'shift':
     case 'timeshift':
-      return url + (url.includes('?') ? '&' : '?') + `utc=${Math.floor(start / 1000)}&lutc=${Math.floor(now / 1000)}`
-    case 'flussonic':
-    case 'fs': {
-      const utc = Math.floor(start / 1000)
-      const dur = Math.floor((stop - start) / 1000)
-      if (/\/(index|video|mono)\.m3u8/.test(url)) {
-        return url.replace(/\/(index|video|mono)\.m3u8/, `/$1-${utc}-${dur}.m3u8`)
-      }
-      return url.replace(/\/mpegts(\?|$)/, `/timeshift_abs-${utc}.ts$1`)
-    }
+      break
     default: // 'default': catchup-source is the full URL (templated)
-      return c.source ? fillTemplate(c.source, start, stop, now, src.timezone) : null
+      // (only the end of an address goes behind the channel's own, whatever kind it is said to be)
+      if (c.source) return (/^[?&/]/.test(c.source) ? url : '') + fillTemplate(c.source, start, stop, now, src.timezone)
   }
+  // Without a template of its own the moment is put behind the channel's address, which is what most servers take
+  return url + (url.includes('?') ? '&' : '?') + `utc=${Math.floor(start / 1000)}&lutc=${Math.floor(now / 1000)}`
+}
+
+/** Flussonic names the archive in the last part of a channel's address (as in Kodi's IPTV client) */
+function flussonicUrl (url: string, type: string, start: number, stop: number, now: number): string | null {
+  const utc = Math.floor(start / 1000)
+  const ago = Math.floor(now / 1000) - utc
+  // http://host/channel/index.m3u8?token=…
+  const m = /^(https?:\/\/[^/?#]+\/[^?#]+)\/([^/?#]*)([?#].*)?$/.exec(url)
+  if (!m) return null
+  const [, channel, last, query = ''] = m
+  if (/^(index|video|mono)\.m3u8$/.test(last) && type !== 'flussonic-ts') {
+    return `${channel}/${last.slice(0, -5)}-${utc}-${Math.floor((stop - start) / 1000)}.m3u8${query}`
+  }
+  const list = /^(.+)\.m3u8$/.exec(last)?.[1]
+  if (list && type !== 'flussonic-ts') return `${channel}/${list}-timeshift_rel-${ago}.m3u8${query}`
+  if (type === 'flussonic-hls') return `${channel}/timeshift_rel-${ago}.m3u8${query}`
+  return `${channel}/timeshift_abs-${utc}.ts${query}`
 }

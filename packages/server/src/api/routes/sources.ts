@@ -9,7 +9,7 @@ import { upstream } from '../../net/fetch'
 import { shaped } from '../../http/shape'
 import type { Api } from './context'
 
-export function sourceRoutes ({ r, app, s, isAdmin, mayRead, asking, readsPublic }: Api) {
+export function sourceRoutes ({ r, app, s, isAdmin, mayRead, fromAway, asking, readsPublic }: Api) {
   r.get('/api/sources', (ctx) => ctx.json(s.catalog.all().map((x) => publicSource(x, isAdmin(ctx)))))
   r.post('/api/sources', async (ctx) => {
     const b = await ctx.body<Source & { refresh?: boolean }>()
@@ -33,11 +33,12 @@ export function sourceRoutes ({ r, app, s, isAdmin, mayRead, asking, readsPublic
   r.post('/api/sources/:id/refresh', (ctx) => {
     const id = ctx.params.id
     if (id.startsWith('lib:')) {
-      void s.library.scan(id.slice(4)).catch((e) => app.toast(String((e as Error).message), 'error'))
+      void s.library.scan(id.slice(4)).catch((e) => s.catalog.tellAdmins(String((e as Error).message)))
     } else if (id.startsWith('srv:')) {
-      void s.servers.sync(id.slice(4)).catch((e) => app.toast(String((e as Error).message), 'error'))
+      void s.servers.sync(id.slice(4)).catch((e) => s.catalog.tellAdmins(String((e as Error).message)))
     } else {
-      void s.catalog.importSource(id, { withEpg: true }).catch((e) => app.toast(String((e as Error).message), 'error'))
+      void s.catalog.importSource(id, { withEpg: true })
+        .catch((e) => s.catalog.tellAdmins(String((e as Error).message)))
     }
     return ctx.json({ ok: true })
   }, 'admin')
@@ -50,7 +51,8 @@ export function sourceRoutes ({ r, app, s, isAdmin, mayRead, asking, readsPublic
     const src = app.source(ctx.params.id)
     if (!src) throw new HttpError(404, 'Save the source first.')
     await ctx.saveBody(s.catalog.uploadTarget(src.id))
-    s.catalog.patchSource(src.id, { url: undefined })
+    // (a playlist handed in outside the home is as one that was given an address there)
+    s.catalog.patchSource(src.id, { url: undefined, publicOnly: fromAway(ctx) || undefined })
     void s.catalog.importSource(src.id).catch(() => undefined)
     return ctx.json({ ok: true })
   }, 'admin')

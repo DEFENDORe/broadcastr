@@ -405,7 +405,7 @@ label.num input { width: 100px; color: var(--text); }
 .filter-summary { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
 .linkish { color: var(--accent); text-decoration: underline; padding: 0; }
 .hint { color: var(--focus); }
-.group-table { height: min(46vh, 440px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; contain: strict; }
+.group-table { flex: none; height: min(46vh, 440px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; contain: strict; }
 .dialog .gt-row { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: 28px minmax(0, 1.4fr) minmax(0, 1fr) 70px; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); cursor: pointer; color: var(--muted); }
 .gt-row.kept { color: var(--text); }
 .gt-row:hover { background: var(--panel2); }
@@ -544,7 +544,7 @@ label.num input { width: 100px; color: var(--text); }
 .fight:last-child { border-bottom: 0; }
 .fight .won { font-weight: 800; }
 .fight .won::after { content: ' ✓'; color: #2fbf71; }
-.link-btn { background: none; border: 0; color: var(--accent); padding: 2px 0; text-align: left; cursor: pointer; font: inherit; }
+.link-btn { background: none; border: 0; color: var(--link, var(--accent)); padding: 2px 0; text-align: left; cursor: pointer; font: inherit; }
 .link-btn.small { font-size: 12px; }
 .team.fighter { color: var(--text); }
 .sports-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -3672,9 +3672,9 @@ html:not(.couch) .vod-view.browse { grid-template-columns: minmax(0, 1fr); }
 .disc-genres::-webkit-scrollbar { display: none; }
 .disc-genres .chip { flex: none; padding: 7px 15px; font-size: 13px; color: var(--text); white-space: nowrap; }
 html.couch .disc-genres .chip { padding: 11px 20px; font-size: 16.5px; }
-.disc-rows > .shelf.continue { padding: 0; margin: 0 0 22px; }
-.disc-rows > .shelf.continue h3 { margin: 0 var(--dp) 8px; }
-.disc-rows > .shelf.continue .shelf-row { padding: 4px var(--dp) 10px; scrollbar-width: none; }
+.disc-rows .shelf.continue { padding: 0; margin: 0 0 22px; }
+.disc-rows .shelf.continue h3 { margin: 0 var(--dp) 8px; }
+.disc-rows .shelf.continue .shelf-row { padding: 4px var(--dp) 10px; scrollbar-width: none; }
 .disc-credit { padding: 0 var(--dp) 26px; display: grid; gap: 4px; opacity: .8; }
 .disc-credit p { margin: 0; }
 
@@ -3930,3 +3930,38 @@ html.couch .badge { padding: 1px 5px; }
 .question:has(.question-short) { width: min(440px, 100%); }
 html.couch .question:has(.question-short) { width: 520px; }
 @media (max-width: 480px) { .question-short .btn { flex: 1 1 auto; } }
+
+/* The channel something is recorded from, once chosen (views/recordings/PickChannel.tsx) */
+.pc-chosen { display: flex; flex-direction: column; gap: 5px; }
+.pc-chosen small { font-size: 13px; color: var(--muted); }
+.pc-chosen b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The shape of the picture, set for a channel (player/shape.ts). Bars that are part of a 16:9 picture round a 4:3
+   one, or above and below a wide film, are gone when it is a third larger. Beside a game's numbers it stays whole. */
+.player-frame.shape-zoom:not(.mini):not(.split) > video { transform: scale(1.3334); }
+.player-frame.shape-stretch:not(.mini):not(.split) > video { object-fit: fill; }
+
+/* The recordings of one show under one line (views/recordings/RecordingList.tsx) */
+.rec-show.open { grid-column: 1 / -1; }
+.rec-show.open > .rec-list { margin: 8px 0 8px 22px; }
+.rec-fold { display: flex; align-items: center; gap: 10px; text-align: left; color: inherit; border-radius: 8px; }
+.rec-fold > .icon { flex: none; color: var(--muted); }
+.rec-fold > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 900px) { .rec-show.open > .rec-list { margin-left: 10px; } }
+/* (Play, Download, the tick and the bin in one line on a phone) */
+@media (max-width: 420px) { .rec-item:not(.sched) { gap: 6px; } .rec-item:not(.sched) > .btn { padding-inline: 12px; } }
+
+/* The tails of g and y in a title that is cut off after two lines */
+.disc-about h2, .hero-title { padding-bottom: .12em; }
+/* A note never lies over the buttons of the small player */
+.app:has(.player-frame.mini) ~ .toast, body:has(.player-frame.mini) .toast { bottom: 100px; }
+/* Words on the bare picture (player/Working.tsx) */
+.pc-words { text-shadow: 0 1px 2px rgba(0, 0, 0, .9), 0 0 12px rgba(0, 0, 0, .7); font-weight: 600; }
+/* The X stays in the corner beside a poster, too */
+.pmenu-head.with-poster .pmenu-close { position: absolute; top: 8px; right: 10px; margin: 0; }
+html[data-theme='light'] { --link: var(--accent-strong); }
+/* With a remote "Show" is a stop of its own: beside the box, as nothing can be reached that lies inside another */
+html.couch .secret { display: flex; align-items: center; gap: 8px; }
+html.couch .secret > input { flex: 1; width: auto; min-width: 0; padding-right: 12px; }
+html.couch .secret > .link-btn { position: static; transform: none; }
+html.couch :is(.game-badge, .sp-hint, .live-chip, .sheet-live, .vd-keeps) { font-size: 13.3px; }

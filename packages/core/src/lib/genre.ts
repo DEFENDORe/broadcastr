@@ -13,26 +13,35 @@ export const KINDS: [Kind, string][] = [
 /** (what comes before is matched along with it: Safari before 16.4 can't look back, and the app didn't start there) */
 const words = (list: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(${list})(?![\\p{L}\\p{N}])`, 'iu')
 
-const MOVIE = words('(tv |feature )?(movies?|films?)|cin[eé]ma|(spiel|speel)film|pel[ií]culas?|filme')
+const MOVIE = words('(tv |feature )?(movies?|films?)|cin[eé]ma|(spiel|speel)film|pel[ií]culas?'
+  + '|filme?s?|filmy|filmi|фильмы?|кино|ταιν[ίι]α|فيلم|أفلام')
 const SPORT = words('sports?|sporting event|sports event|football|soccer|hockey|basketball|baseball|softball|tennis'
   + '|golf|boxing|ufc|(mixed )?martial arts|mma|(pro )?wrestling|motorsports?|(auto |motorcycle |horse )?racing|f1'
   + '|formula( 1)?|cricket|rugby|nfl|nba|nhl|mlb|mls|ncaa|cfl|olympics?|f[uú]tbol|deportes?|fu(ß|ss)ball|calcio'
   + '|athletics|curling|lacrosse|darts|snooker|cycling|nascar|volleyball|skateboarding|skiing|snowboarding|rodeo'
-  + '|surfing|gymnastics|figure skating|swimming|track/field|handball|motorcycle')
+  + '|surfing|gymnastics|figure skating|swimming|track/field|handball|motorcycle'
+  + '|esportes?|sportowy|спорт|футбол|αθλητικ[άα]|رياضة|spor|futbol|sportsendung')
 const NEWS = words('news|newsmagazine|newscast|nachrichten|noticias|notizie|journal|actualit[eé]s|politics|weather'
-  + '|current affairs|public affairs|bus\\./financial|business( news)?|debate')
+  + '|current affairs|public affairs|bus\\./financial|business( news)?|debate'
+  + '|informa[çc][ãa]o|telegiornale|nieuws|nyheter|nyheder|uutiset|wiadomo[śs]ci'
+  + '|zpr[áa]vy|vijesti|vesti|haberl?e?r?|новости|ειδ[ήη]σεις|أخبار')
 /** For children, whatever else it is */
-const CHILD = words('kids|children|childrens|children\'s|cartoons?|enfants|kinder|infantil|jeugd|dzieci|preschool')
+const CHILD = words('kids|children|childrens|children\'s|cartoons?|enfants|kinder|infantil|jeugd|dzieci|preschool'
+  + '|bambini|crian[çc]as|ni[ñn]os|barn|b[øo]rn|lapset|[çc]ocuk|детям|детские?|أطفال')
 /** For children unless it says it is a sitcom or the like: The Simpsons are animated too */
 const DRAWN = words('animation|animated|anime|family')
 const DOCS = words('documentar(y|ies)|docudrama|docu|nature|animals?|wildlife|history|science(?! fiction)|biography'
-  + '|environment|documentaires?|documental(es)?|dokumentation|doku|travel|educational|technology|military|archaeology')
-const MUSIC = words('music|musicals?|concerts?|musik|musique|m[uú]sica|performing arts|opera|ballet|dance')
+  + '|environment|documentaires?|documental(es)?|dokumentation|doku|travel|educational|technology|military|archaeology'
+  + '|dokumentarfilm|documentario|document[áa]rio|dokumentalny|dokument[äa]r|belgesel|документальный|وثائقي')
+const MUSIC = words('music|musicals?|concerts?|musik|musique|m[uú]sica|performing arts|opera|ballet|dance'
+  + '|muziek|muzyka|musikk|m[üu]zik|музыка|موسيقى')
 /** Made up, or put on for fun: with one of these, "football" is what it is about and not what it is */
 const STORY = words('drama|comedy|sitcoms?|soaps?|reality|game shows?|crime drama')
 const SHOW = words('series|serie|serien|miniseries|anthology|variety|entertainment|talk( shows?)?|interview|crime|law'
   + '|mystery|suspense|thriller|sci-?fi|science fiction|fantasy|horror|romance|action|adventure|western|cooking|how-to'
-  + '|home improvements?|house/garden|house & garden|auto|fashion|poker|card games|gaming|awards|auction|collectibles')
+  + '|home improvements?|house/garden|house & garden|auto|fashion|poker|card games|gaming|awards|auction|collectibles'
+  + '|s[ée]ries?|dizi|telenovelas?|novelas?|сериалы?|σειρ[άα]|مسلسل(ات)?|unterhaltung|divertissement'
+  + '|intrattenimento|entretenimiento')
 
 /** Nothing is on, or somebody bought the time: a guide's own word for it ("Series") says nothing then */
 const NOTHING = new RegExp(

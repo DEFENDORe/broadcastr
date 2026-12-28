@@ -22,6 +22,7 @@ import { Icon } from '../ui/Icon'
 import { useStore } from '../lib/store'
 import { parking, placeVideo } from './place'
 import { pipStore, usePip, wirePip, PipCard } from './pip'
+import { useShape } from './shape'
 import { fillStore, setFill, isPhone, spread } from './fill'
 import { Osd } from './Osd'
 import { fullPlayerOnTop, toggleFull } from './fullscreen'
@@ -71,11 +72,21 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   const [idle, setIdle] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(sideOpen)
   useEffect(() => { sideOpen = isSide(panel) ? panel : null }, [panel])
+  /** The panels that led to the one that is open, itself last: options → subtitles → their timing */
+  const panelWay = useRef<Panel[]>([])
+  useEffect(() => {
+    const way = panelWay.current
+    const at = panel ? way.indexOf(panel) : -1
+    const top = way[way.length - 1]
+    panelWay.current = !panel ? [] : at >= 0 ? way.slice(0, at + 1)
+      : top === 'settings' || top === 'subs' ? [...way, panel] : [panel]
+  }, [panel])
   // The highlight is on one of the buttons: the hints are about those then
   const [onBar, setOnBar] = useState<'buttons' | 'seek' | null>(null)
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const pip = usePip()
   const fill = useStore(fillStore, (s) => s.fill)
+  const shape = useShape(item)
   const couch = useCouch()
   const mirrored = useMirrored()
   const pinch = useRef(0)
@@ -260,6 +271,12 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
     }
     poke()
     if (shown === 'dock') {
+      if (panel && !isSide(panel) && e.key === 'Escape') {
+        setPanel(null)
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       if (self && e.key === 'Enter' && item) { player.setMode('full'); e.preventDefault() }
       return
     }
@@ -279,7 +296,9 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
       return
     }
     if (panel && e.key === 'Escape') {
-      setPanel(null)
+      // (one of the options goes back to the list it was picked from)
+      const way = panelWay.current
+      setPanel(way.length > 1 ? way[way.length - 2] : null)
       took()
       return
     }
@@ -339,7 +358,7 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   return (
     <div
       ref={host}
-      className={`player-frame ${shown}${sideways ? ' sideways' : ''}${hidden ? buffering ? ' idle waiting' : ' idle' : ''}${panel === 'channels' ? ' picking' : ''}${pip && item ? ' pip' : ''}${split ? ' split' : ''}${shown === 'mini' && mirrored && !couch ? ' mirrors' : ''}${(sideways || shown === 'full') && isPhone() ? (fill ? ' zoom' : ' fit') : ''}`}
+      className={`player-frame ${shown}${sideways ? ' sideways' : ''}${hidden ? buffering ? ' idle waiting' : ' idle' : ''}${panel === 'channels' ? ' picking' : ''}${pip && item ? ' pip' : ''}${split ? ' split' : ''}${shown === 'mini' && mirrored && !couch ? ' mirrors' : ''}${(sideways || shown === 'full') && isPhone() ? (fill ? ' zoom' : ' fit') : ''}${shape && !isPhone() ? ' shape-' + shape : ''}`}
       tabIndex={item && shown !== 'mini' ? 0 : -1}
       aria-label={!item ? undefined
         : shown === 'dock' ? 'Player. Enter for full screen'

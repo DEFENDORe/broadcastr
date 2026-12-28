@@ -122,6 +122,7 @@ function rig (dir = join(root, 'r' + ++count)) {
     between: of,
     channelsByEpgKeyCached: () => new Map(Object.values(channels).map((c) => [c.epgKey, [c]])),
     // (looked for in a thread of its own: the answer comes later)
+    guidesFirst: async () => {},
     async programmesCalled (asked) {
       await sleep(5)
       return asked.map(({ title, key }) => guide.list.filter((p) =>
@@ -493,14 +494,48 @@ test('a rule looked up while somebody changes it books only what it is for by th
   assert.equal(titles(), '')
 })
 
-test('extra minutes of a rule are kept within what the dialog offers', async () => {
-  const { rules } = rig().scheduler
+test('hundreds of showings are booked without holding anything up, and none for a rule taken away meanwhile', async () => {
+  const r = rig()
+  const now = Date.now()
+  const shows = Array.from({ length: 10 }, (_, i) => 'Show ' + i)
+  r.guide.list = shows.flatMap((title, s) => Array.from({ length: 50 }, (_, i) => (
+    { title, epgKey: 'g|one', start: now + (i * 10 + s + 1) * HOUR, stop: now + (i * 10 + s + 2) * HOUR })))
+  // (booked by the last of them all at once, as when a guide has been read)
+  const { rules } = r.scheduler
+  const look = rules.look.bind(rules)
+  rules.look = async () => {}
+  const made = []
+  for (const title of shows) made.push(await rules.save({ title, channelId: 'one' }, 'ada'))
+  let reads = 0
+  const { booked } = r.scheduler.sharing
+  r.scheduler.sharing.booked = function () {
+    if (++reads === 2) rules.remove(made[9].id)
+    return booked.call(this)
+  }
+  const { save } = r.scheduler
+  r.scheduler.save = function (s) { const end = performance.now() + 1; while (performance.now() < end); return save.call(this, s) }
+  let last = performance.now(), longest = 0
+  const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now() }, 5)
+  await look()
+  clearInterval(beat)
+  const list = r.scheduler.list()
+  assert.equal(list.length, 450)
+  assert.ok(!list.some((s) => s.title === 'Show 9'))
+  assert.ok(reads > 5 && reads < 60, `${reads} times`)
+  assert.ok(longest < 400, `${longest} ms`)
+})
+
+test('extra minutes of a rule: the server’s where nobody chose, and within what the dialog offers', async () => {
+  const { scheduler } = rig()
+  const { rules } = scheduler
   const pads = async (padBefore, padAfter) => {
     const x = await rules.save({ title: 'Show', padBefore, padAfter }, 'ada')
     return [x.padBefore, x.padAfter]
   }
   const all = [await pads(), await pads(0, 0), await pads(1e6, 1e6), await pads(-5, 'x')]
-  assert.deepEqual(all, [[2, 5], [0, 0], [30, 60], [0, 5]])
+  assert.deepEqual(all, [[0, 0], [0, 0], [30, 60], [0, 0]])
+  scheduler.app.settings.recordPaddingMinutes = 2
+  assert.deepEqual([await pads(), await pads(0, 0), await pads(3, 'x')], [[2, 5], [0, 0], [3, 5]])
   await assert.rejects(rules.save({ title: ' ' }, 'ada'), /title/)
 })
 

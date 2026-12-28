@@ -8,7 +8,7 @@
 
 import { spawn } from 'node:child_process'
 import { open } from 'node:fs/promises'
-import { ff } from './ffmpeg'
+import { askingAs, ff } from './ffmpeg'
 import { findRandomAccess } from '@broadcastr/core/lib/keyframe'
 import { TS } from './ts'
 
@@ -126,7 +126,10 @@ function frame (from: From): Promise<Buffer | null> {
   )
   args.push('-c:v', 'mjpeg', '-q:v', '6', '-f', 'image2pipe', 'pipe:1')
   return new Promise((resolve) => {
-    const p = spawn(ff().ffmpeg, args, { stdio: [piece ? 'pipe' : 'ignore', 'pipe', 'ignore'], windowsHide: true })
+    const p = spawn(ff().ffmpeg, askingAs(args), {
+      stdio: [piece ? 'pipe' : 'ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    })
     const parts: Buffer[] = []
     const timer = setTimeout(() => p.kill('SIGKILL'), TIME_LIMIT)
     p.stdout!.on('data', (d: Buffer) => parts.push(d))

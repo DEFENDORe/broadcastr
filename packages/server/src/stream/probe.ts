@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import type { MediaProbe } from '@broadcastr/core/types'
 import type { FileChapter } from '@broadcastr/core/lib/skips'
-import { ff, redact } from './ffmpeg'
+import { askingAs, ff, redact } from './ffmpeg'
 import type { Dolby } from './vodInfo'
 
 interface AskOptions {
@@ -40,7 +40,7 @@ async function ask (input: string, what: string[], opts: AskOptions): Promise<an
   args.push(input)
   opts.signal?.throwIfAborted()
   const out = await new Promise<string>((resolve, reject) => {
-    const p = spawn(f.ffprobe, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const p = spawn(f.ffprobe, askingAs(args), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     opts.signal?.addEventListener('abort', () => p.kill('SIGKILL'), { once: true })
     let so = '', se = ''
     const t = setTimeout(() => {
@@ -82,7 +82,7 @@ export async function keyframeAt (input: string, t: number, opts: {
   // "+t" counts from the start of the file, like ffmpeg's -ss; a few packets are enough (the first is the one)
   args.push('-read_intervals', `+${(t + 0.002).toFixed(3)}%+#6`, input)
   const out = await new Promise<string>((resolve) => {
-    const p = spawn(f.ffprobe, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    const p = spawn(f.ffprobe, askingAs(args), { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     let so = ''
     const timer = setTimeout(() => { p.kill('SIGKILL'); resolve('') }, opts.timeout ?? 5000)
     p.stdout.on('data', (d) => { so += d })

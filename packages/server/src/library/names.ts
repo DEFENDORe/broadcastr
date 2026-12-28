@@ -17,7 +17,7 @@ export const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp']
  * Raised whenever the names below are read differently: every library then reads its names once more, without looking
  * into the files again (library.ts), and what is known of a title goes with it (carry.ts).
  */
-export const READ_BY = 2
+export const READ_BY = 3
 
 /** Folders nothing in is ever part of a library: what was deleted, and what a system keeps for itself */
 export const NOT_OURS = /^(#recycle|\$recycle\.bin|system volume information|lost\+found)$/i
@@ -59,8 +59,9 @@ export function isSample (path: string, tv = false): boolean {
 }
 
 function tidy (s: string) {
-  return s.replace(/[._]+/g, ' ').replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s*[-([{]+\s*$/, '').replace(/\s+/g, ' ')
-    .trim()
+  // ("[REC]" is a film)
+  return s.replace(/[._]+/g, ' ').replace(/\s*\[(?!rec\])[^\]]*\]\s*/gi, ' ').replace(/\s*[-([{]+\s*$/, '')
+    .replace(/\s+/g, ' ').trim()
 }
 /** Two names that say the same, however they are written */
 const plain = (s: string | undefined) => tidy(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
@@ -142,14 +143,14 @@ export interface EpisodeName {
   date?: string
 }
 
-/** "Season 02", "Staffel 2", "S2", "Season 02 (2009)", "Specials": which season a folder is */
+/** "Season 02", "Staffel 2", "S2", "Season 02 (2009)", "Season 2003", "Specials": which season a folder is */
 function seasonNamed (folder: string): number | undefined {
-  const m = /^(?:season|series|saison|staffel|temporada|stagione|seizoen|s)[\s._-]*(\d{1,3})(?:\s*\((?:19|20)\d{2}\))?$/i
+  const m = /^(?:season|series|saison|staffel|temporada|stagione|seizoen|s)[\s._-]*(\d{1,4})(?:\s*\((?:19|20)\d{2}\))?$/i
     .exec(folder.trim())
   return m ? +m[1] : /^specials?$/i.test(folder.trim()) ? 0 : undefined
 }
 /** "Show.S02.1080p.WEB-DL", "Show S02E03", "Show (Season 2)": a folder with one season, or one episode, of a show */
-const PACK = /^(.+?)[\s._([-]+(?:s(\d{1,3})(?:[\s._-]*e\d{1,4})?|(?:season|saison|staffel)[\s._-]*(\d{1,3}))(?![\p{L}\p{N}])/iu
+const PACK = /^(.+?)[\s._([-]+(?:s(\d{1,4})(?:[\s._-]*e\d{1,4})?|(?:season|saison|staffel)[\s._-]*(\d{1,4}))(?![\p{L}\p{N}])/iu
 
 const foldersOf = (rel: string) => rel.split(/[\\/]/).slice(0, -1)
 
@@ -176,13 +177,16 @@ export function parseEpisodeName (file: string): EpisodeName | null {
     }
   }
   // (a number with a p or an i behind it is no second episode: "S01E02-1080p")
-  let m = new RegExp('^(.*?)[\\s._-]*s(\\d{1,3})[\\s._-]*e(\\d{1,4})'
+  let m = new RegExp('^(.*?)[\\s._-]*s(\\d{1,4})[\\s._-]*e(\\d{1,4})'
     + '((?:[\\s._-]*(?:(?:s\\2[\\s._-]*)?e|-)\\d{1,4}(?!\\d|[pi]\\b))*)(.*)$', 'i').exec(name)
   if (m) return found(m[1], m[2], m[3], m[5], m[4])
-  m = /^(.*?)[\s._-]*\bseason[\s._-]*(\d{1,3})[\s._-]*(?:episode|ep|e)[\s._-]*(\d{1,4})(.*)$/i.exec(name)
+  m = /^(.*?)[\s._-]*\bseason[\s._-]*(\d{1,4})[\s._-]*(?:episode|ep|e)[\s._-]*(\d{1,4})(.*)$/i.exec(name)
   if (m) return found(m[1], m[2], m[3], m[4])
   m = /^(.*?)[\s._-]+(\d{1,2})x(\d{1,3})(-(?:\2x)?\d{1,3}(?!\d|[pix]\b))?(.*)$/i.exec(name)
   if (m) return found(m[1], m[2], m[3], m[5], m[4]?.replace(/\d+x/i, 'e'))
+  // (without the show's name it is a season and an episode only in a folder: "Friends/2x05.mkv")
+  m = foldersOf(file).length ? /^(\d{1,2})x(\d{2,3})(?!\d)(.*)$/i.exec(name) : null
+  if (m) return found('', m[1], m[2], m[3])
   // Daily shows: "Show 2024-03-05"
   m = /^(.*?)[\s._-]+((?:19|20)\d{2})[\s.-](0\d|1[0-2])[\s.-]([0-2]\d|3[01])(?!\d)(.*)$/.exec(name)
   if (m) return { ...found(m[1], m[2], m[3] + m[4], m[5]), date: `${m[2]}-${m[3]}-${m[4]}` }
@@ -234,12 +238,17 @@ export function showOf (rel: string, root: string): { key: string, name: string,
 }
 
 /** Very small .nfo (Kodi XML) reader */
-export function readNfo (xml: string) {
+export function readNfo (whole: string) {
+  const xml = whole.slice(0, 200_000)
   const tag = (t: string) => {
-    const m = new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, 'i').exec(xml)
-    return m ? decode(m[1].trim()) : undefined
+    // (its end is looked for once, and a tag is only so long: a file full of beginnings held the server up)
+    const from = new RegExp(`<${t}(?:\\s[^>]{0,300})?>`, 'i').exec(xml)
+    if (!from) return undefined
+    const rest = xml.slice(from.index + from[0].length)
+    const end = rest.search(new RegExp(`</${t}>`, 'i'))
+    return end < 0 ? undefined : decode(rest.slice(0, end).trim())
   }
-  const uid = /<uniqueid[^>]*type="tmdb"[^>]*>(\d+)</i.exec(xml)?.[1] ?? tag('tmdbid')
+  const uid = /<uniqueid[^>]{0,200}type="tmdb"[^>]{0,200}>(\d+)</i.exec(xml)?.[1] ?? tag('tmdbid')
   // (0 is a number too: a special's season)
   const num = (t: string) => { const v = tag(t); return v && /^\d+$/.test(v) ? Number(v) : undefined }
   // Kodi has several now, of which one is the one to show

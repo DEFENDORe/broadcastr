@@ -48,7 +48,7 @@ export interface XtreamSeriesInfo {
 }
 export interface XtreamAuth {
   user_info?: {
-    auth?: number | string
+    auth?: number | string | boolean | null
     status?: string
     exp_date?: string | number | null
     max_connections?: string | number
@@ -63,7 +63,8 @@ export interface XtreamAuth {
 export function normalizeServer (server: string) {
   let s = server.trim()
   if (!/^https?:\/\//i.test(s)) s = 'http://' + s
-  return s.replace(/\/+$/, '').replace(/\/(player_api\.php|get\.php).*$/i, '')
+  // (what people paste: the address of the playlist, the guide or the portal of the same provider)
+  return s.replace(/\/(player_api|panel_api|get|xmltv)\.php.*$/i, '').replace(/\/c\/?$/, '').replace(/\/+$/, '')
 }
 
 /** What providers answer to a mistyped login, in their own few words ("Invalid login", "Wrong password") */
@@ -78,6 +79,10 @@ function turnedDown (message: unknown) {
   if (said && !(said.length <= 40 && JUST_WRONG.test(said))) return `Your provider turned this login down: “${said}”`
   return "Your provider didn't accept that username or password. Check both for capitals and spaces."
 }
+
+/** Was the login taken? Most say 1, some true, and a few only that the account is active */
+export const accepted = (ui: XtreamAuth['user_info']) => !!ui && (ui.auth === undefined || ui.auth === null
+  ? /^active$/i.test(String(ui.status ?? '')) : /^(1|true)$/i.test(String(ui.auth)))
 
 export class XtreamClient {
   readonly base: string
@@ -96,8 +101,7 @@ export class XtreamClient {
 
   async auth () {
     const a = await this.account()
-    const ok = a?.user_info && String(a.user_info.auth) === '1'
-    if (!ok) throw new Error(turnedDown(a?.user_info?.message))
+    if (!accepted(a?.user_info)) throw new Error(turnedDown(a?.user_info?.message))
     return a
   }
 

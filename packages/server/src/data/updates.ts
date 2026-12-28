@@ -17,7 +17,7 @@ const ASK = () => process.env.BROADCASTR_RELEASES || 'https://api.github.com/rep
 const NOTES = 6000
 
 type Latest = NonNullable<UpdateState['latest']>
-interface Saved { checked: number, latest?: Latest, told?: string }
+interface Saved { checked: number, latest?: Latest, told?: string, error?: string }
 
 /** What is known of how this server was installed: each is updated in its own way */
 function installed (): UpdateState['how'] {
@@ -41,7 +41,6 @@ function readRelease (r: unknown): Latest | null {
 
 export class Updates {
   private timer: ReturnType<typeof setInterval>
-  private error = ''
 
   constructor (private app: App) {
     // (looked at every hour, asked once a day: a server that is started often doesn't ask each time)
@@ -53,13 +52,13 @@ export class Updates {
   private get saved (): Saved { return this.app.db.kvGet<Saved>('update') ?? { checked: 0 } }
 
   state (): UpdateState {
-    const { checked, latest } = this.saved
+    const { checked, latest, error } = this.saved
     return {
       version: VERSION,
       latest,
       isNew: !!latest && newer(latest.version, VERSION),
       checked,
-      error: this.error || undefined,
+      error,
       how: installed(),
     }
   }
@@ -80,13 +79,15 @@ export class Updates {
       const latest = res.ok ? readRelease(await res.json()) : null
       if (!res.ok) res.body?.cancel().catch(() => undefined)
       if (!res.ok && res.status !== 404) throw new Error(`GitHub answered ${res.status}.`)
-      this.error = ''
-      this.app.db.kvSet('update', { ...this.saved, checked: Date.now(), latest: latest ?? undefined } satisfies Saved)
+      this.app.db.kvSet('update', {
+        ...this.saved, checked: Date.now(), latest: latest ?? undefined, error: undefined,
+      } satisfies Saved)
       this.tell()
     } catch (e) {
       // (once a day even then: a server without internet shouldn't ask every hour)
-      this.error = (e as Error).message
-      this.app.db.kvSet('update', { ...this.saved, checked: Date.now() } satisfies Saved)
+      this.app.db.kvSet('update', {
+        ...this.saved, checked: Date.now(), error: (e as Error).message,
+      } satisfies Saved)
     }
     this.app.changed(['update'])
     return this.state()

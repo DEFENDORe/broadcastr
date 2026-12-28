@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Channel } from '@broadcastr/core/types'
 import type { Block } from '../../guide/blocks'
 import { toast, useApp, useIsAdmin } from '../../app/state'
-import { closeDialog, openDialog, openTitle } from '../../app/nav'
+import { navStore, closeDialog, openDialog, openTitle } from '../../app/nav'
 import { versionIds } from '../../player/channelGuide'
 import { Icon } from '../../ui/Icon'
 import { Logo } from '../../ui/Logo'
@@ -47,6 +47,7 @@ function Line ({ icon, name, hint, on, main, run }: {
     <button
       className={'sheet-line' + (on ? ' on' : '') + (main ? ' main' : '')}
       data-nav
+      data-line={name}
       aria-pressed={on}
       data-nav-default={main || undefined}
       onClick={press}
@@ -60,6 +61,9 @@ function Line ({ icon, name, hint, on, main, run }: {
 const Lines = ({ title, children }: { title: string, children: ReactNode }) => (
   <section className="sheet-lines"><h3>{title}</h3>{children}</section>
 )
+
+/** The line that was last pressed, and for which channel: until the panel is open again */
+const lastLine = { of: '', name: '' }
 
 export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
   ch: Channel
@@ -78,7 +82,16 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
   const { rule, stop: stopSeries } = useSeriesRule(ch, p?.title)
   const lines = useRef<HTMLDivElement>(null)
   // In at once on the first thing to do, so the highlight travels here with the panel
-  useEffect(() => { lines.current?.querySelector('button')?.focus({ preventScroll: true }) }, [])
+  // (back from what one of its lines opened, a dialog that took its place: on that line)
+  useEffect(() => {
+    const all = [...lines.current?.querySelectorAll('button') ?? []]
+    const was = lastLine.of === ch.id ? all.find((b) => b.dataset.line === lastLine.name) : undefined
+    lastLine.of = ''
+    const to = was ?? all[0]
+    to?.focus({ preventScroll: !was })
+    // (closed for good, rather than for a dialog in its place: the next time begins at the top)
+    return () => { if (!navStore.get().dialog) lastLine.of = '' }
+  }, [])
 
   const through = live && block ? Math.min(100, (a.now - block.start) / (block.stop - block.start) * 100) : null
   const place = favIds ? favIds.indexOf(ch.id) : -1
@@ -143,7 +156,13 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
           {(p?.desc || about?.overview) && <p>{p?.desc || about?.overview}</p>}
           {asking ? <OnTvCastWaiting /> : <OnTvCast about={about} />}
         </header>
-        <div className="sheet-body" ref={lines} data-nav-lines>
+        <div
+          className="sheet-body" ref={lines} data-nav-lines
+          onClickCapture={(e) => {
+            const name = (e.target as HTMLElement).closest<HTMLElement>('[data-line]')?.dataset.line
+            if (name) { lastLine.of = ch.id; lastLine.name = name }
+          }}
+        >
           <Lines title="This programme">
             {/* (what is being watched right now: to its picture, not from the start again) */}
             {over && recordIt}
@@ -232,6 +251,12 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
               on={state.fav}
               hint={state.fav ? 'In your Favourites' : 'Keep it at the top of the groups'}
               run={a.favourite}
+            />
+            <Line
+              icon="clock"
+              name="Record by time"
+              hint="From one time to another, whatever is on"
+              run={() => openDialog({ kind: 'byTime', channel: ch })}
             />
             {place > 0 && <Line icon="up" name="Move up in Favourites" run={() => shift(-1)} />}
             {place >= 0 && place < favIds!.length - 1 && (

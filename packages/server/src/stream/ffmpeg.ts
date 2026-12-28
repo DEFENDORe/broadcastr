@@ -6,6 +6,7 @@ import type { Readable, Writable } from 'node:stream'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { headersIn } from '@broadcastr/core/lib/streamHeaders'
 import { realAddresses } from './oneConnection'
 
 export interface FfmpegInfo {
@@ -268,6 +269,24 @@ function describe (args: string[]) {
   return { input: input + (seek ? ` (from ${Math.round(Number(seek))} s)` : ''), video, audio, output }
 }
 
+/**
+ * What ffmpeg or ffprobe is told, with an address as it is asked for. What a playlist says to ask with stands behind
+ * the address (core lib/streamHeaders.ts), and goes before the server's own.
+ */
+export function askingAs (args: string[]): string[] {
+  const at = args.findIndex((a) => /^https?:\/\/.*#\|/i.test(a))
+  if (at < 0) return args
+  const { url, headers: { 'user-agent': agent, ...rest } } = headersIn(args[at])
+  const before = args.slice(0, at)
+  const i = before.lastIndexOf('-user_agent')
+  if (agent && i >= 0) before[i + 1] = agent
+  const more = agent && i < 0 ? ['-user_agent', agent] : []
+  const lines = Object.entries(rest).map(([k, v]) => `${k}: ${v}\r\n`).join('')
+  if (lines) more.push('-headers', lines)
+  before.splice(before[at - 1] === '-i' ? at - 1 : at, 0, ...more)
+  return [...before, url, ...askingAs(args.slice(at + 1))]
+}
+
 export function spawnFfmpeg (args: string[], meta: { label: string, kind: FfKind }, stdin = false): FfProc {
   const f = ff()
   if (!f.ok) {
@@ -287,7 +306,7 @@ export function spawnFfmpeg (args: string[], meta: { label: string, kind: FfKind
     '-progress',
     'pipe:2',
     ...(modern ? ['-stats_period', '1'] : []),
-    ...args,
+    ...askingAs(args),
   ]
   const p = spawn(f.ffmpeg, full, {
     stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],

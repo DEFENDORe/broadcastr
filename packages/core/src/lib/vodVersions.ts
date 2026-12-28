@@ -4,17 +4,25 @@
 import type { Movie, Series } from '../types'
 import { qualityOf, type QualityPref } from './variants'
 import { isOwnSource } from './util'
-
-// Leading tags that are clearly a language/region/quality marker (not part of a title like "It: Chapter Two")
-const TAG = '(?:en|eng|english|fr|fre|french|es|spa|de|ger|ita|pt|por|nl|ar|tr|ru|pl|hi|ca|us|usa|uk|gb|au|nz|ie|latam|lat|mx|br|vf|vo|vostfr|multi|4k|uhd|fhd|hd|sd|vod|netflix|nf|amzn|amazon|hbo|dsnp|disney\\+?|apple ?tv\\+?|atvp|hulu)'
-const LEAD = new RegExp(`^\\s*(?:[|[(]\\s*${TAG}\\s*[|\\])]\\s*[-:|]?\\s*|${TAG}\\s*(?:[-:|]|\\s-\\s)\\s*)+`, 'i')
+import { leadTag, tagWords, withoutBrackets } from './leadTag'
 
 /**
- * Any short UPPERCASE code followed by " - " ("ISR - ", "SC-4K - ", "SD/CAM - ") is a playlist tag, never part of
- * a title
+ * A year in brackets of any kind is one: "Film [2024]", "Film {2024}". And a name written as files are,
+ * "The.Film.2024.1080p.WEB-DL.x264-GROUP", is "The Film (2024)": after the year only the copy is described.
  */
-const LEAD_CODE = /^\s*[A-Z]{2,4}(?:[-/][A-Z0-9]{1,4})?\s+[-–]\s+/
-const stripLead = (n: string) => n.replace(LEAD_CODE, '').replace(LEAD, '')
+function readable (n: string): string {
+  const s = /[[{]\s*(?:19|20)\d\d\s*[\]}]/.test(n) ? n.replace(/[[{]\s*((?:19|20)\d\d)\s*[\]}]/g, '($1)') : n
+  if (/\s/.test(s.trim()) || !/[._]/.test(s)) return s
+  const m = /^(.+?)[._]\(?((?:19|20)\d\d)\)?(?:[._](.*))?$/.exec(s)
+  if (m) {
+    const words = `${m[1].replace(/[._]+/g, ' ')} (${m[2]})`
+    const q = qualityOf(m[3] ?? '').label
+    return q === 'Default' ? words : `${words} ${q}`
+  }
+  return /[._](?:2160p|1080p|720p|480p)(?:[._]|$)/i.test(s)
+    ? s.replace(/[._](?:2160p|1080p|720p|480p)(?:[._].*)?$/i, '').replace(/[._]+/g, ' ') : s
+}
+const stripLead = (n: string) => { const r = readable(n); return r.slice(leadTag(r).length) }
 
 /**
  * The year a title ends with, if it is one: a film from 2049 is called that ("Blade Runner 2049"). In brackets it is
@@ -42,7 +50,7 @@ function computeKey (name: string, year?: string): VodKey {
   let t = name.normalize('NFKD').replace(/[̀-ͯ]/g, '')
   t = stripLead(t)
   // Quality/extras first, so a year followed by "FHD" is still found at the end
-  t = t.replace(/\[[^\]]*\]/g, ' ') // [MULTI-SUB], [4K]
+  t = withoutBrackets(t) // [MULTI-SUB], [4K]
     .replace(/\((?!\s*(?:19|20)\d{2}\s*\))[^)]*\)/g, ' ') // (Dubbed), (4K) but not (2022)
     .replace(
       /\b(4k|8k|uhd|fhd|hdr10|hdr|hd|sd|dv|dolby ?vision|hevc|h\.?26[45]|x26[45]|1080p|720p|2160p|480p|web-?dl|webrip|bluray|brrip|remux|multi[- ]?(?:sub|audio)s?|subbed|dubbed|vostfr|extended|director'?s cut|unrated|imax)\b/gi,
@@ -72,10 +80,9 @@ function computeKey (name: string, year?: string): VodKey {
 
 /** Name without language/quality tags, for display: "|EN| Dune Part Two 2024 FHD" → "Dune Part Two 2024" */
 export function displayTitle (name: string): string {
-  const t = stripLead(name)
+  const t = withoutBrackets(stripLead(name))
     // drop "JIM CARREY", "(US)" etc. after the year
     .replace(/(\(\s*(?:19|20)\d{2}\s*\))([^\p{Ll}]*|\s*[([].*)$/u, '$1')
-    .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\((?!\s*(?:19|20)\d{2}\s*\))[^)]*\)/g, ' ')
     .replace(
       /\b(4k|8k|uhd|fhd|hdr10|hdr|hd|sd|hevc|h\.?26[45]|x26[45]|1080p|720p|2160p|480p|multi[- ]?(?:sub|audio)s?)\b/gi,
@@ -83,7 +90,7 @@ export function displayTitle (name: string): string {
     )
     .replace(/\s+/g, ' ').replace(/[\s\-–|:]+$/, '').trim()
     // bare trailing year → "(2024)"
-    .replace(/\s-?\s*((?:19|20)\d{2})$/, (all, year) => isPlainYear(year) ? ` (${year})` : all)
+    .replace(/\s[-–|]?\s*((?:19|20)\d{2})$/, (all, year) => isPlainYear(year) ? ` (${year})` : all)
   return t || name
 }
 
@@ -95,9 +102,10 @@ export function versionLabel (
 ): string {
   const n = item.name
   const parts: string[] = []
-  const lead = n.match(LEAD_CODE)?.[0] ?? n.match(LEAD)?.[0]
+  const lead = leadTag(n)
   if (lead) {
-    const code = lead.replace(/[^a-z0-9+ ]/gi, ' ').trim().split(/\s+/)[0]
+    // (the quality it says is said below)
+    const code = tagWords(lead).find((w) => qualityOf(w).label === 'Default')
     if (code) parts.push(code.toUpperCase())
   }
   const q = qualityOf(n)
@@ -138,6 +146,18 @@ const LANG_OF: Record<string, string> = {
   fr: 'fr',
   fre: 'fr',
   french: 'fr',
+  truefrench: 'fr',
+  vff: 'fr',
+  vfq: 'fr',
+  qc: 'fr',
+  german: 'de',
+  deutsch: 'de',
+  at: 'de',
+  spanish: 'es',
+  latino: 'es',
+  castellano: 'es',
+  esp: 'es',
+  italian: 'it',
   vf: 'fr',
   vostfr: 'fr',
   es: 'es',
@@ -167,9 +187,9 @@ export const setPreferredLang = (lang: string) => { preferredLang = (lang || 'en
 const myLang = () => preferredLang
 /** Language of a copy from its leading tag ("EN - ", "|FR|"), if any */
 export function langOf (name: string): string | undefined {
-  const lead = name.match(LEAD_CODE)?.[0] ?? name.match(LEAD)?.[0]
+  const lead = leadTag(name)
   if (!lead) return undefined
-  for (const w of lead.toLowerCase().split(/[^a-z]+/)) if (LANG_OF[w]) return LANG_OF[w]
+  for (const w of tagWords(lead.toLowerCase()).map((x) => x.toLowerCase())) if (LANG_OF[w]) return LANG_OF[w]
   return undefined
 }
 

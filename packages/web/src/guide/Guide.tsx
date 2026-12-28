@@ -938,7 +938,13 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       onContextMenuCapture={(e) => {
         // (an Android phone sends a right click for the same hold: it has been answered)
         if (hold.current.timer) endHold()
-        if (hold.current.fired) { e.preventDefault(); e.stopPropagation() }
+        if (hold.current.fired) { e.preventDefault(); e.stopPropagation(); return }
+        // On the channel itself: what can be done with it, as with a programme
+        const ch = channels[Math.floor((e.clientY - gridRef.current!.getBoundingClientRect().top) / rowHeight)]
+        if (!ch || !onOpen || !(e.target as HTMLElement).closest('.g-ch')) return
+        e.preventDefault()
+        const blocks = blocksFor(ch)
+        onOpen(ch, blocks.length ? blocks[blockAt(blocks, Date.now())] : null, channels.indexOf(ch))
       }}
       // (it has the arrows to itself, and what the highlight is on is said by `spoken`)
       role="application" aria-label="TV guide" data-nav-container="guide"

@@ -10,6 +10,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import { X509Certificate } from 'node:crypto'
 import type { App } from '../app'
+import { countedAs } from '../http/whoAsks'
 import { isPrivateIp } from '../net/fetch'
 import { getCertificate, AcmeError } from './acme'
 import { openPort, renewPort, closePort, publicAddress, NoMapping, type Mapping, type MapOpts } from './portMap'
@@ -49,6 +50,8 @@ const SOON_AGAIN = 15 * 60_000
 const CERT_AGAIN = [SOON_AGAIN, 30 * 60_000, 3600_000, 2 * 3600_000, 6 * 3600_000]
 /** Connections from outside at once: far more than a home needs, and fewer than a computer has room for */
 const MOST_CONNECTIONS = 500
+/** ...and from one address: a house full of devices needs a fraction of it */
+const MOST_FROM_ONE = 100
 /**
  * A request from outside has so long to arrive (an upload is over by then or broken off), or half-sent ones would
  * stay open for ever. How long the answer takes doesn't count: a film or a channel goes on for hours.
@@ -245,11 +248,19 @@ export class Remote {
 
     // The listener that answers from outside. Without a certificate yet it only refuses, which is fine.
     if (!this.tls) {
-      const server = https.createServer({ minVersion: 'TLSv1.2' }, this.o.onRequest)
+      const server = https.createServer({ minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, this.o.onRequest)
       server.keepAliveTimeout = 65_000
       server.requestTimeout = REQUEST_MS
       server.maxConnections = MOST_CONNECTIONS
       server.on('tlsClientError', () => undefined)
+      const from = new Map<string, number>()
+      server.on('connection', (c: net.Socket) => {
+        const ip = countedAs(c.remoteAddress ?? '')
+        const n = (from.get(ip) ?? 0) + 1
+        if (n > MOST_FROM_ONE) { c.destroy(); return }
+        from.set(ip, n)
+        c.once('close', () => { if (from.get(ip) === 1) from.delete(ip); else from.set(ip, from.get(ip)! - 1) })
+      })
       if (!await this.listen(server, this.tlsPort)) {
         return this.fail(`Port ${this.tlsPort} on this computer is taken by another program; remote access needs it.`)
       }

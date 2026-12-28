@@ -125,7 +125,11 @@ before(async () => {
     return pieces(readFileSync(file))
   }
   const plain = made('made-aac', 'aac')
-  const lists = { Plain: plain, Dolby: made('made-ac3', 'ac3'), Late: soundFrom(2000, plain) }
+  const dolby = made('made-ac3', 'ac3')
+  const lists = {
+    Plain: plain, Dolby: dolby, Late: soundFrom(2000, plain),
+    Mute: soundFrom(Infinity, plain), MuteDolby: soundFrom(Infinity, dolby), Later: soundFrom(5500, dolby),
+  }
   provider = createServer((req, res) => {
     if (req.url === '/list.m3u') {
       res.end('#EXTM3U\n' + Object.keys(lists).map((n) =>
@@ -149,7 +153,7 @@ before(async () => {
   })
   const all = await until('the channels', async () => {
     const l = await api('GET', '/api/channels')
-    return l.length === 3 && l
+    return l.length === 6 && l
   })
   channels = Object.fromEntries(all.map((c) => [c.name, c]))
 })
@@ -177,6 +181,39 @@ test('sound that only starts later is there all the same', { skip }, async () =>
   assert.deepEqual([video?.codec_name, audio?.codec_name], ['h264', 'aac'])
   const later = audio.start_time - video.start_time
   assert.ok(later > 1.6 && later < 2.4, `two seconds after the picture, as it was sent (${later})`)
+})
+
+test('sound that is listed and never comes does not keep the picture back', { skip }, async () => {
+  for (const [name, quality] of [['MuteDolby', 'original'], ['Mute', 'original'], ['MuteDolby', '480p']]) {
+    const { first, video, audio } = await watch(name, quality)
+    assert.equal(video?.codec_name, 'h264', `${name} ${quality}`)
+    assert.ok(first < SOON + 4000, `${name} ${quality}: ${first} ms`)
+    // (where nothing converts it, it had been handed on as it is by the time that was known)
+    if (name === 'MuteDolby') assert.equal(audio, undefined, `${name} ${quality}: a player would wait for it`)
+  }
+})
+
+test('… and is there once it comes', { skip }, async () => {
+  const { tuner } = await api('POST', '/api/play', {
+    kind: 'live', id: channels.Later.id, quality: 'original', caps: {}, lane: 'later', turn: 1,
+  })
+  // What a viewer gets ends where something else is inside, and the player asks for what comes after it
+  let at = 0
+  const read = async (ms) => {
+    const got = []
+    const r = await fetch(`${base}/api/tuners/${tuner.id}/stream?v=later&offset=${at}`, {
+      headers: { cookie }, signal: AbortSignal.timeout(ms),
+    })
+    try { for await (const chunk of r.body) got.push(chunk) } catch (e) { assert.equal(e.name, 'TimeoutError') }
+    at += Buffer.concat(got).length
+    const file = join(dir, 'later.ts')
+    writeFileSync(file, Buffer.concat(got))
+    const { streams } = JSON.parse(run('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file]).stdout)
+    return streams.map((s) => s.codec_name).sort()
+  }
+  assert.deepEqual(await read(15_000), ['h264'])
+  assert.deepEqual(await read(4000), ['aac', 'h264'])
+  await api('POST', `/api/admin/tuners/${tuner.id}/stop`)
 })
 
 test('the limit on conversions counts what is watched, not what was just left', { skip }, async () => {

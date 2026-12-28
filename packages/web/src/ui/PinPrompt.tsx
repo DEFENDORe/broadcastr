@@ -20,6 +20,9 @@ interface Ask {
 
 const store = createStore<{ ask: Ask | null }>({ ask: null })
 
+/** Somebody is being asked for the PIN right now */
+export const pinAsked = () => !!store.get().ask
+
 /** Shows the prompt; resolves true once `verify` accepts a PIN, false if cancelled, or no longer wanted (`signal`) */
 export function askPin (
   title: string, verify: (pin: string) => Promise<unknown>, body?: string, signal?: AbortSignal
@@ -115,7 +118,7 @@ export function PinPrompt () {
           autoComplete="off"
           maxLength={8}
           aria-label={err || 'Parental PIN'}
-          value={pin} placeholder="••••" onChange={(e) => { setPin(e.target.value.replace(/\D/g, '')); setErr('') }}
+          value={pin} placeholder="PIN" onChange={(e) => { setPin(e.target.value.replace(/\D/g, '')); setErr('') }}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); ask.done(false) } }}
         />
         {err && <p className="error-text small">{err}</p>}

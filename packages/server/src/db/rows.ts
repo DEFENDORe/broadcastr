@@ -47,7 +47,7 @@ export function toChannel (r: Row): Channel {
   const shown = look?.name ?? (tidy ? tidyName(c.name) : c.name)
   if (shown !== c.name) { c.given = c.name; c.name = shown }
   if (look?.logo) c.logo = look.logo
-  return hide(c, 'url')
+  return hide(c, 'url', 'tvgName')
 }
 export function channelParams (c: Channel & { extra?: Record<string, unknown> }) {
   return [

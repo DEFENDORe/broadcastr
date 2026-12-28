@@ -105,6 +105,8 @@ export interface Channel {
   logo?: string
   /** tvg-id / epg_channel_id from the provider (lowercased) */
   tvgId?: string
+  /** M3U: what a playlist says it is called in guides, where that isn't its name. Stays on the server */
+  tvgName?: string
   /**
    * Resolved at load time by the guide matcher (`${epgSourceId}|${channel id}`); not stored. Older rows may
    * carry a legacy value.
@@ -323,6 +325,8 @@ export interface Schedule {
   error?: string
   /** A reminder that has gone to the phone */
   told?: boolean
+  /** From one time to another, whatever is on: it follows no programme, and has no extra minutes */
+  byTime?: boolean
   /** It has been shown already: saved from the provider's catch-up archive, when there is a stream to spare */
   archive?: boolean
   /** It was to be recorded when it was on, and this is why that came to nothing (or to a part of it) */
@@ -422,6 +426,8 @@ export interface SeriesRule {
   newOnly: boolean
   /** Keep at most this many recordings (oldest deleted first); 0 = keep all */
   keep: number
+  /** Only what begins within an hour of this time of day (minutes after midnight, on a clock in `zone`) */
+  around?: { at: number, zone: string }
   /** Extra minutes before/after */
   padBefore: number
   padAfter: number

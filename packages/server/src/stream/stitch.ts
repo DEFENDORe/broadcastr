@@ -91,7 +91,8 @@ export class Stitcher {
   private kept = 0
   private patAt = -1
 
-  constructor (private now: () => number = Date.now) {}
+  /** `asItBegins`: what it is given has been through another one of these, and its clock is left as it begins */
+  constructor (private now: () => number = Date.now, private asItBegins = false) {}
 
   /**
    * A new connection to the provider: what comes next may overlap, or have another clock. `fresh`: it does have
@@ -118,7 +119,7 @@ export class Stitcher {
   private begin (raw: number) {
     if (this.begun) return
     this.begun = true
-    if (raw > LATE) this.shift = 10 * SEC - LATE
+    if (raw > LATE && !this.asItBegins) this.shift = 10 * SEC - LATE
   }
 
   /** Whole packets in, whole packets out (changed in place; some may be left out) */

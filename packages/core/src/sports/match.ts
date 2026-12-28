@@ -2,6 +2,7 @@
 
 import type { Channel, Programme } from '../types'
 import { normalizeName } from '../lib/epgMatch'
+import { tidyName } from '../lib/tidyName'
 import { HOUR } from '../lib/util'
 import { LEAGUES, leagueById, type Game, type League, type Team } from './espn'
 
@@ -19,6 +20,14 @@ export interface WatchOption {
 
 /** From when to when to ask an archive for, and where in it to begin */
 export interface Replay { start: number, stop: number, from: number }
+
+/**
+ * Where a game that is over can still be watched: once it is, its channels show something else. What is left is the
+ * archive, a showing again, and a channel whose programme of the game is still on.
+ */
+export const afterGame = (g: Pick<Game, 'start'>, options: WatchOption[], now: number) =>
+  options.filter(({ replay, rerun, programme: p }) =>
+    replay || rerun || (p && p.start <= g.start + HOUR && p.stop > now))
 
 /** Lowercase, accents removed, punctuation → spaces, padded so we can test whole words with includes(). */
 export function norm (s: string) {
@@ -121,12 +130,13 @@ interface Named {
 }
 const named = (c: Channel): Named => {
   const text = norm(c.name)
+  const bare = tidyName(c.name)
   return {
     c,
     text,
-    name: text.replace(/^ (ca|us|usa|uk|en)\s/, ' '),
+    name: norm(bare).replace(/^ (ca|us|usa|uk|en)\s/, ' '),
     lower: c.name.toLowerCase(),
-    whole: c.epgKey ? undefined : normalizeName(c.name.replace(/^\s*(ca|us|usa|uk|en)\s+/i, '')),
+    whole: c.epgKey ? undefined : normalizeName(bare.replace(/^\s*(ca|us|usa|uk|en)\s+/i, '')),
   }
 }
 

@@ -21,6 +21,7 @@ buildSync({
       export { Parental } from './data/parental'
       export { Catalog } from './data/catalog'
       export { Sports } from './data/sports'
+      export { Backups } from './backup/backups'
       export { DEFAULT_PREFS } from '@broadcastr/core/prefs'`,
     resolveDir: src,
   },
@@ -31,7 +32,7 @@ buildSync({
   bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'worker.mjs'), banner: { js }, logLevel: 'silent',
 })
 const {
-  Db, Queries, Joins, Lineup, Parental, Catalog, Sports, DEFAULT_PREFS,
+  Db, Queries, Joins, Lineup, Parental, Catalog, Sports, Backups, DEFAULT_PREFS,
 } = await import(pathToFileURL(join(dir, 'lib.mjs')).href)
 
 const HOUR = 3600_000
@@ -227,4 +228,43 @@ test('a slow read lets others write, and ends with the database', async () => {
   const [one, two] = await Promise.all([sports.sportyProgrammes(Date.now()), sports.sportyProgrammes(Date.now())])
   assert.equal(one, two)
   assert.equal(one.filter((p) => p.title === 'Hockey tonight').length, 5)
+})
+
+test('while a guide is read in, the games go by the one from before', async () => {
+  const sports = new Sports(app, q)
+  let reading = true
+  sports.readingGuide = () => reading
+  const first = sports.sportyProgrammes(Date.now())
+  app.changed(['programmes'])
+  assert.equal(sports.sportyProgrammes(Date.now()), first, 'not gone through again with every few hundred programmes')
+  await first
+  reading = false
+  assert.notEqual(sports.sportyProgrammes(Date.now()), first, 'and once it is there, by the new one')
+})
+
+test('a long list by name is in the order of its names', async () => {
+  const add = db.raw.prepare('INSERT INTO series (id, source_id, name, grp) VALUES (?, ?, ?, ?)')
+  const names = Array.from({ length: 3456 }, (_, i) => `Show ${(i * 7919) % 3456} ${i % 3 ? 'é' : 'E'}`)
+  db.tx(() => { names.forEach((name, i) => add.run('s' + i, 'p', name, 'Shows')) })
+  app.changed(['series'])
+  const ada = who('ada')
+  const got = (await q.vodFor(ada, 'series', 'all', 'name')).map((x) => x.name)
+  const { compare } = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+  assert.deepEqual(got, [...names].sort(compare))
+  assert.equal((await q.vodFor(ada, 'series', 'all')).length, names.length)
+})
+
+test('a small database is written out anew when much of it is empty, a big one is not', () => {
+  const run = (used, free) => {
+    const done = []
+    const pages = { 'PRAGMA page_count': used + free, 'PRAGMA freelist_count': free, 'PRAGMA page_size': 4096 }
+    const db = { get: (sql) => ({ n: pages[sql] }), exec: (sql) => done.push(sql) }
+    const it = Object.assign(Object.create(Backups.prototype), { app: { db, log () {} }, quiet: () => true, compactDue: true })
+    it.compact()
+    it.compact()
+    return done
+  }
+  assert.deepEqual(run(20_000, 9_000), ['VACUUM'])
+  assert.deepEqual(run(20_000, 1_000), [])
+  assert.deepEqual(run(250_000, 150_000), [], 'a gigabyte: everything would stand still for a minute')
 })

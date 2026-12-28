@@ -250,6 +250,14 @@ export function ProgrammeCard ({ ch, block, lineup, favIds, onMore, onDone }: {
             run={() => void go(a.favourite)}
           />
         )}
+        {whole && (
+          <Item
+            icon="clock"
+            name="Record by time…"
+            tip="Record this channel from one time to another, whatever is on"
+            run={() => openDialog({ kind: 'byTime', channel: ch })}
+          />
+        )}
         {whole && place > 0 && (
           <Item icon="up" name="Move up in Favourites" run={() => void go(() => moveFavourite(favIds!, ch.id, -1))} />
         )}

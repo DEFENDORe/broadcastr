@@ -27,6 +27,8 @@ const load = async (file) => {
 let dir, server, provider, cookie = ''
 /** The playlist as it is now, and what the Xtream provider does not answer */
 let playlist = [], busy = new Set(), asked = 0
+/** A playlist as another provider writes it, word for word (`/other.m3u`) */
+let written = ''
 /** The lists the Xtream provider sends with nothing in them, and the programmes in its guide */
 let empty = new Set(), guide = []
 /** The guide breaks off before its end */
@@ -108,6 +110,7 @@ before(async () => {
       res.write(all.slice(0, -20), () => setTimeout(() => res.destroy(), 200))
       return
     }
+    if (url.pathname === '/other.m3u') { res.end(written); return }
     if (url.pathname !== '/list.m3u') { res.writeHead(404); res.end(); return }
     asked++
     const send = () => res.end('#EXTM3U\n' + playlist.map(({ name, group, at, says = '' }) =>
@@ -297,6 +300,40 @@ test('one odd entry in a list costs that entry, not the list', async () => {
   } finally {
     odd = {}
     await api('DELETE', `/api/sources/${from.id}`)
+  }
+})
+
+test('a playlist written another way: its numbers, groups, seasons in words, and the name a guide knows', async () => {
+  const at = (n) => `http://three.test/${n}`
+  guide = ['Morning Report']
+  // (no first line, the group a line earlier or behind the channel, and nothing that says what is an episode)
+  written = [
+    '#EXTINF:-1 tvg-name="One News" tvg-chno="101" group-title="UK ★ News;Public",UK ★ ONE 24 ᶠᴴᴰ', at('a'),
+    '#EXTGRP:UK ★ News', '#EXTINF:-1,UK ★ TWO', '#EXTVLCOPT:http-user-agent=A Player/1', at('b'),
+    '#EXTINF:-1 group-title="Shows",Harbour Staffel 1 Folge 2', at('c.mkv'),
+    '#EXTINF:-1 group-title="Shows",Harbour Folge 3', '#EXTINF:-1 tvg-type="series" group-title="Shows",Harbour Folge 3', at('d'),
+  ].join('\n')
+  const made = await api('POST', '/api/sources', {
+    name: 'Other', type: 'm3u', enabled: true, url: `http://127.0.0.1:${PROVIDER}/other.m3u`, refresh: true,
+  })
+  const epg = await api('POST', '/api/epg', { name: 'Its guide', url: `http://127.0.0.1:${PROVIDER}/guide.xml`, enabled: true })
+  try {
+    await until('it is in', async () => (await source(made.id)).lastSync)
+    const now = await channels(made.id)
+    assert.deepEqual(now.map((c) => [c.num, c.group]).sort((a, b) => a[0] - b[0]), [[1, 'UK ★ News'], [101, 'UK ★ News']])
+    assert.ok(!JSON.stringify(now).includes('A Player') && !JSON.stringify(now).includes('tvgName'), 'stays on the server')
+    const [show] = (await api('GET', '/api/vod?kind=series&group=all')).filter((x) => x.sourceId === made.id)
+    const episodes = await api('GET', `/api/series/${encodeURIComponent(show.id)}/episodes`)
+    assert.deepEqual([show.name, episodes.map((e) => [e.season, e.episode])], ['Harbour', [[1, 2], [1, 3]]])
+    const id = now.find((c) => c.num === 101).id
+    await api('POST', `/api/epg/${encodeURIComponent(epg.id ?? 'x')}/refresh`).catch(() => undefined)
+    await until('the guide knows it by the other name', async () =>
+      JSON.stringify(await api('POST', '/api/guide/of', { channelIds: [id], ids: [id] })).includes('one'))
+  } finally {
+    await api('DELETE', `/api/sources/${made.id}`)
+    for (const e of await api('GET', '/api/epg')) {
+      if (e.name === 'Its guide') await api('DELETE', `/api/epg/${encodeURIComponent(e.id)}`)
+    }
   }
 })
 

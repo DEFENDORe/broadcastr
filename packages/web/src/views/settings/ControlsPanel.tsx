@@ -53,6 +53,7 @@ const CONTROLS: { title: string, rows: [string, string, string][] }[] = [
     ['Close the video', '', shell?.tv ? 'Hold View, or B in the side menu' : 'Hold View'],
     ['Volume', '+ −  (a movie in full screen: ↑ ↓)', 'Right stick up, down'],
     ['Mute', 'M', ''],
+    ['Faster, slower (not live)', '> <', ''],
     ['Show the controls (full screen)', 'Enter', 'A'],
     ['Full screen', 'F', 'A on the channel that is playing'],
     ['Picture in picture', 'P', ''],

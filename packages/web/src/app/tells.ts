@@ -35,7 +35,8 @@ function said (e: unknown) {
   return `${e.name}: ${e.message}${where.length ? ` (${where.join(' < ')})` : ''}`
 }
 
-export function installTells () {
+/** `pinAsked`: is somebody being asked for the PIN right now? (Handed in, as what asks leads back here.) */
+export function installTells (pinAsked: () => boolean) {
   window.addEventListener('error', (e) => {
     if (e.error || e.message) fault('hit an error', said(e.error ?? e.message))
   })
@@ -73,7 +74,7 @@ export function installTells () {
     const s = playerStore.get()
     const id = s.item ? itemId(s.item) : ''
     const key = s.item ? `${s.item.kind} ${id} ${s.item.kind === 'catchup' ? s.item.programme.start : ''}` : null
-    const seen = { key: gone ? null : key, status: s.status, waiting: s.waiting, error: s.error }
+    const seen = { key: gone ? null : key, status: s.status, waiting: s.waiting, error: s.error, asks: pinAsked() }
     // (what ended is told with what was known of it, before what comes next takes its place)
     const all = diary.look(Date.now(), seen)
     for (const t of all.filter((x) => x.what === 'ended')) send(t)

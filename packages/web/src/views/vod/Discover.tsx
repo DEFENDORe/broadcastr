@@ -7,7 +7,7 @@
 // With a keyboard, a controller or a remote the picture at the top is of whatever the highlight is on, so a title
 // says what it is before it is opened. With a mouse it stays what it was: the first of what is watched most.
 
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { DiscoverRow } from '@broadcastr/core/lib/discover'
 import type { ContinueItem } from '@broadcastr/core/prefs'
 import type { Movie, Series } from '@broadcastr/core/types'
@@ -15,6 +15,7 @@ import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import { openTitle } from '../../app/nav'
 import { useCouch } from '../../input/couch'
 import { keysMode } from '../../input/mode'
+import { lastInGroup } from '../../input/spatial'
 import { useLight } from '../../lib/light'
 import { ContinueShelf } from '../../ui/ContinueRow'
 import { Icon } from '../../ui/Icon'
@@ -31,6 +32,8 @@ const RESTS = 260
 /** Rows and titles on a device that is slow at drawing */
 const LIGHT_ROWS = 8
 const LIGHT_TITLES = 12
+/** So many rows are drawn at once, and as many with each step after that: all thirty took a slow TV two seconds */
+const AT_ONCE = 4
 
 export function Discover ({ kind, rows, resume, onAll }: {
   kind: 'movie' | 'series'
@@ -57,6 +60,16 @@ export function Discover ({ kind, rows, resume, onAll }: {
   const [lit, setLit] = useState<Title | null>(null)
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(resting.current), [])
+  // (down to the row the highlight was on, or coming back from a title there would be nothing to come back to)
+  const was = useMemo(() => (shown ?? []).reduce((at, r, i) => (lastInGroup('disc-' + r.key) ? i : at), -1), [shown])
+  const [steps, setSteps] = useState(1)
+  const drawn = Math.max(steps * AT_ONCE, was + 2)
+  const more = !!shown && drawn < shown.length
+  useEffect(() => {
+    if (!more) return
+    const t = setTimeout(() => startTransition(() => setSteps((n) => Math.max(n, Math.ceil(drawn / AT_ONCE)) + 1)), 50)
+    return () => clearTimeout(t)
+  }, [more, drawn])
   if (!shown) return <DiscoverSkeleton />
   const first = shown[0]?.items[0]
   const featured = (lit && byId.get(lit.id)) || first
@@ -76,7 +89,10 @@ export function Discover ({ kind, rows, resume, onAll }: {
       {genres.length > 0 && (
         <div className="disc-genres" data-nav-top data-nav-group="disc-genres" role="group" aria-label="Genres">
           {genres.map((g) => (
-            <button key={g.key} className="chip" data-nav onClick={() => onAll(g)} title={`All ${g.name}`}>
+            <button
+              key={g.key} className="chip" data-nav data-nav-id={g.key}
+              onClick={() => onAll(g)} title={`All ${g.name}`}
+            >
               {g.name}
             </button>
           ))}
@@ -84,7 +100,7 @@ export function Discover ({ kind, rows, resume, onAll }: {
       )}
       <div className="disc-rows" data-nav-default>
         {resume.length > 0 && <div data-nav-top><ContinueShelf items={resume} /></div>}
-        {shown.map((row, i) => (
+        {shown.slice(0, drawn).map((row, i) => (
           <Strip key={row.key} kind={kind} row={row} onAll={onAll} top={i === 0 && !resume.length} />
         ))}
       </div>

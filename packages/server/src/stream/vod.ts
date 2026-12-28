@@ -24,7 +24,7 @@ import { overOneConnection } from './oneConnection'
 import { FilmLanes } from './filmLanes'
 import { superseded } from './players'
 import { keepsFilms, keptAddress, noteSeen, seenOf } from './filmKept'
-import { NotTheFilm } from './askFilm'
+import { NotTheFilm, nobodyThere } from './askFilm'
 import { sendFilm } from './sendFilm'
 import { probe, keyframeAt } from './probe'
 import type { Video } from './chip'
@@ -741,9 +741,9 @@ export class Vod {
       // (what else went wrong names the provider's address, which is nobody's business)
       const server = this.serverOf(it)
       const why = e instanceof NotTheFilm ? (server ? serverSays(server, e.status) : refusedFile(e.status))
-        : e instanceof UpstreamError ? (server ? serverSays(server) : "Your provider didn't answer.")
+        : e instanceof UpstreamError ? (server ? serverSays(server) : SILENCE)
           : (e as Error).message
-      this.failed(ctx, it, why, !!server, why === FULL || isNoRoom(e))
+      this.failed(ctx, it, why, !!server || nobodyThere(e), why === FULL || isNoRoom(e))
       const gone = e instanceof NotTheFilm && (e.status === 404 || e.status === 410)
       if (server && gone) this.mediaServers?.lookAgain(it.sourceId)
       if (e instanceof NotTheFilm) throw new HttpError(isLimitStatus(e.status) ? 503 : e.status, why)
@@ -1011,6 +1011,8 @@ export class Vod {
         toSdr = undefined
         continue
       }
+      // (nor would repackaging or converting it bring anything, and what ffmpeg says of it is no help)
+      if (slot?.away && !server) { this.failed(ctx, it, SILENCE, true); break }
       const says = server && serverSaysOf(server, err)
       this.failed(ctx, it, says || inWords(err), !!says || (it.local && hopeless(err)))
       // When ffmpeg can't even open the input, wait and try again before giving up (unless the provider has been
@@ -1106,8 +1108,8 @@ export class Vod {
       if (item) this.problems.delete(`${user.id}:${item.id}`)
       const lost = () => {
         const server = item && this.serverOf(item)
-        const why = server ? serverSays(server) : slot?.full() ? FULL : STOPPED
-        if (item) this.failed(ctx, item, why, !!server)
+        const why = server ? serverSays(server) : slot?.full() ? FULL : slot?.away ? SILENCE : STOPPED
+        if (item) this.failed(ctx, item, why, !!server || !!slot?.away)
         if (opened) hls.breakOff(opened, why)
       }
       // (catch-up is only known by its address: counted all the same, or a recording can't ask for its stream)
@@ -1396,6 +1398,8 @@ const timed = (it: VodItem) =>
 /** Why a provider wouldn't hand out a file, in words */
 const FULL = 'Your provider says all its streams are in use. If nothing else is playing, give it two minutes before you ' +
   'try again: it may not have noticed yet that the last one ended.'
+/** Nobody was there when it was asked for */
+const SILENCE = "Your provider didn't answer."
 const STOPPED = 'Your provider stopped sending this film. Try again in a few minutes.'
 const refusedFile = (status: number) =>
   isLimitStatus(status) ? FULL
