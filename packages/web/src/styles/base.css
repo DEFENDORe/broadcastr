@@ -1,0 +1,188 @@
+/* Colours and sizes with a name, the page itself, and the few words any page may use (.muted, .row, .grow). */
+
+/* broadcastr styles. No framework: small, fast, themeable with CSS variables. */
+:root {
+  --bg: #0b0f15;
+  --bg2: #111720;
+  --panel: #151c27;
+  --panel2: #1b2431;
+  --line: #243041;
+  --text: #e8edf4;
+  --muted: #8c99ab;
+  --accent: #4f9cff;
+  --accent2: #ff5c7a;
+  --live: #ff3b5c;
+  --ok: #34c77b;
+  --focus: #ffd24d;
+  --radius: 10px;
+  --rail: 92px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f3f5f8; --bg2: #e9edf2; --panel: #ffffff; --panel2: #f1f4f8; --line: #d7dee8;
+  --text: #121821; --muted: #5d6b7e; --shadow: 0 10px 30px rgba(20, 30, 50, .15);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--text); font: 14px/1.4 var(--font); -webkit-font-smoothing: antialiased;
+  overflow: hidden; overscroll-behavior: none;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:disabled { opacity: .45; cursor: default; }
+img { display: block; }
+h1, h2, h3 { margin: 0 0 .5em; line-height: 1.2; }
+h1 { font-size: 26px; }
+h2 { font-size: 18px; }
+h3 { font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+p { margin: 0 0 .8em; }
+code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: .92em; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.pad { padding: 16px; }
+.grow { flex: 1; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.row.end { justify-content: flex-end; }
+.row.center { justify-content: center; }
+.error-text { color: #ff8a8a; }
+
+/* Focus ring for keyboard / controller (not for mouse clicks) */
+:focus { outline: none; }
+
+input[type=text], input:not([type]), input[type=password], input[type=number], input[type=url], select {
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%;
+  min-width: 0;
+}
+input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+select { width: auto; }
+
+@media (max-width: 900px) { :root { --rail: 0px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; }
+  /* (once: one that never ends is somewhere else in it with every frame, which is flicker. What turns or runs
+     along while something is on its way goes on as it was, or it would look stuck.) */
+  *:not(.spinner, .pspin, .pspin *, .bar.indeterminate *), *::before, *:not(.zap-wait)::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  }
+}
+
+details summary { cursor: pointer; margin-bottom: 6px; }
+
+/* =====================================================================================
+   2026-12 design refresh: one typeface, calmer surfaces, clearer hierarchy.
+   ===================================================================================== */
+:root {
+  --bg: #090b10;
+  --bg2: #0e1117;
+  --panel: #13171f;
+  --panel2: #1a1f29;
+  --panel3: #222835;
+  --line: rgba(255, 255, 255, .075);
+  --line2: rgba(255, 255, 255, .13);
+  --text: #eef1f6;
+  --muted: #8f9aab;
+  --accent: #5b9dff;
+  /* (behind white words: dark enough for them. --accent is for words and marks on the page) */
+  --accent-strong: #2c70e8;
+  --accent-hover: #2462d0;
+  --live: #ff3d55;
+  --ok: #3ccf8e;
+  --warn: #f5b546;
+  --radius: 12px;
+  --shadow: 0 12px 32px rgba(0, 0, 0, .45);
+  --font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+[data-theme="light"] {
+  --bg: #f4f6f9; --bg2: #eceff4; --panel: #ffffff; --panel2: #f2f4f8; --panel3: #e7ebf1;
+  --line: rgba(10, 20, 40, .09); --line2: rgba(10, 20, 40, .16);
+  --text: #111722; --muted: #5b6779;
+}
+body { font: 14px/1.45 var(--font); font-feature-settings: "cv11", "ss01"; letter-spacing: -.005em; }
+h1 { font-size: 28px; font-weight: 750; letter-spacing: -.025em; }
+h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+h3 { font-size: 12px; font-weight: 700; letter-spacing: .07em; }
+
+/* inputs */
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea {
+  background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 9px 12px;
+  transition: border-color .15s, box-shadow .15s;
+}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):focus, select:focus, textarea:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91,157,255,.18); outline: none;
+}
+
+/* ---------- iPhone / home-screen app: notch, status bar and home indicator ----------
+   The page draws under the status bar (black-translucent) so it can use the whole screen;
+   these keep content out from under the notch, status bar and home indicator. */
+:root {
+  --sa-top: env(safe-area-inset-top, 0px); --sa-bottom: env(safe-area-inset-bottom, 0px);
+  --sa-left: env(safe-area-inset-left, 0px); --sa-right: env(safe-area-inset-right, 0px);
+}
+
+/* Home-screen app (no browser toolbars): size to the whole screen. iOS can report the viewport a
+   status-bar-height short there, leaving dead space under the tab bar; the large viewport unit and
+   the screen height don't come up short. */
+@media all and (display-mode: standalone), all and (display-mode: fullscreen) {
+  html, body { height: 100vh; height: 100lvh; }
+}
+
+/* ---------- Phones: bars, edges and the bottom of the screen ---------- */
+/* The page behind the app is the colour of the bars. Safari on iOS 26 floats its address bar over
+   a strip the page can't draw in and tints it with this colour, so the tab bar reads as running
+   to the bottom of the screen instead of stopping short with a dark gap under it. The same goes
+   for the status-bar strip above the top bar. */
+@media (max-width: 900px) { html, body { background: var(--bg2); } }
+
+/* ---------- Activity → Server ---------- */
+:root { --viz-1: #338ced; --viz-2: #e76624; --viz-3: #00a888; }
+
+/* ---------- Logos that would vanish into the page (ui/Logo.tsx works out each logo's tone) ----------
+   A dark logo on the dark theme, or a white one on the light theme, gets a plate of the other
+   tone; one with both tones gets a plate between the two. */
+:root { --plate-light: #dde3ec; --plate-dark: #1f2836; --plate-mid: #8a94a4; }
+
+/* =====================================================================================
+   Light theme, second pass. The first one only swapped the greys, which left white boxes on a
+   grey page. This gives the theme some colour of its own: a cool page with a soft wash of the
+   accent behind it, a navy rail, cards that sit on the page with a soft shadow, a deeper accent
+   that reads on white, and a guide whose programmes take a light tint of their genre.
+   Colours and shadows only: nothing here changes a size or a position.
+   ===================================================================================== */
+[data-theme="light"] {
+  --bg: #f2f5fb; --bg2: #e9eef7; --panel: #ffffff; --panel2: #f1f5fc; --panel3: #e1e8f5;
+  --line: rgba(22, 42, 88, .10); --line2: rgba(22, 42, 88, .19);
+  --text: #0e1626; --muted: #52607a;
+  --accent: #2f6fed; --accent-strong: #2563eb; --accent-hover: #1d55d0;
+  --live: #e5243f; --ok: #0f9d58; --warn: #b7791f; --focus: #f08c00;
+  --shadow: 0 14px 34px rgba(22, 42, 88, .18);
+  --lift: 0 1px 2px rgba(22, 42, 88, .06), 0 6px 20px rgba(22, 42, 88, .07);
+}
+
+/* ==================== The highlight (keyboard and controllers) ====================
+   One ring floating over the page, placed by input/highlight.ts. Nothing it is drawn on can cut
+   it off, so controls get no outlines of their own: what they add when they have the focus is a
+   fill, below. */
+:root { --ring: #fff; --ring-edge: rgba(0, 0, 0, .55); --lit: rgba(255, 255, 255, .13); }
+[data-theme="light"] { --ring: #1463e0; --ring-edge: rgba(255, 255, 255, .9); --lit: rgba(20, 99, 224, .12); }
+
+/* ---------- Light mode, less bright ----------
+   The page a tone darker and the panels off-white, so it doesn't glare in a room that isn't bright. What was written
+   in as plain white above follows the panels here (the guide's rules again, in their order, as the later one wins). */
+[data-theme="light"] {
+  --bg: #dde3ed; --bg2: #d2d9e5; --panel: #eaeef4; --panel2: #e0e6ef; --panel3: #d0d8e5;
+  --line: rgba(22, 42, 88, .14); --line2: rgba(22, 42, 88, .25); --muted: #4a5770;
+}
+
+/* ---- Touch: what makes a page in a browser feel like one, taken away ---- */
+/* Two quick taps on a button (skip, channel up) are two taps, not a zoom. Panning and pinching are as they were. */
+html { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+/* The app's own controls aren't text to select, and a poster isn't a picture to save: a long press is the
+   app's. What is there to be read or copied still can be. */
+@media (hover: none) { body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }

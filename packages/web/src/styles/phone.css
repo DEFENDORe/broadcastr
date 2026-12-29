@@ -1,0 +1,58 @@
+/* Phones: the bars at the top and the bottom, and the edges of their screens. */
+
+html.ios-standalone, html.ios-standalone body { height: 100vh; height: 100lvh; }
+
+/* Phone held sideways with nothing playing */
+.rotate-hint {
+  position: fixed; inset: 0; z-index: 400; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; padding: 24px calc(24px + var(--sa-right)) 24px calc(24px + var(--sa-left));
+  background: var(--bg); color: var(--muted); text-align: center;
+}
+.rotate-hint b { color: var(--text); font-size: 18px; }
+.rotate-hint span { max-width: 380px; font-size: 14px; }
+.rotate-phone {
+  display: grid; place-items: center; width: 46px; height: 74px; border: 2.5px solid var(--text);
+  border-radius: 10px; color: var(--accent); animation: turnUpright 2.4s ease-in-out infinite;
+}
+@keyframes turnUpright { 0%, 25% { transform: rotate(-90deg); } 55%, 100% { transform: rotate(0deg); } }
+
+.pt-title {
+  margin: 0; font-size: 19px; font-weight: 750; letter-spacing: -.01em; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-seg { margin: 0 0 0 -6px; flex-wrap: nowrap; border-radius: 999px; }
+.pt-seg button { border-radius: 999px; }
+.pt-seg button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 14px; }
+.pt-btn {
+  position: relative; flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%;
+  color: var(--muted);
+}
+.pt-btn:active { background: var(--panel2); }
+.pt-btn.on { color: var(--accent); }
+
+@media (max-width: 900px) { .phone-tabs .rail-item .icon { width: 25px; height: 25px; } }
+
+@media (max-width: 350px) {
+  .pt-seg button .icon { display: none; }
+  .pt-btn { width: 38px; }
+}
+
+/* ---------- Phones: movie and show pages start with the title, not a big poster ---------- */
+.phone-top .pt-back { flex: none; margin-left: -4px; margin-right: 10px; padding: 6px 12px 6px 8px; font-size: 14px; }
+.phone-top.in-detail .pt-title { font-size: 17px; color: var(--muted); }
+
+/* ---------- Phones: Now playing in the top bar, and a Live TV toolbar that fits in one row ----------
+   The row used to hold five things and showed three letters of the group's name. Now playing
+   moved up beside Search and Settings (it belongs to the whole app), Jump is a clock button, and
+   the group's name gets all the room that is left, on two lines when it needs them. */
+.pt-np .icon { color: var(--live); }
+.phone-top.has-np .pt-seg button { padding: 6px 10px; }
+
+@media (max-width: 370px) { .phone-top.has-np .pt-seg button .icon { display: none; } }
+
+/* (the top bar has a button more now: the Guide / Sports switch makes room, as it did for Now playing) */
+.phone-top .pt-seg button { padding: 6px 10px; }
+
+@media (max-width: 370px) { .phone-top .pt-seg button .icon { display: none; } }
+
+.rotate-hint > .btn { margin-top: 10px; }

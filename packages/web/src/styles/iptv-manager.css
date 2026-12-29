@@ -1,0 +1,245 @@
+/* The IPTV Manager: sources, guides, channels and groups to arrange, and content filters. */
+
+.guide.dragging { cursor: grabbing; }
+
+.source-row {
+  display: flex; gap: 12px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); flex-wrap: wrap;
+}
+.source-row.disabled { opacity: .55; }
+.source-main { flex: 1; min-width: 240px; }
+.source-name { font-weight: 700; display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.source-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.import-progress { margin-top: 6px; max-width: 420px; }
+
+.filter-prefs { display: flex; flex-direction: column; gap: 12px; }
+.filter-row { display: flex; flex-direction: column; gap: 6px; }
+.filter-label { font-size: 13px; color: var(--muted); }
+.filter-summary { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.gt-row.kept { color: var(--text); }
+
+/* ---------- Extra logins of a source (views/settings/LoginsEditor.tsx) ---------- */
+.login-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
+  margin: 8px 0;
+}
+.login-row > div { grid-column: 1 / -1; margin-top: -2px; }
+
+@media (max-width: 560px) {
+  .login-row { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .login-row > input { grid-column: 1 / -1; }
+}
+
+.plex-scan { display: flex; align-items: center; gap: 16px; margin: 4px 0 12px; }
+
+/* ---- Settings > IPTV sources: free guides to pick from */
+.free-guide { display: flex; align-items: center; gap: 14px; padding: 10px 0 0; }
+.free-guide > .grow { min-width: 0; }
+.free-guide .btn { flex: none; }
+.free-guide .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+
+.first-run-card .import-progress { max-width: none; margin: 0; }
+
+/* ---- What a provider offers (views/settings/ProviderOffers.tsx) */
+.offers {
+  display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel);
+}
+.dialog .offers { background: var(--bg2); }
+.offers p { margin: 0; }
+.offers-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.offers ul {
+  list-style: none; margin: 0; padding: 0; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px;
+}
+.offers li { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.offers li > span:last-child { display: grid; gap: 1px; min-width: 0; font-size: 13px; }
+.offers li small { font-size: 12px; line-height: 1.35; }
+.offers-mark {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--panel2); color: var(--muted);
+}
+.offers li.yes .offers-mark { background: color-mix(in srgb, #2fbf71 22%, transparent); color: #2fbf71; }
+/* (as tall as the answer will be, or the buttons below would move from under the pointer) */
+.offers.asking { min-height: 248px; align-content: start; }
+.dialog .offers ul { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+
+/* Settings → Channels: a row for each channel, with what can be chosen for it by hand */
+.cm-about { margin: 0 0 14px; max-width: 80ch; line-height: 1.5; }
+.cm-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.cm-top .sfield { flex: 1 1 200px; max-width: 320px; }
+.cm-kinds { flex-wrap: wrap; border-radius: 18px; }
+.cm-count { font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
+.cm-row {
+  display: grid; grid-template-columns: 46px minmax(120px, 1fr) minmax(160px, 1.3fr) minmax(150px, .8fr) 44px;
+  align-items: center; gap: 14px; padding: 10px 2px; border-top: 1px solid var(--line);
+}
+.cm-list > .cm-row:first-child { border-top: 0; }
+.cm-row.off .cm-name, .cm-row.off .logo { opacity: .5; }
+.cm-name, .cm-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cm-name b { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-name small, .cm-cell > small {
+  font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cm-said { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-tag {
+  margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--text); font-size: 10.5px;
+  font-weight: 700;
+}
+/* A choice that opens a dialog: it looks like a drop-down, which is what it is to whoever uses it */
+.pick {
+  display: flex; align-items: center; gap: 8px; max-width: 100%; align-self: flex-start; padding: 8px 9px 8px 11px;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; text-align: left;
+}
+.pick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-cell > .pick { align-self: stretch; }
+.pick > svg { flex: none; opacity: .7; }
+.pick:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.pick.none > span { color: var(--muted); }
+/* The versions of one channel, and the channels to merge into it */
+.vd-list { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow: auto; flex: none; }
+.vd-row { display: flex; align-items: center; gap: 8px; }
+.vd-row > .btn { flex: none; }
+.vd-head { margin: 6px 0 -6px; font-size: 15px; }
+.vd-other { flex-direction: row; align-items: center; gap: 12px; }
+.vd-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cm-more { margin-top: 12px; }
+
+@media (max-width: 1100px) {
+  .cm-row { grid-template-columns: 46px minmax(0, 1fr) 44px; gap: 8px 14px; }
+  .cm-row > .cm-cell { grid-column: 2 / -1; }
+}
+
+.mg .vd-other { width: 100%; }
+
+/* ---- Settings → Channels: the channels scroll in a box of their own, so the page stays short ---- */
+.cm-scroll {
+  max-height: min(62vh, 680px); overflow-y: auto; margin: 0 -8px; padding: 0 8px; border-top: 1px solid var(--line);
+}
+.cm-scroll .cm-more { display: block; margin: 12px auto; }
+.cm-rest { margin: 12px 0; text-align: center; }
+
+@media (max-width: 640px) { .cm-scroll { max-height: 70vh; } }
+
+/* ---- A channel's own name and picture (Settings → Channels), and lists put in an order of one's own ---- */
+.cm-who { text-align: left; border-radius: 8px; padding: 4px 6px; margin: -4px -6px; }
+.cm-who:hover { background: var(--panel2); }
+.cm-who b { display: flex; align-items: center; gap: 6px; }
+.cm-who b svg { flex: none; opacity: .55; }
+.arr-list {
+  display: flex; flex-direction: column; max-height: 52vh; overflow: auto; flex: none; scrollbar-gutter: stable;
+}
+.arr-row { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-top: 1px solid var(--line); }
+.arr-place {
+  width: 30px; flex: none; text-align: right; color: var(--muted); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.arr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.arr-row button:disabled { opacity: .3; }
+.gm-shift, .dialog label.gm-shift {
+  flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; color: var(--text);
+}
+.gm-shift > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gm-shift select { flex: none; }
+.gp-shift { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; color: var(--muted); }
+
+/* ---- The IPTV Manager: its tabs, and the groups with what can be done with each ---- */
+.gmg-tabs { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.gmg-list { display: flex; flex-direction: column; max-height: 62vh; overflow: auto; scrollbar-gutter: stable; }
+.gmg-list .arr-row.off .arr-name { opacity: .5; }
+.gmg-list .arr-name small { font-weight: 400; margin-left: 6px; }
+.gmg-nohide { width: 44px; flex: none; }
+
+@media (max-width: 700px) {
+  .gmg-list .arr-row { flex-wrap: wrap; }
+  .gmg-list .arr-name { flex-basis: calc(100% - 40px); }
+}
+
+/* A line of a list that is put in order has a handle for the mouse (views/groups/dragLine.ts). Not for a
+   finger, whose drag scrolls the list, nor in the TV layout: both have the buttons. */
+.arr-grip {
+  display: none; flex: none; width: 22px; height: 28px; align-items: center; justify-content: center;
+  color: var(--muted); cursor: grab; border-radius: 6px;
+}
+.arr-grip:hover { color: var(--text); background: var(--panel2); }
+
+@media (hover: hover) and (pointer: fine) { .arr-grip { display: flex; } }
+.arr-row.dragged {
+  background: var(--panel2); box-shadow: 0 0 0 1px var(--accent) inset; border-radius: 8px; position: relative;
+  z-index: 1;
+}
+.arr-row.dragged .arr-grip { color: var(--accent); }
+html.dragging-line, html.dragging-line * { cursor: grabbing !important; user-select: none !important; }
+.arr-hint { display: none; }
+
+/* The IPTV Manager's groups, part by part: a provider's name with how many of its groups are listed and what can
+   be done with all of them, then what is fetched from it at all */
+.gmg-part { margin-bottom: 14px; }
+.gmg-part-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; position: sticky; top: 0; z-index: 2;
+  padding: 8px 0 6px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.gmg-part-head .vd-head { margin: 0; }
+.gmg-import {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.gmg-import > span { flex: 1 1 260px; min-width: 0; line-height: 1.45; }
+.gmg-part > .arr-row:first-of-type, .gmg-part-head + .arr-row { border-top: 0; }
+.gmg .cm-top .sfield { flex: 1 1 200px; max-width: 280px; }
+
+/* The guides there are: one short line each, with what is done less often under it (views/settings/GuidePanel.tsx),
+   and the dialog that adds one */
+.gd-intro { margin: 0 0 10px; max-width: 80ch; }
+.gd-row { border-top: 1px solid var(--line); }
+.gd-row.disabled .gd-main { opacity: .5; }
+.gd-line { display: flex; align-items: center; gap: 6px; padding: 9px 0; }
+.gd-place {
+  width: 22px; flex: none; text-align: right; margin-right: 6px; color: var(--muted); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.gd-main { flex: 1; min-width: 0; }
+.gd-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.gd-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-about { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.gd-main > .bar { margin-top: 6px; }
+.gd-line button:disabled { opacity: .3; }
+.gd-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 2px 0 12px 34px; }
+.gd-more .gp-shift { margin-top: 0; }
+.dialog.add-guide { width: min(560px, calc(100vw - 24px)); }
+.ag-part { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ag-part:first-of-type { border-top: 0; padding-top: 0; }
+.ag-part h3 { margin: 0 0 6px; }
+.ag-free { max-height: 34vh; overflow: auto; scrollbar-gutter: stable; }
+.ag-file { margin-top: 10px; }
+
+@media (max-width: 640px) {
+  .gd-about { white-space: normal; }
+  .gd-place { display: none; }
+  .gd-more { padding-left: 0; }
+}
+.gd-row.dragged {
+  background: var(--panel2); box-shadow: 0 0 0 1px var(--accent) inset; border-radius: 8px; position: relative;
+  z-index: 1;
+}
+.gd-row.dragged .arr-grip { color: var(--accent); }
+.gd-line .arr-grip { margin-left: -4px; }
+
+/* A channel's streams: the one catch-up is played from (views/settings/VersionsDialog.tsx) */
+.vd-keeps.on { color: var(--accent); border-color: var(--accent); }
+
+/* Lists put in order: the name has a line, and what moves it the next */
+@media (max-width: 700px) {
+  .arr-list .arr-row, .gd-line { flex-wrap: wrap; row-gap: 2px; }
+  .arr-list .arr-row { padding: 8px 2px; }
+  .arr-list .arr-name { flex: 1 1 calc(100% - 100px); white-space: normal; overflow-wrap: anywhere; }
+  .arr-list .arr-name + .ib, .gd-main + .ib { margin-left: auto; }
+  .gd-main { flex: 1 1 100%; }
+  .gd-name > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+  /* The IPTV Manager's tabs: one line, that a finger moves along where it doesn't fit */
+  .gmg-tabs > .seg { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .gmg-tabs > .seg::-webkit-scrollbar { display: none; }
+  .gmg-tabs > .seg button { flex: none; padding: 7px 9px; }
+}
+
+@media (max-width: 350px) { .source-main .muted, .source-row code { overflow-wrap: anywhere; } }

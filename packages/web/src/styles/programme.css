@@ -1,0 +1,165 @@
+/* What can be done with a programme: the pop-up of a mouse, and the sheet of a remote or a finger. */
+
+.game-badge {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; padding: 2px 7px;
+  border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.game-badge.in {
+  background: color-mix(in srgb, var(--live) 22%, var(--panel));
+  border-color: color-mix(in srgb, var(--live) 50%, var(--line));
+}
+
+.rule-preview {
+  max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 3px; background: var(--bg2);
+  border-radius: 8px; padding: 8px 10px;
+}
+
+/* guide pop-up menu */
+.pmenu {
+  position: fixed; z-index: 80; width: 320px; max-width: calc(100vw - 16px); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.55); overflow: hidden;
+  animation: spin-in .14s ease-out;
+}
+.pmenu-head {
+  padding: 14px 16px 12px; background: linear-gradient(180deg, rgba(255,255,255,.04), transparent);
+  border-bottom: 1px solid var(--line);
+}
+.pmenu-ch { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pmenu-title { font-size: 16px; font-weight: 700; margin-top: 8px; line-height: 1.25; }
+.pmenu-when { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.pmenu-desc {
+  font-size: 12.5px; color: var(--muted); margin: 8px 0 0; display: -webkit-box; -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45;
+}
+.pmenu-items { padding: 6px; display: flex; flex-direction: column; }
+.pmenu-items > button {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 9px; text-align: left;
+  font-weight: 500;
+}
+.pmenu-items > button:hover, .pmenu-items > button:focus-visible { background: var(--panel2); }
+.pmenu-items > button .icon { color: var(--muted); flex: none; }
+.pmenu-items > button.on .icon { color: var(--accent); }
+.pmenu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+.sheet-back {
+  justify-content: flex-end; align-items: stretch; padding: 0 !important;
+  background: linear-gradient(90deg, rgba(4, 7, 12, .35), rgba(4, 7, 12, .8) 70%);
+}
+.sheet {
+  display: flex; flex-direction: column; width: min(468px, 92vw); background: var(--panel);
+  border-left: 1px solid var(--line); box-shadow: -30px 0 70px rgba(0, 0, 0, .5);
+  animation: sheetIn .26s cubic-bezier(.2, .8, .25, 1);
+}
+@keyframes sheetIn { from { transform: translateX(60px); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
+.sheet-head {
+  flex: none; padding: 26px 30px 20px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 13%, transparent), transparent);
+  border-bottom: 1px solid var(--line);
+}
+.sheet-ch { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; font-weight: 600; }
+.sheet-head h2 {
+  margin: 12px 0 6px; font-size: 26px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden;
+}
+.sheet-when { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 15px; }
+.sheet-live {
+  padding: 2px 7px; border-radius: 5px; background: var(--live); color: #fff; font-size: 11px; font-weight: 800;
+  letter-spacing: .04em;
+}
+.sheet-bar {
+  height: 4px; margin-top: 12px; border-radius: 4px; background: color-mix(in srgb, var(--text) 14%, transparent);
+  overflow: hidden;
+}
+.sheet-bar > div { height: 100%; border-radius: 4px; background: var(--accent); }
+.sheet-sub { margin-top: 10px; font-size: 15px; font-weight: 600; }
+.sheet-head p {
+  margin: 8px 0 0; color: var(--muted); font-size: 15px; line-height: 1.45; display: -webkit-box;
+  -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 18px 18px; }
+.sheet-lines h3 {
+  margin: 14px 12px 6px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .07em;
+  text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sheet-line {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 8px 12px;
+  border-radius: 13px; text-align: left; color: var(--text);
+}
+.sheet-icon {
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px;
+  background: var(--panel2); color: var(--muted);
+}
+.sheet-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sheet-text b { font-size: 16.5px; font-weight: 600; }
+.sheet-text small {
+  color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sheet-line.main .sheet-icon { background: var(--accent-strong); color: #fff; }
+.sheet-line.on .sheet-icon { background: color-mix(in srgb, var(--accent) 24%, var(--panel2)); color: var(--accent); }
+.sheet-on {
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent-strong); color: #fff;
+}
+:is(html.keys, html.gamepad) .sheet-line:focus { background: var(--lit); }
+:is(html.keys, html.gamepad) .sheet-line:focus small { color: inherit; opacity: .8; }
+
+/* The guide's pop-up, and the whole card it opens out into ("More…"): right where it was, with nothing dimmed,
+   as it is the same thing with more on it. Opened another way, it is in the middle like any dialog. */
+.pmenu {
+  display: flex; flex-direction: column; width: 340px; max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+}
+.pmenu-head { flex: none; }
+.pmenu-items { overflow: auto; min-height: 0; }
+.pmenu-items > button { flex: none; }
+.pmenu-ch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmenu-when { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
+.pmenu-bar {
+  height: 3px; margin-top: 10px; border-radius: 3px; background: color-mix(in srgb, var(--text) 14%, transparent);
+  overflow: hidden;
+}
+.pmenu-bar > div { height: 100%; border-radius: 3px; background: var(--accent); }
+.pmenu.whole .pmenu-desc { display: block; max-height: 11.6em; overflow: auto; }
+.pmenu.whole .game-badge { display: inline-block; margin-top: 8px; }
+.pmenu-close { margin: -6px -8px -6px auto; flex: none; min-width: 32px; height: 32px; }
+.card-back > .pmenu { animation: none; }
+
+/* Beside the player: one button, and quiet ones after it. In one line, however narrow: the words go first. */
+.prog-actions { display: flex; align-items: center; gap: 2px; margin-top: 12px; container-type: inline-size; }
+.prog-actions > .btn { flex: none; margin-right: 8px; }
+.act {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px;
+  padding: 0 12px; border-radius: 10px; color: var(--muted); font-weight: 600; white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+.act:hover { background: rgba(127, 127, 127, .16); color: var(--text); }
+.act.bare { width: 38px; padding: 0; }
+/* (nothing to watch yet: the first of them is the button) */
+.prog-actions > .act:first-child { margin-right: 4px; background: rgba(127, 127, 127, .16); color: var(--text); }
+.prog-actions > .act.on { color: var(--accent); }
+
+@container (max-width: 470px) {
+  .act:not(.bare) { width: 38px; padding: 0; }
+  .act > span { display: none; }
+}
+
+@media (max-height: 780px) {
+  .prog-actions { margin-top: 6px; }
+  .act { height: 34px; }
+}
+
+/* beside or under the small player on a page */
+.gs-side.sheet { position: fixed; z-index: 60; box-shadow: -18px 0 50px rgba(0,0,0,.45); }
+
+.pmenu-head.with-poster { position: relative; }
+.pmenu-head.with-poster > .pmenu-poster { float: right; width: 78px; margin: 26px 0 8px 12px; }
+.sheet-head.with-poster > .sheet-poster { float: right; width: 120px; margin: 0 0 10px 22px; }
+.sheet-head.with-poster > .sheet-poster { margin-top: 24px; }
+
+@media (max-height: 640px) { .sheet-head.with-poster > .sheet-poster { width: 84px; } }
+
+/* The X stays in the corner beside a poster, too */
+.pmenu-head.with-poster .pmenu-close { position: absolute; top: 8px; right: 10px; margin: 0; }

@@ -1,0 +1,284 @@
+/* What is round every page: the side menu, the bar above a list, and the page that scrolls between them. */
+
+/* ---------- Layout ---------- */
+.app { display: grid; grid-template-columns: var(--rail) 1fr; height: 100%; height: 100dvh; }
+.rail {
+  background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  align-items: stretch; padding: 10px 8px; gap: 4px; z-index: 20;
+}
+.brand {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--accent); font-weight: 800;
+  font-size: 12px; padding: 6px 0 14px; letter-spacing: .04em;
+}
+.rail-item {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; border-radius: 12px;
+  color: var(--muted); font-size: 11px; position: relative; transition: background .15s, color .15s;
+}
+.rail-item:hover { background: var(--panel); color: var(--text); }
+.rail-item.active { background: var(--panel2); color: var(--text); }
+.rail-dot { position: absolute; top: 8px; right: 18px; width: 8px; height: 8px; border-radius: 50%; }
+.rail-dot.busy { background: var(--accent); animation: pulse 1s infinite; }
+.rail-dot.rec { background: var(--live); animation: pulse 1s infinite; }
+.rail-main {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; scrollbar-width: none;
+}
+.rail-main::-webkit-scrollbar { display: none; }
+.rail-end { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.rail-group { display: flex; flex-direction: column; gap: 2px; }
+/* Sports and Recordings live under Live TV: indented, with a line tying them to it */
+.rail-kids {
+  display: flex; flex-direction: column; gap: 2px; margin: 2px 0 2px 9px; padding-left: 5px;
+  border-left: 1px solid var(--line);
+}
+.rail-kids .rail-item { gap: 3px; padding: 7px 1px; font-size: 10px; border-radius: 9px; }
+.rail-import {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 10px; color: var(--muted);
+  text-align: center; padding: 8px 2px;
+}
+
+/* Tab strip above the page: the group's views, for screens where the rail has no room for sub-items */
+.content { min-width: 0; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.content-body { flex: 1; min-height: 0; position: relative; }
+.page {
+  --page-max: 4000px;
+  --pad: clamp(16px, 4vw, 48px);
+  height: 100%;
+  overflow: auto;
+  padding: 28px var(--pad) 120px;
+  /* The scroller spans the full width (scrollbar at the window edge); the content stays readable width */
+  padding-right: max(var(--pad), calc(100% - var(--page-max) + var(--pad)));
+}
+
+.groups-toggle { display: none; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Toolbar ---------- */
+.toolbar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line);
+  background: var(--bg); min-height: 52px;
+}
+.toolbar-title { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbar-title .muted { font-weight: 400; font-size: 13px; margin-left: 6px; }
+
+.sched-day .section-head { justify-content: flex-start; gap: 14px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  .rail {
+    flex-direction: row; order: 2; border-right: 0; border-top: 1px solid var(--line);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); justify-content: space-around;
+  }
+  .brand, .rail-import, .rail-kids { display: none; }
+  .rail-main { flex-direction: row; overflow: visible; gap: 2px; }
+  .rail-end { flex-direction: row; border-top: 0; padding-top: 0; }
+  .rail-group { flex: 1; }
+  .rail-item { flex: 1; padding: 6px 2px; font-size: 10px; }
+  .rail-dot { right: calc(50% - 16px); top: 4px; }
+  .groups-toggle { display: inline-flex; flex: 1; min-width: 0; justify-content: flex-start; }
+  .toolbar > .grow { display: none; }
+  .toolbar { gap: 6px; padding: 8px 10px; }
+  .toolbar-title { display: none; }
+  .page { padding-top: 18px; }
+}
+
+/* Wide screens: settings flow into columns, long text keeps a readable line length */
+.page > p, .page .card-section > p, .empty-card p { max-width: 900px; }
+
+.settings-panel > .card-section > .section-head > h2 { font-size: 17px; }
+
+.sports-view > .page { height: auto; flex: 1; min-height: 0; }
+.dock-view > .page, .dock-view > .detail { height: auto; flex: 1; min-height: 0; }
+.rail-np { color: var(--text); }
+
+@media (max-width: 900px) { .rail-np { display: none; } }
+
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+
+.rec.missing { opacity: .45; cursor: default; }
+
+/* ---------------------------------------------------------------- broadcastr additions */
+.offline-bar {
+  background: color-mix(in srgb, var(--live) 85%, black); color: #fff; text-align: center; padding: 6px 12px;
+  font-size: 13px;
+}
+
+/* Dashboard */
+table.dash { width: 100%; border-collapse: collapse; }
+table.dash th {
+  text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+table.dash td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+.live-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.6); }
+.live-chip.at .dot { background: #ff3b4e; box-shadow: 0 0 0 3px rgba(255,59,78,.25); }
+
+@container player (max-width: 380px) { .pc-bar .live-chip .dot { display: none; } }
+
+/* rail */
+.rail { background: linear-gradient(180deg, #0c0f15, #090b10); border-right: 1px solid var(--line); }
+.brand-icon {
+  width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 2px 8px rgba(0,0,0,.35); margin-bottom: 3px;
+}
+.brand span {
+  background: linear-gradient(90deg, #7ab4ff, #a98bff); -webkit-background-clip: text; background-clip: text;
+  color: transparent; font-weight: 800; letter-spacing: -.02em;
+}
+.rail-item { border-radius: 12px; transition: background .15s, color .15s; }
+.rail-item.active { background: rgba(91,157,255,.12); color: #fff; }
+.section-head h2 { display: flex; align-items: center; gap: 8px; }
+
+.now-panel .section-head { margin-bottom: 0; }
+
+/* ---------- Parental controls ---------- */
+.lock-badge {
+  display: inline-grid; place-items: center; width: 17px; height: 17px; margin-right: 5px; border-radius: 5px;
+  background: color-mix(in srgb, #f5a524 22%, transparent); color: #f5a524; vertical-align: -3px; flex: none;
+}
+
+/* Guide toolbar: buttons stay in one line; the group name gives way first */
+.toolbar > * { flex-shrink: 0; }
+.toolbar > .toolbar-title {
+  flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Devices & apps: network address and connection help */
+.notice {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel2); margin: 8px 0 12px; font-size: 14px;
+}
+.notice.warn { border-color: rgba(232, 177, 74, .45); background: rgba(232, 177, 74, .08); }
+/* Fixed to the screen: fills it exactly in Safari and the home-screen app (100dvh can come up short there) */
+.app {
+  position: fixed; inset: 0; height: auto; box-sizing: border-box;
+  padding: var(--sa-top) var(--sa-right) 0 var(--sa-left);
+}
+
+/* A normal-height tab bar above the home indicator */
+@media (max-width: 900px) {
+  .rail { padding: 2px calc(4px + var(--sa-right)) calc(2px + var(--sa-bottom)) calc(4px + var(--sa-left)); }
+  .rail-item { padding: 5px 2px 3px; gap: 2px; font-size: 10px; }
+  /* The category button keeps room for its name next to the filter */
+  .toolbar .groups-toggle { flex: 0 1 42%; min-width: 92px; }
+}
+
+@media all and (display-mode: standalone), all and (display-mode: fullscreen) {
+  .app { bottom: auto; height: 100vh; height: 100lvh; }
+}
+html.ios-standalone .app { bottom: auto; height: 100vh; height: 100lvh; }
+
+/* Phones (iPhone 8 → 16, Android): use the screen's edges well.
+   Top: a few pixels of air below the status bar / Dynamic Island, so content isn't pressed into the
+   blurred status bar area. Bottom: the tab bar sits low; about half the home-indicator space is
+   enough to keep it clear of the swipe bar (iPhones without a home bar and Android get a small gap). */
+.app { padding-top: calc(var(--sa-top) + min(var(--sa-top), 6px)); }
+
+@media (max-width: 900px) {
+  .rail { padding-bottom: max(4px, calc(var(--sa-bottom) * .5)); padding-top: 3px; }
+  .rail-item { padding: 4px 2px 2px; }
+}
+
+/* ---------- Phones: five tabs along the bottom ---------- */
+.phone-tabs .rail-main { justify-content: space-around; width: 100%; }
+.phone-tabs .rail-item { flex: 1; max-width: 96px; }
+
+/* iOS 26 blurs and fades whatever sits just under the status bar (its "glass" edge). Start the
+   content below that band on phones with a status-bar inset; elsewhere nothing changes. */
+.app { padding-top: calc(var(--sa-top) + min(var(--sa-top), 16px)); }
+
+/* Home-screen app: the home bar needs only a sliver; labels sit close to the bottom like native apps */
+@media (max-width: 900px) { .rail { padding-bottom: max(3px, calc(var(--sa-bottom) - 24px)); } }
+
+html.phone-sideways-playing .rail, html.phone-sideways-playing .phone-top { visibility: hidden; }
+
+/* ---------- Phones: the bar at the top (where you are, Search, Settings) ---------- */
+.phone-top {
+  flex: none; display: flex; align-items: center; gap: 4px; height: 46px; padding: 0 6px 0 14px;
+  background: var(--bg2); border-bottom: 1px solid var(--line);
+}
+.pt-btn .rail-dot { right: 8px; top: 8px; }
+/* The top bar already says which page this is */
+.phone-top ~ .content-body .page > h1:first-child, .phone-top ~ .content-body .section-head:first-child > h1,
+.phone-top ~ .content-body .sports-head > h1, .phone-top ~ .content-body .settings-nav > h1 {
+  display: none;
+}
+.phone-top ~ .content-body .page { padding-top: 12px; }
+
+@media (max-width: 900px) {
+  .content { background: var(--bg); }
+  .rail, .phone-top { background: var(--bg2); }
+  /* Four tabs: bigger targets */
+  .phone-tabs .rail-item { max-width: none; padding: 7px 2px 3px; gap: 3px; font-size: 11.5px; font-weight: 600; }
+  .phone-tabs .rail-item.active { background: none; }
+  /* Home-screen app: the labels sit just clear of the home bar (it is about 13px tall from the edge) */
+  .rail { padding-bottom: max(4px, calc(var(--sa-bottom) - 15px)); }
+}
+.phone-top ~ .content-body .detail .back { display: none; }
+
+/* ---------- Computers and tablets: movie and show pages ---------- */
+/* Back floats over the top-left corner instead of taking a row, and stays there as the page scrolls */
+@media (min-width: 901px) {
+  .detail-in > .back {
+    position: sticky; top: 16px; display: flex; width: max-content; margin: -4px 0 calc(-1 * var(--back-h, 40px));
+    z-index: 6; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 55%, transparent);
+  }
+}
+
+.tchart-key.dashed { height: 0; width: 12px; border-width: 0; border-top: 2px dashed; border-radius: 0; }
+
+/* ---- Under the big player ----
+   It covers the whole window, so nothing beneath it is laid out or painted while it is up. Without
+   this the guide re-flows on every frame of the window growing to full screen and shrinking back,
+   which is what made that animation stutter. What's hidden keeps its state and its scroll position. */
+.app.covered > .rail, .app.covered > .content { content-visibility: hidden; }
+/* The group / category button: its name ends in "…" when there's no room (a flex button can't do
+   that for bare text, so the name sits in a span) and its icon stays */
+.groups-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 640px) {
+  .live-view .toolbar .groups-toggle { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 3px 12px; gap: 8px; }
+  .groups-toggle > span {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; overflow-wrap: anywhere; text-align: left; font-size: 13px; line-height: 1.2;
+  }
+}
+
+/* The smallest phones: the name matters more than the menu mark */
+@media (max-width: 350px) {
+  .live-view .toolbar .groups-toggle { padding: 3px 10px; }
+  .groups-toggle > span { font-size: 12px; }
+}
+
+.title-row-name .lock-badge { margin-right: 6px; }
+
+/* The side menu must fit the window, never make the page taller than it: with Home and Now playing in it
+   an ordinary laptop is short of room. It closes up a little first, then scrolls. */
+@media (min-width: 901px) { .app { grid-template-rows: minmax(0, 1fr); } }
+
+.cm > .section-head { margin-bottom: 6px; }
+
+@media (hover: none) { :is(.card, .shelf-item, .continue-item, .rail-item):active { opacity: .7; } }
+
+/* ---- Phones, Movies and Series: the order hides behind an icon, so the category's name fits on its line ---- */
+.sort-pick { position: relative; display: inline-flex; flex: none; }
+
+@media (max-width: 640px) { .vod-main .toolbar .groups-toggle { flex: 1 1 0; min-width: 0; } }
+
+@media (min-width: 901px) { .detail-in > .back { -webkit-backdrop-filter: blur(10px); } }
+
+.rail-cast.on { color: var(--accent); }
+
+.mirrors .live-chip .dot { background: #fff; }
+
+.gmg .section-head { flex-wrap: wrap; gap: 10px; }
+
+.signins .section-head { flex-wrap: wrap; }
+.page .load-failed { margin: 12px 0; }
+
+/* A note with a button: on a narrow screen the button goes under the words */
+@media (max-width: 600px) {
+  .notice { flex-wrap: wrap; }
+  .notice > span { flex: 1 1 200px; }
+}
+
+@media (max-width: 350px) { .groups-toggle > span { word-break: normal; overflow-wrap: normal; } }

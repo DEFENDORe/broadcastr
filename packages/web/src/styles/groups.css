@@ -1,0 +1,94 @@
+/* The list of groups beside a page, and the groups somebody makes. */
+
+/* ---------- Groups panel ---------- */
+.groups {
+  width: 250px; background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  min-height: 0;
+}
+.groups-head { padding: 12px; display: flex; gap: 6px; align-items: center; }
+.groups-head .sfield { flex: 1; }
+.groups-close { display: none; }
+.groups-list { flex: 1; overflow: auto; contain: strict; }
+.group-item {
+  position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  text-align: left; color: var(--muted); border-left: 3px solid transparent;
+}
+.group-item:hover { background: var(--panel); color: var(--text); }
+.group-item.active { background: var(--panel2); color: var(--text); border-left-color: var(--accent); }
+.group-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-src {
+  display: block; font-size: 10px; color: var(--muted); opacity: .8; line-height: 1.1; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) { .groups { width: 210px; } }
+
+@media (max-width: 900px) {
+  .groups {
+    position: fixed; inset: 0 auto 0 0; width: min(320px, 86vw); z-index: 60; transform: translateX(-105%);
+    transition: transform .25s ease; box-shadow: var(--shadow);
+  }
+  .groups.open { transform: none; }
+  .groups-close { display: inline-flex; }
+}
+
+.group-table {
+  flex: none; height: min(46vh, 440px); overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+  contain: strict;
+}
+.dialog .gt-row {
+  position: absolute; left: 0; right: 0; top: 0; display: grid;
+  grid-template-columns: 28px minmax(0, 1.4fr) minmax(0, 1fr) 70px; align-items: center; gap: 8px; padding: 0 12px;
+  border-bottom: 1px solid var(--line); cursor: pointer; color: var(--muted);
+}
+.gt-row:hover { background: var(--panel2); }
+.gt-row input { width: auto; }
+.gt-name {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; display: flex; gap: 6px;
+  align-items: center;
+}
+.gt-label {
+  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 6px;
+  align-items: center;
+}
+.gt-count { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+
+@media (max-width: 640px) {
+  .dialog .gt-row { grid-template-columns: 28px 1fr 60px; }
+  .gt-label { display: none; }
+}
+
+@media (max-width: 900px) { .groups { padding-top: var(--sa-top); padding-bottom: var(--sa-bottom); } }
+
+/* Category list: section titles ("Your library", "IPTV") */
+.group-heading {
+  position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 14px 6px; font-size: 11px;
+  font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+
+/* A provider's name above its groups: these titles can be long, and must not push the list wider */
+.group-heading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- The group list's headings fold their part away; "Edit groups…" is a thing to do, not a group ---- */
+button.group-heading {
+  justify-content: space-between; align-items: flex-end; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+}
+button.group-heading .icon { flex: none; opacity: .65; margin-bottom: -1px; }
+button.group-heading:hover { color: var(--text); }
+.group-heading-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(html.keys, html.gamepad) .group-heading:focus { background: var(--lit); color: var(--text); }
+
+/* ---- Your own groups: the dialogs ---- */
+.mg { width: min(600px, 100%); }
+.mg-items { max-height: 34vh; }
+.mg-row { padding: 4px 6px; }
+.mg-new input { flex: 1; min-width: 0; }
+.mg-name input { width: 100%; }
+.mg-switches { display: flex; flex-direction: column; max-height: 40vh; overflow: auto; }
+.mg-top { margin-bottom: 4px; }
+.mg-more { align-self: center; margin: 6px 0; }
+
+/* ---- A provider's groups by their tag: headings under its own, set in a little ---- */
+.group-heading.sub { padding-left: 26px; font-weight: 700; letter-spacing: .06em; opacity: .9; }

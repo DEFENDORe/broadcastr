@@ -1,0 +1,28 @@
+/* The Search page, and what else finds channels and programmes by name. */
+
+/* ---------- Search ---------- */
+.search-view { height: 100%; overflow: auto; padding: 24px clamp(16px, 4vw, 48px) 120px; }
+.search-view section { margin-bottom: 26px; }
+.result-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.tv-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
+.tv-hit {
+  display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; padding: 8px 10px;
+  border-radius: 10px; text-align: left; background: var(--panel); border: 1px solid var(--line);
+}
+.tv-hit:hover, .tv-hit:focus-visible { background: var(--panel2); }
+.tv-hit-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Search: the first few of each kind, in columns of the same width (up and down then go straight) */
+.search-view .result-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); }
+.search-view .chip { max-width: none; }
+.search-view .chip > small {
+  margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.show-all { margin-top: 10px; }
+
+/* ---- Search: what was searched for before (data/searches.ts), under the box while it is empty */
+.searched { margin-top: 18px; }
+.searched-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.searched .chip { padding: 8px 14px; color: var(--text); }
+.searched .chip > svg { flex: none; color: var(--muted); }

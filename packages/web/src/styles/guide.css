@@ -1,0 +1,382 @@
+/* The TV guide: its grid, its boxes, the lines of time, and the list of channels that can be had instead. */
+
+.guide-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+
+/* ---------- Guide ---------- */
+.guide {
+  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; contain: strict; user-select: none;
+  -webkit-user-select: none; cursor: default; scrollbar-width: thin;
+}
+.guide:focus-visible { outline: none; }
+.g-canvas { position: relative; }
+.g-timebar { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--line); }
+.g-corner {
+  position: sticky; left: 0; height: 100%; z-index: 5; background: var(--bg); border-right: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: center;
+}
+.g-now-btn {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 5px 10px 5px 12px;
+  border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.g-now-btn:hover { border-color: var(--accent); }
+/* One colour meaning: red = live / the now line.
+   following live → solid red; now line on screen (half-hour) → red outline; live off-screen → neutral + red arrow
+   toward it */
+.g-now-btn { transition: background .15s, border-color .15s, color .15s; }
+.g-now-btn.now {
+  background: var(--live); border-color: var(--live); color: #fff;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--live) 45%, transparent);
+}
+.g-now-btn.now .icon { color: #fff; }
+.g-now-btn.now:hover { border-color: #fff; }
+.g-now-btn.half { border-color: var(--live); }
+.g-now-btn.half .icon { color: var(--live); }
+.g-now-btn.half:hover { background: color-mix(in srgb, var(--live) 16%, var(--panel2)); border-color: var(--live); }
+.g-now-btn.ahead .icon, .g-now-btn.behind .icon { color: var(--muted); }
+.g-now-btn.ahead:hover, .g-now-btn.behind:hover { border-color: var(--live); }
+.g-now-dir { width: 0; height: 0; border: 5px solid transparent; flex: none; }
+.g-now-dir.left { border-right: 7px solid var(--live); border-left-width: 0; }
+.g-now-dir.right { border-left: 7px solid var(--live); border-right-width: 0; }
+.g-now-btn.compact .g-now-top { gap: 3px; }
+.g-now-btn.compact.now .g-now-top { color: #fff; }
+.g-now-btn.compact {
+  flex-direction: column; gap: 0; padding: 2px 6px; border-radius: 8px; line-height: 1.05; font-size: 11px;
+  max-width: calc(var(--hw) - 6px); overflow: hidden;
+}
+.g-now-btn.compact .g-now-top {
+  display: flex; align-items: center; justify-content: center; height: 13px; font-size: 10px; color: var(--muted);
+}
+.g-now-btn.compact .g-now-time small { font-size: 8px; margin-left: 1px; font-weight: 700; opacity: .8; }
+.g-timebar { cursor: ew-resize; }
+.g-corner { cursor: default; }
+.g-ticks { position: absolute; top: 0; height: 100%; }
+.g-tick {
+  position: absolute; top: 0; height: 100%; padding: 0 8px; display: flex; align-items: center; font-size: 12px;
+  color: var(--muted); border-left: 1px solid var(--line); white-space: nowrap;
+}
+.g-tick.hour { color: var(--text); font-weight: 600; }
+
+.g-now-tick {
+  position: absolute; bottom: 0; width: 0; height: 0; border: 6px solid transparent;
+  border-bottom-color: var(--live); margin-left: -6px;
+}
+.g-channels { position: sticky; left: 0; z-index: 3; background: var(--bg2); border-right: 1px solid var(--line); }
+.g-ch {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border-bottom: 1px solid var(--line); cursor: pointer; overflow: hidden;
+}
+.g-ch:hover { background: var(--panel); }
+.g-ch.focused { background: var(--panel2); box-shadow: inset 3px 0 0 var(--ring); }
+.g-ch.playing { box-shadow: inset 3px 0 0 var(--accent); }
+.g-ch-text { min-width: 0; display: flex; flex-direction: column; }
+.g-ch-num { font-size: 11px; color: var(--muted); }
+.g-ch-name {
+  font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25;
+}
+.g-ch-marks { position: absolute; right: 6px; top: 6px; display: inline-flex; align-items: center; gap: 4px; }
+.playing-mark {
+  display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+  background: var(--accent-strong); color: #fff; padding-left: 1px;
+}
+.g-ch-rec {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--live);
+  animation: pulse 1.2s infinite;
+}
+.g-grid { position: absolute; }
+.g-row { position: absolute; left: 0; right: 0; contain: layout style; }
+.g-prog {
+  position: absolute; top: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  background: var(--panel); cursor: pointer; overflow: hidden; transition: background .12s;
+}
+.g-prog:hover { background: var(--panel2); }
+.g-prog.past { background: var(--bg2); color: var(--muted); }
+.g-prog.live { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.g-prog.playing { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }
+.g-prog.filler {
+  background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(127, 127, 127, .05) 8px 16px), var(--bg2);
+}
+.g-prog.focused { background: color-mix(in srgb, var(--ring) 16%, var(--panel2)); }
+.g-prog-in {
+  position: relative; display: inline-flex; flex-direction: column; justify-content: center; height: 100%;
+  padding: 0 10px; max-width: 100%; min-width: 0;
+}
+
+/* The title of a programme that the left edge cuts through sticks to that edge. Only those (.cut):
+   a sticky or clipped box is a layer of its own to the browser, and with one for every programme
+   on screen each step through the guide took several times as long to draw. The others need
+   neither: their texts are no wider than they are.
+   (clip, unlike hidden, doesn't create a scroll container, which would keep the title from sticking) */
+@supports (overflow: clip) {
+  .g-prog { overflow: visible; }
+  .g-prog.cut { overflow: clip; }
+  /* (The margin lets it go on sticking when its text is wider than what still shows of the programme:
+     else it would stop at the far end, with the beginning of the title out of sight. --seen is how
+     much shows: guide/inSight.ts) */
+  .g-prog.cut > .g-prog-in { position: sticky; left: var(--hw); margin-right: -100%; max-width: var(--seen, 100%); }
+}
+.g-prog-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g-prog-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g-prog-progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--live); opacity: .85; }
+.g-now-line {
+  position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); margin-left: -1px;
+  pointer-events: none; z-index: 1; box-shadow: 0 0 8px var(--live);
+}
+
+/* ---------- Channel list ---------- */
+.ch-list { position: absolute; inset: 0; overflow: auto; contain: strict; }
+.ch-row {
+  position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 14px; padding: 0 16px;
+  border-bottom: 1px solid var(--line); text-align: left;
+}
+.ch-row:hover { background: var(--panel); }
+.ch-row.playing {
+  background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent);
+}
+.ch-row-text { min-width: 0; flex: 1; }
+.ch-row-name { font-weight: 600; }
+.ch-row-now { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+
+/* ---------- Guide extras: genres, marks, scores, channel number ---------- */
+.g-prog { --gc: transparent; }
+.g-prog.genre-sports { --gc: #2fbf71; }
+.g-prog.genre-news { --gc: #4a90e2; }
+.g-prog.genre-kids { --gc: #f5a623; }
+.g-prog.genre-movie { --gc: #b05cff; }
+.g-prog.genre-music { --gc: #ff5fa2; }
+.g-prog.genre-series { --gc: #8a93a6; }
+.g-prog[class*='genre-']::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px;
+  background: var(--gc); opacity: .85; z-index: 1;
+}
+.g-prog.past.archive { cursor: pointer; }
+.g-prog.past.archive .g-prog-title { opacity: .9; }
+.g-mark { vertical-align: -2px; margin-right: 4px; opacity: .8; }
+.g-rec-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ff3b3b; margin-right: 5px;
+  vertical-align: 1px;
+}
+.g-score { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+/* A game in progress: a word, not a red dot (the red dot means "will record") */
+.g-score.in::before {
+  content: 'LIVE'; display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .05em; line-height: 1;
+  padding: 2px 4px; margin-right: 5px; border-radius: 3px; background: rgba(255,255,255,.14); color: var(--text);
+  vertical-align: 1px;
+}
+.g-digits {
+  position: fixed; top: 90px; right: 30px; z-index: 50; font-size: 42px; font-weight: 800; padding: 8px 18px;
+  border-radius: 12px; background: rgba(0,0,0,.78); color: #fff; font-variant-numeric: tabular-nums;
+  pointer-events: none; line-height: 1;
+}
+.jump-select {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+  font: inherit; font-size: 13px;
+}
+
+@media (max-width: 640px) { .jump-select { max-width: 76px; padding: 6px 4px; } }
+
+/* guide */
+.g-ch { transition: background .15s; }
+.g-ch.busy { opacity: .45; }
+.g-ch-watch {
+  position: absolute; right: 6px; top: 6px; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px;
+  font-weight: 800; padding: 2px 6px; border-radius: 999px; background: rgba(91,157,255,.18); color: #9cc4ff;
+}
+.g-ch-watch.rec { background: rgba(255,61,85,.18); color: #ff6b7e; }
+.g-prog { transition: background .12s; }
+
+/* builder */
+.builder-sub { margin: 18px 0 4px; }
+
+/* Guide: two nested native scrollers (up/down outside, through time inside), so phones lock each
+   swipe to one direction and use their own smooth scrolling. The time bar sits outside the time
+   scroller; its labels are moved in step with it. */
+.guide { overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.g-timebar { width: 100%; overflow: hidden; touch-action: pan-y; }
+.g-ticks-clip { position: absolute; top: 0; right: 0; bottom: 0; overflow: hidden; }
+.g-ticks-clip > .g-ticks { left: 0; will-change: transform; }
+.g-hscroll {
+  position: relative; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.g-hscroll::-webkit-scrollbar { display: none; }
+
+/* Guide: how far into the airing programme — a thin blue bar (red stays for "now" and recording) */
+.g-prog-progress { height: 2px; background: var(--accent); opacity: .75; border-radius: 0 2px 2px 0; }
+.g-now-line { box-shadow: 0 0 5px color-mix(in srgb, var(--live) 60%, transparent); }
+
+/* Guide: a new day — a small day chip before "12:00 AM" in the time bar, and a faint dashed line
+   down the guide where the day changes (behind the programmes, so it shows in the gaps) */
+.g-tick.midnight {
+  color: var(--text); font-weight: 600; border-left: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  gap: 6px;
+}
+.g-day-chip {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-size: 10.5px;
+  font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+}
+.g-day-line {
+  position: absolute; top: 0; bottom: 0; width: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; z-index: 2;
+}
+
+/* "Now playing": the channel it jumps to glows briefly (blue, the app's accent) to catch the eye */
+@keyframes nowGlow {
+  0% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 0 color-mix(in srgb, var(--accent) 70%,
+    transparent); background-color: color-mix(in srgb, var(--accent) 30%, var(--panel2)); }
+  35% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); }
+  70% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 0 transparent; background-color: color-mix(in srgb,
+    var(--accent) 22%, var(--panel2)); }
+  100% { box-shadow: inset 0 0 0 0 transparent; }
+}
+.g-prog.flashed, .ch-row.flashed { animation: nowGlow 2.1s ease-out; z-index: 3; }
+
+@media (prefers-reduced-motion: reduce) {
+  .g-prog.flashed, .ch-row.flashed { animation: none; box-shadow: inset 0 0 0 2px var(--accent); }
+}
+
+.jump { position: relative; display: inline-flex; flex: none; }
+.jump > .icon { display: none; }
+
+/* The clock is what shows; the list itself lies over it, invisible, and opens when it is tapped */
+@media (max-width: 640px) {
+  .jump {
+    width: 38px; height: 36px; align-items: center; justify-content: center; border-radius: 10px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
+  }
+  .jump > .icon { display: block; }
+  .jump > .jump-select {
+    position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; padding: 0; opacity: 0;
+    cursor: pointer;
+  }
+}
+
+:is(html.keys, html.gamepad) .guide .g-prog.focused {
+  background: color-mix(in srgb, var(--ring) 20%, var(--panel2)); color: var(--text);
+}
+:is(html.keys, html.gamepad) .guide .g-prog.focused .g-prog-sub { color: inherit; opacity: .85; }
+:is(html.keys, html.gamepad) .g-ch.focused { background: var(--panel2); box-shadow: inset 3px 0 0 var(--ring); }
+
+.toolbar > .browsing {
+  display: flex; align-items: baseline; gap: 14px; flex: 1 1 0; min-width: 0; margin-left: 8px; padding-left: 18px;
+  border-left: 1px solid var(--line); font-size: 15.5px; white-space: nowrap; overflow: hidden;
+}
+.browsing > b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.browsing-when { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.browsing-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+.card-fresh.beside-lock { left: 42px; top: 11px; }
+
+/* What is playing, here or on another device */
+.playing-mark { flex: none; --half: 4.5px; }
+.playing-mark.there { padding-left: 0; --half: 5.5px; }
+.playing-mark svg { margin: 0; }
+/* In a line of text its middle is at the middle of the capitals. (What a browser puts on the line is the foot of the
+   sign inside it, so half the sign's height is taken off. Any lower, and the line cuts off the bottom of the
+   circle.) */
+:is(.g-prog-title, .ch-row-name, .ep-title, .chp-name) > .playing-mark {
+  margin: -4px 6px -4px 0; vertical-align: calc(.36em - var(--half));
+}
+.g-prog.playing { color: var(--text); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent); }
+.g-prog.past.playing .g-prog-title { opacity: 1; }
+/* (hours of "No information": the channel's own mark says it) */
+.g-prog.filler.playing { box-shadow: none; }
+
+@media (max-width: 640px) { .g-prog.playing .g-prog-title .badge { display: none; } }
+.ch-row-on { color: var(--accent); }
+.playing-tag {
+  display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; padding: 2px 8px; border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); font-size: 11px;
+  font-weight: 700; white-space: nowrap; vertical-align: 1px;
+}
+
+/* The phone's guide: the channel's name under its logo, as many look alike and some have none */
+.g-ch.narrow { flex-direction: column; justify-content: center; gap: 3px; padding: 0 5px; }
+.g-ch.narrow .g-ch-name {
+  width: 100%; font-size: 10px; line-height: 1.1; text-align: center; color: var(--muted); overflow-wrap: anywhere;
+}
+.g-ch.narrow.playing .g-ch-name { color: var(--text); }
+
+/* The options button above the guide (mouse layout): a small box of the guide's own settings under it */
+.guide-opts { position: relative; display: inline-flex; }
+.guide-opts > .ib.on { background: var(--panel2); color: var(--accent); }
+.guide-opts-box {
+  position: absolute; top: calc(100% + 10px); right: 0; z-index: 40; width: 340px; padding: 4px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+}
+
+@media (max-width: 640px) { .live-view .guide-opts { display: none; } }
+
+.guide-opts-head {
+  display: flex; align-items: center; justify-content: space-between; padding: 10px 0 2px; font-size: 13px;
+}
+
+/* ---- The guide's scrollbar for time (guide/HScrollBar.tsx): along the bottom of what is in view, for a mouse.
+   Not where a finger scrolls, nor in the TV layout: there the guide is as it was. ---- */
+.g-hbar { display: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  .g-hbar-track { position: absolute; inset: 0 4px; cursor: default; touch-action: none; }
+  .g-hbar-thumb {
+    position: absolute; top: 3px; left: 0; height: 6px; border-radius: 3px;
+    background: color-mix(in srgb, var(--text) 30%, transparent); will-change: transform;
+  }
+  .g-hbar-track:hover .g-hbar-thumb, .g-hbar-track.dragging .g-hbar-thumb {
+    background: color-mix(in srgb, var(--text) 52%, transparent);
+  }
+}
+
+/* Documentaries in the guide, and what the colours there mean (views/settings/GuideLooks.tsx) */
+.g-prog.genre-docs { --gc: #14c4c9; }
+.kind-key { padding: 12px 0 14px; }
+.kind-key b { font-size: 14px; font-weight: 600; }
+.guide-opts-box .kind-key b { font-size: 13.5px; }
+.kind-key ul {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px;
+  color: var(--muted);
+}
+.kind-key li { display: flex; align-items: center; }
+.kind-key li::before {
+  content: ''; width: 4px; height: 16px; margin-right: 8px; border-radius: 2px; background: var(--gc);
+}
+.kind-key .genre-sports { --gc: #2fbf71; }
+.kind-key .genre-news { --gc: #4a90e2; }
+.kind-key .genre-kids { --gc: #f5a623; }
+.kind-key .genre-movie { --gc: #b05cff; }
+.kind-key .genre-music { --gc: #ff5fa2; }
+.kind-key .genre-series { --gc: #8a93a6; }
+.kind-key .genre-docs { --gc: #14c4c9; }
+.kind-key li { white-space: nowrap; }
+
+/* The colour of a programme the guide's left edge cuts through stays in view with its title: there the bar is
+   drawn on the text that sticks to that edge, not on the box whose own left side has scrolled away. */
+.g-prog.cut[class*='genre-']::before { content: none; }
+.g-prog.cut[class*='genre-'] > .g-prog-in::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px;
+  background: var(--gc); opacity: .85;
+}
+
+/* The filter above the guide wears the colour of the kind it is set to */
+.kind-filter.genre-sports { --gc: #2fbf71; }
+.kind-filter.genre-news { --gc: #4a90e2; }
+.kind-filter.genre-kids { --gc: #f5a623; }
+.kind-filter.genre-movie { --gc: #b05cff; }
+.kind-filter.genre-music { --gc: #ff5fa2; }
+.kind-filter.genre-series { --gc: #8a93a6; }
+.kind-filter.genre-docs { --gc: #14c4c9; }
+.kind-filter.on > .jump-select { border-color: var(--gc); box-shadow: inset 3px 0 0 var(--gc); }
+.kind-filter.on { color: var(--gc); border-color: var(--gc); }
+
+/* Where a channel is being watched when that isn't now (guide/PlayLine.tsx): dotted, beside the line of now */
+.g-play-line {
+  position: absolute; top: 0; bottom: 0; width: 0; margin-left: -1px; border-left: 2px dotted var(--accent);
+  pointer-events: none; z-index: 1;
+}
+.g-play-tick {
+  position: absolute; bottom: 0; width: 0; height: 0; border: 6px solid transparent;
+  border-bottom-color: var(--accent); margin-left: -6px;
+}
+
+.g-prog.cut > .g-prog-in[data-sliver] > * { visibility: hidden; }

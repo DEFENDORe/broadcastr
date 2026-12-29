@@ -1,0 +1,353 @@
+/* The TV layout (html.couch, input/couch.ts): every page as it is from across the room. */
+
+/* ==================== The TV layout (html.couch, see input/couch.ts) ====================
+   For a controller and a screen across the room: larger, fewer things, and the menus slide in
+   from the left when the focus goes to them (html[data-pane] says where it is). */
+/* (kept on in Settings and used with a mouse, it still needs a pointer) */
+html.couch.gamepad, html.couch.gamepad * { cursor: none !important; }
+html.couch { --slide: .24s cubic-bezier(.2, .8, .25, 1); --side: 78px; --open: 244px; --groups: 330px; }
+/* Pages never show a scroll bar: the list moving under the highlight says the same */
+html.couch * { scrollbar-width: none; }
+html.couch *::-webkit-scrollbar { display: none; }
+html.couch body { font-size: 15px; }
+
+/* -- the side menu: icons, opening to names */
+html.couch .app { grid-template-columns: var(--side) minmax(0, 1fr); }
+/* The side menu is always as wide as it gets, and lies under the page, which covers all but its icons.
+   Going to it slides the page aside. A page that moves as a whole is a picture the graphics chip
+   shifts; a menu that grows, or a shadow or a shade over the page, is drawn again for every frame,
+   which a console feels. Keep it to transforms. */
+html.couch .content { grid-column: 2; grid-row: 1; z-index: 1; }
+html.couch .rail {
+  position: absolute; left: 0; top: 0; bottom: 0; width: var(--open); z-index: 0; padding: 14px 10px 54px;
+  overflow: hidden;
+}
+html.couch .content > .content-body { background: var(--bg); transition: transform var(--slide); }
+html.couch[data-pane="rail"] .content > .content-body { transform: translateX(calc(var(--open) - var(--side))); }
+html.couch .brand {
+  flex-direction: row; justify-content: flex-start; gap: 14px; padding: 4px 12px 18px; font-size: 17px;
+  white-space: nowrap;
+}
+html.couch .brand-icon { flex: none; }
+html.couch .rail-group { gap: 4px; }
+html.couch .rail-kids { margin: 0; padding: 0; border: 0; }
+html.couch .rail-item, html.couch .rail-kids .rail-item {
+  flex-direction: row; justify-content: flex-start; gap: 18px; width: 100%; min-height: 50px; padding: 0 17px;
+  border-radius: 12px; font-size: 16.5px; font-weight: 600; white-space: nowrap;
+}
+html.couch .rail-item .icon { flex: none; width: 24px; height: 24px; }
+html.couch:not([data-pane="rail"]) .brand > span { visibility: hidden; }
+/* (as wide as what can be seen of them) */
+html.couch:not([data-pane="rail"]) .rail .rail-item { width: calc(var(--side) - 20px); overflow: hidden; }
+html.couch .rail-dot { left: 34px; right: auto; top: 12px; }
+html.couch .rail-import { display: none; }
+
+/* -- the groups / categories: off screen until you go left for them */
+html.couch .live-view, html.couch .vod-view {
+  grid-template-columns: minmax(0, 1fr); position: relative; overflow: hidden;
+}
+html.couch .groups {
+  position: absolute; left: 0; top: 0; bottom: 0; width: var(--groups); z-index: 30; transform: translateX(-100%);
+  transition: transform var(--slide); padding-top: 12px;
+}
+html.couch[data-pane="groups"] .groups { transform: none; }
+html.couch :is(.live-main, .vod-main) { transition: transform var(--slide); }
+html.couch[data-pane="groups"] :is(.live-main, .vod-main), html.couch .groups.open ~ :is(.live-main, .vod-main) {
+  transform: translateX(var(--groups));
+}
+html.couch .groups-head { display: none; }
+/* (a mouse has no "left": the button in the toolbar opens them) */
+html.couch .groups.open { transform: none; }
+html.couch .groups.open .groups-head { display: flex; }
+html.couch .groups.open .groups-close { display: inline-flex; }
+html.couch .group-item { font-size: 16px; padding: 0 20px; gap: 12px; }
+html.couch .group-src { font-size: 11.5px; }
+html.couch .group-count { font-size: 13px; }
+html.couch .group-heading { padding: 0 20px 8px; font-size: 12px; }
+/* -- Live TV: the picture beside the guide (or just the words), then the guide */
+html.couch .hero {
+  height: 216px; grid-template-columns: 334px minmax(0, 1fr); gap: 24px; padding: 14px 24px 14px 16px;
+}
+html.couch .hero.no-player { height: 172px; grid-template-columns: minmax(0, 1fr); }
+html.couch .hero .hero-info { justify-content: center; overflow: hidden; }
+html.couch .hero .prog-actions { display: none; }
+html.couch .hero-ch { margin-bottom: 4px; font-size: 15px; }
+html.couch .hero-title { font-size: 27px; -webkit-line-clamp: 1; margin-bottom: 4px; }
+html.couch .hero-meta { font-size: 15px; margin-bottom: 6px; }
+html.couch .hero-desc { font-size: 15px; line-height: 1.45; -webkit-line-clamp: 3; max-width: 90ch; margin: 0; }
+html.couch .hero.no-player .hero-desc { -webkit-line-clamp: 2; }
+html.couch .toolbar:has(.browsing) > .toolbar-title { flex: 0 0 auto; max-width: 34%; }
+html.couch .g-prog-title, html.couch .g-ch-name { font-size: 15px; }
+html.couch .g-prog-sub { font-size: 13px; }
+
+/* -- toolbars: what you are looking at, and the one or two things worth changing from a couch */
+html.couch .toolbar { min-height: 54px; padding: 6px 24px 6px 18px; }
+html.couch .toolbar-title { font-size: 20px; }
+html.couch .toolbar :is(.sort-btn, .seg, .sfield), html.couch.gamepad .toolbar .groups-toggle { display: none; }
+html.couch:not(.gamepad) .toolbar .groups-toggle { display: inline-flex; }
+html.couch .toolbar .layout-next { display: inline-flex; }
+
+/* -- everywhere */
+html.couch .poster-grid, html.couch .continue-grid { padding-left: 20px; padding-right: 26px; }
+html.couch .detail .back { display: none; }
+html.couch .page { padding-top: 24px; padding-bottom: 60px; }
+html.couch .btn:not(.small) { padding: 11px 20px; font-size: 16px; }
+html.couch .continue-x, html.couch .sfield-clear { display: none; }
+html.couch :is(.card-title, .continue-name) { font-size: 14.5px; }
+html.couch .toast { bottom: 64px; font-size: 16px; }
+html.couch .dialog { font-size: 16px; }
+html.couch .nav-picker-box { width: 460px; }
+html.couch .nav-picker-item { padding: 14px 18px; font-size: 17px; }
+
+/* ==================== Settings on a TV ====================
+   The list of sections fits one screen, in columns; a section is one column of lines, each of them
+   lit as a whole (highlight.ts) while its setting has the focus. */
+html.couch .settings-home {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; align-content: start; gap: 22px 20px;
+}
+html.couch .settings-home .sh-group:is(:nth-child(1), :nth-child(2)) { grid-row: 1 / span 2; }
+html.couch .settings-home .sh-group:nth-child(n + 3) { grid-column: 3; }
+html.couch .settings-home .sh-version { grid-column: 1 / -1; }
+html.couch .sh-group .settings-group-title { font-size: 12.5px; }
+html.couch .sh-row { min-height: 66px; }
+html.couch .sh-chev { display: none; }
+html.couch .sh-text b { font-size: 16px; }
+html.couch .settings-layout { grid-template-columns: minmax(0, 1fr); }
+html.couch .settings-panel { width: 100%; max-width: 1000px; margin: 0 auto; }
+html.couch .settings-panel-head h2 { font-size: 28px; }
+html.couch .settings-panel .card-section { padding: 20px 26px; }
+/* (wider than its text by a margin, so the light has room round it) */
+html.couch .set-row { margin: 0 -14px; padding: 14px; }
+html.couch:is(.keys, .gamepad) .set-row:focus-within { background: var(--lit); border-radius: 12px; }
+html.couch .set-label b { font-size: 16.5px; }
+html.couch .set-label small { font-size: 14px; max-width: 72ch; }
+html.couch .set-ctl :is(select, input) { font-size: 15.5px; }
+html.couch .settings-panel .muted.small { font-size: 14px; }
+
+/* ==================== What to do with a programme, for a controller (ProgrammeSheet.tsx) ====================
+   A panel from the right: the programme, then a line for each thing to do. */
+/* (blurring the page behind a dialog costs a console frames, and the dark does the job) */
+html.couch .dialog-backdrop { backdrop-filter: none; }
+/* (a message keeps beside the panel, not over it) */
+html.couch .app:has(.sheet) .toast {
+  left: calc((100vw - min(468px, 92vw)) / 2 + var(--side) / 2); max-width: min(560px, calc(92vw - 560px));
+}
+
+html.couch .device-grid { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+
+html.couch .dialog.question { width: 560px; }
+
+html.couch .dialog.stream-menu { width: 680px; }
+
+html.couch .dialog.game-stats { width: 760px; }
+
+html.couch .home .shelf h3 { font-size: 14px; }
+html.couch .home :is(.shelf-item, .continue-item) { width: 152px; }
+html.couch .home-card { width: 286px; min-height: 126px; padding: 14px 16px; }
+html.couch .home-card > b, html.couch .home-team { font-size: 16.5px; }
+html.couch .home-card > small, html.couch .home-card-name { font-size: 13.5px; }
+
+@media (min-width: 901px) { html:not(.couch) .rail { min-height: 0; } }
+
+@media (min-width: 901px) and (max-height: 900px) {
+  html:not(.couch) :is(.rail-main, .rail-end) { gap: 2px; }
+  html:not(.couch) .rail-main > .rail-item, html:not(.couch) .rail-group > .rail-item,
+  html:not(.couch) .rail-end .rail-item {
+    padding: 7px 4px;
+  }
+}
+
+/* TV layout without a controller: the button names the group, so the heading needn't */
+html.couch:not(.gamepad) .toolbar:has(> .groups-toggle) > .toolbar-title { display: none; }
+
+/* TV layout: the side menu's last entry at the bottom. The line of hints lay over the open menu there, and
+   the entry was kept clear of it, a line's height up. Now what is behind the hints slides aside with the
+   page (a transform, like the page's), and nothing is over the menu. */
+html.couch .rail { padding-bottom: 14px; }
+html.couch .content > .pad-hints { background: none; border-top: 0; pointer-events: none; }
+html.couch .content > .pad-hints::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-top: 1px solid var(--line); background: var(--bg2);
+  transition: transform var(--slide);
+}
+html.couch[data-pane="rail"] .content > .pad-hints::before { transform: translateX(calc(var(--open) - var(--side))); }
+
+html.couch .cm-name b { font-size: 16px; }
+html.couch .cm-row { padding: 14px 2px; }
+html.couch .opt-text { font-size: 16px; }
+html.couch .opt-text small { font-size: 14px; }
+html.couch .toolbar .guide-opts { display: none; }
+html.couch .scope { font-size: 13.5px; }
+
+@media (hover: hover) and (pointer: fine) {
+  html:not(.couch) .g-hbar {
+    display: block; position: sticky; bottom: 0; z-index: 6; height: 13px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); border-top: 1px solid var(--line);
+  }
+}
+
+html.couch .dialog-backdrop, .card-back { -webkit-backdrop-filter: none; }
+html.couch .skel-box { animation: skel-in .3s .18s both; }
+
+/* ---- Tablets held upright (and a window that wide): the phone's layout, with the list of groups always there
+   beside the guide or the posters, as there is room for both. A phone on its side is short, and keeps its own. ---- */
+@media (min-width: 700px) and (max-width: 900px) and (min-height: 600px) {
+  html:not(.couch) :is(.live-view, .vod-view) { grid-template-columns: auto minmax(0, 1fr); }
+  html:not(.couch) .groups {
+    position: static; transform: none; transition: none; width: 224px; z-index: auto; box-shadow: none;
+    padding-top: 0; padding-bottom: 0;
+  }
+  html:not(.couch) .groups-close, html:not(.couch) .toolbar .groups-toggle { display: none; }
+  html:not(.couch) .toolbar-title { display: block; }
+}
+
+html.couch .searched .chip { padding: 12px 18px; font-size: 17px; }
+
+/* across the room */
+html.couch .gs-side { padding: 34px 40px 18px 28px; gap: 20px; }
+html.couch .gs-side .gs-close { display: none; }
+html.couch .gs-side .gs-team img, html.couch .gs-side .gs-team .team-dot { width: 64px; height: 64px; }
+html.couch .gs-side .gs-name { font-size: 16px; }
+html.couch .gs-side .gs-score { font-size: 48px; }
+html.couch .gs-side .gs-status { font-size: 15px; max-width: 110px; }
+html.couch .gs-side :is(.gs-row > span, .gs-scoring li, .gs-players, .gs-lines, .gs-tabs button) { font-size: 17px; }
+html.couch .gs-side :is(.gs-label, .gs-when, .gs-who, .gs-body h4) { font-size: 14.5px; }
+html.couch .gs-side .gs-bar { height: 6px; }
+html.couch .gs-side .gs-players { font-size: 15px; }
+
+html.couch .teams-list .opt { min-height: 54px; }
+html.couch .teams-list :is(.team-logo, .team-dot) { width: 34px; height: 34px; }
+
+html.couch .arr-row { padding: 8px 2px; }
+html.couch .arr-name { font-size: 16px; }
+html.couch .group-heading.sub { padding-left: 32px; }
+html.couch .arr-grip { display: none; }
+
+@media (hover: hover) and (pointer: fine) { html:not(.couch) .arr-hint { display: inline; } }
+
+html.couch .hero-info.with-poster { padding-left: 124px; }
+html.couch .hero-info.with-poster > .hero-poster { width: 108px; top: 50%; transform: translateY(-50%); }
+html.couch .ontv-facts { font-size: 15px; }
+html.couch .ontv-with { font-size: 14px; }
+
+html.couch .hero-info.with-poster { --ph: 188px; padding-left: calc(var(--ph) * 2 / 3 + 22px); }
+html.couch .hero.no-player .hero-info.with-poster { --ph: 144px; }
+html.couch .hero-info.with-poster > .hero-poster { width: calc(var(--ph) * 2 / 3); top: 0; transform: none; }
+html.couch .hero-info .ontv-facts { font-size: 14.5px; margin-bottom: 6px; }
+html.couch .hero-info .ontv-people { display: none; }
+
+/* (a narrow window leaves the text little room beside the picture: a smaller poster, and no kinds) */
+@media (max-width: 1250px) {
+  html:not(.couch) .hero-info.with-poster { --ph: 150px; padding-left: calc(var(--ph) * 2 / 3 + 14px); }
+  html:not(.couch) .hero-info .ontv-genre { display: none; }
+}
+
+html.couch .ab-head { padding: 0 0 18px; gap: 18px; }
+html.couch .ab-head > button:last-child { display: none; }
+html.couch .ab-poster { width: 120px; }
+html.couch .ab-what h3 { font-size: 25px; }
+html.couch .ab-sub { font-size: 16px; }
+html.couch .ab-what .ontv-facts { font-size: 15.5px; }
+html.couch .ab-overview { font-size: 18px; line-height: 1.5; }
+html.couch .ab-tagline { font-size: 17px; }
+html.couch .ab-body h4 { font-size: 14.5px; }
+html.couch .ab-cast { gap: 12px; }
+html.couch .ab-cast img, html.couch .ab-cast i { width: 54px; height: 54px; font-size: 16px; }
+html.couch .ab-cast b { font-size: 17px; }
+html.couch .ab-cast small { font-size: 14.5px; }
+
+html.couch .ontv-with { font-size: 15px; }
+html.couch .dialog.about-prog { width: 680px; }
+
+html.couch .dialog.about-prog { width: 860px; padding: 30px 34px 24px; }
+html.couch .dialog.about-prog .ab-head { padding: 0 0 22px; }
+html.couch .dialog.about-prog .ab-poster { width: 160px; }
+html.couch .dialog.about-prog .ab-what h3 { font-size: 32px; }
+html.couch .dialog.about-prog .ab-tagline { font-size: 17px; }
+html.couch .ab-cast.along li { width: 128px; }
+html.couch .ab-cast.along img, html.couch .ab-cast.along i { width: 96px; height: 96px; font-size: 26px; }
+html.couch .ab-cast.along b { font-size: 16px; }
+html.couch .ab-cast.along small { font-size: 14px; }
+
+html.couch .disc-page, html.gamepad .disc-page { display: none; }
+html.couch .disc-hero { height: clamp(210px, 36vh, 340px); }
+html.couch .disc-about h2 { font-size: 38px; }
+html.couch .disc-about p { font-size: 17px; }
+html.couch .disc-about .ontv-facts { font-size: 15.5px; }
+html.couch .disc-strip .shelf-item { width: 164px; }
+html.couch .disc-row h3 { font-size: 14px; }
+html.couch .discover { --dp: 34px; }
+html:not(.couch) .vod-view.browse { grid-template-columns: minmax(0, 1fr); }
+html.couch .disc-genres .chip { padding: 11px 20px; font-size: 16.5px; }
+
+html.couch .home-hello h1 { font-size: 30px; }
+html.couch .home-hello span { font-size: 17px; }
+html.couch .home-what { font-size: 17px; }
+html.couch .home-hero-acts .btn { padding: 12px 26px; font-size: 17px; }
+html.couch .home .disc-strip .shelf-item { width: 152px; }
+html.couch .continue-info, html.couch .continue-x { display: none; }
+
+html.couch .signin-table td { font-size: 15px; }
+
+/* A list that could not be fetched (ui/Failed.tsx), and more of the sign-ins */
+.load-failed { margin: 16px; }
+
+/* What lies over everything is on the body, not in the app (`OnTop` in app/App.tsx). Over the player of a phone held
+   upright it is turned with the picture, as "Messages and dialogs over the turned player" above has it. */
+html.couch body:has(.sheet) > .toast {
+  left: calc((100vw - min(468px, 92vw)) / 2 + var(--side) / 2); max-width: min(560px, calc(92vw - 560px));
+}
+
+/* ---- The TV layout, after a walk through it with a remote */
+/* (the poster grows under the highlight, and with the ring around it covered the top of the title below) */
+html.couch :is(.shelf-item, .card, .continue-play) > .poster + * { margin-top: 7px; }
+/* Movies and Series browsed: the picture, the genres and the first row are to be seen together, whole */
+html.couch .discover > .disc-hero { height: clamp(196px, 30vh, 300px); padding-bottom: 14px; }
+html.couch .discover > .disc-hero.plain { height: auto; padding-bottom: 14px; }
+html.couch .discover .disc-genres { padding-bottom: 8px; }
+html.couch .discover .disc-genres .chip { padding: 8px 18px; font-size: 15px; }
+html.couch .discover .disc-strip .shelf-item { width: 150px; }
+/* (the switch between browsing and the categories: nothing else led to the categories from here) */
+html.couch .toolbar .mode-seg { display: flex; }
+
+/* A tablet held upright has the groups beside the guide: its bar keeps room for the group's name */
+@media (min-width: 700px) and (max-width: 900px) and (min-height: 600px) {
+  html:not(.couch) .live-view .toolbar .jump {
+    width: 38px; height: 36px; align-items: center; justify-content: center; border-radius: 10px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
+  }
+  html:not(.couch) .live-view .toolbar .jump > .icon { display: block; }
+  html:not(.couch) .live-view .toolbar > .toolbar-title { flex: 1 1 auto; }
+  html:not(.couch) .live-view .toolbar .jump > .jump-select {
+    position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; padding: 0; opacity: 0;
+    cursor: pointer;
+  }
+}
+/* Nothing smaller than what reads from across the room: 13.3 here is 20 on a screen of 1080 lines. (Only what was
+   smaller is named: some of these words are larger in one place or another, and stay so.) */
+html.couch :is(.small, .shelf-item small, .continue-play small, .shelf-item.rec > span, .home-card small, .badge,
+  .tag, .live-tag, .count-pill, .ver-pill, .pill, .cert, .rating small, .media-section > h3, .cast-name, .cast small,
+  .ep-file, .group-src, .group-heading, .g-now-time, .g-tick, .g-day-chip, .g-ch-num, .game-status, .game-streams,
+  .sports h3, .vital-top, .vital-sub, .now-sub h3, .device-name small, .device-nums small, .section-head h3,
+  .srv-legend, .srv-legend b, .srv-path, .log-t, .log-msg, .log-lvl, .settings-group-title, .sh-text small,
+  .num-input small, .gd-place, .arr-place, .cm-count, .cm-name small, .cm-cell small, .copy-label, .set-ctl code,
+  .fact dt, .facts dt, .remote-sub, .act-tab, .plays-table th) {
+  font-size: 13.3px;
+}
+html.couch .pad-btn { font-size: 13px; }
+html.couch :is(.tchart-ytick, .tchart-xtick) { font-size: 12.5px; }
+html.couch .badge { padding: 1px 5px; }
+
+/* The first run: the way on is always in reach, however long what is above it */
+@media (max-width: 700px), (max-height: 900px) {
+  html:not(.couch) .first-run-end.stays {
+    position: sticky; bottom: -14px; z-index: 3; margin: 0 -10px; padding: 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
+  }
+}
+html.couch .question:has(.question-short) { width: 520px; }
+
+/* With a remote "Show" is a stop of its own: beside the box, as nothing can be reached that lies inside another */
+html.couch .secret { display: flex; align-items: center; gap: 8px; }
+html.couch .secret > input { flex: 1; width: auto; min-width: 0; padding-right: 12px; }
+html.couch .secret > .link-btn { position: static; transform: none; }
+html.couch :is(.game-badge, .sp-hint, .live-chip, .sheet-live, .vd-keeps) { font-size: 13.3px; }

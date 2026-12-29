@@ -1,0 +1,167 @@
+/* The light theme, and logos that would vanish into the page. */
+
+[data-theme="light"] .btn.ghost { background: var(--panel); }
+
+[data-theme="light"] .detail .detail-body > .row > .btn:not(.ghost):first-child { background: #0f1520; color: #fff; }
+
+:root[data-theme="light"] { --viz-1: #257de0; --viz-2: #f47230; --viz-3: #00b894; }
+
+[data-theme="dark"] .logo[data-ink="dark"], [data-theme="light"] .logo[data-ink="light"], .logo[data-ink="both"] {
+  padding: 2px 4px; box-shadow: 0 0 0 1px rgba(128, 140, 160, .18) inset;
+}
+[data-theme="dark"] .logo[data-ink="dark"] { background: var(--plate-light); }
+[data-theme="light"] .logo[data-ink="light"] { background: var(--plate-dark); }
+[data-theme="light"] .mb-logo[data-ink="light"] { background: var(--plate-dark); padding: 4px; }
+[data-theme="light"] body {
+  background:
+    radial-gradient(1100px 520px at 14% -10%, rgba(47, 111, 237, .15), transparent 62%),
+    radial-gradient(900px 460px at 98% -8%, rgba(160, 90, 255, .10), transparent 60%),
+    var(--bg);
+}
+
+/* The rail stays dark in both themes; here it is navy rather than black, and keeps the dark
+   theme's own colours for what is inside it (the light ones would be dark on dark) */
+[data-theme="light"] .rail {
+  --panel: rgba(255, 255, 255, .07); --panel2: rgba(255, 255, 255, .11); --line: rgba(255, 255, 255, .09);
+  --text: #eef2fb; --muted: #a3afc7; --accent: #86b4ff;
+  background: linear-gradient(180deg, #17254f, #0c1533);
+  color: var(--text);
+  border-right-color: transparent;
+}
+[data-theme="light"] .rail-item.active { background: rgba(134, 180, 255, .18); }
+
+/* Surfaces over the wash let a little of it through */
+[data-theme="light"] .hero { background: linear-gradient(180deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, .18)); }
+[data-theme="light"] .toolbar { background: rgba(255, 255, 255, .72); }
+[data-theme="light"] .groups { background: rgba(255, 255, 255, .58); }
+[data-theme="light"] .group-item:hover { background: rgba(47, 111, 237, .06); }
+[data-theme="light"] .group-item.active {
+  background: color-mix(in srgb, var(--accent) 12%, #fff); color: #173a8f; font-weight: 650;
+}
+
+/* Cards sit on the page */
+[data-theme="light"] .card-section, [data-theme="light"] .stat-tile, [data-theme="light"] .dialog {
+  box-shadow: var(--lift);
+}
+[data-theme="light"] .card:hover .poster { box-shadow: 0 14px 28px rgba(22, 42, 88, .28), 0 0 0 2px var(--accent); }
+[data-theme="light"] .btn.ghost { box-shadow: 0 1px 2px rgba(22, 42, 88, .06); }
+[data-theme="light"] .btn.ghost:hover:not(:disabled) {
+  background: var(--panel2); border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+[data-theme="light"] .seg { background: var(--panel3); }
+[data-theme="light"] .seg button.on {
+  background: #fff; color: var(--accent-strong); box-shadow: 0 1px 3px rgba(22, 42, 88, .2);
+}
+
+/* The guide: white time bar and channel column, programmes in a light tint of their genre
+   (the accent when the guide doesn't say), stronger for what is on now */
+[data-theme="light"] .g-timebar, [data-theme="light"] .g-corner { background: #fff; }
+[data-theme="light"] .g-channels { background: #f8fafe; }
+[data-theme="light"] .g-ch:hover { background: color-mix(in srgb, var(--accent) 7%, #fff); }
+[data-theme="light"] .g-prog { --tint: var(--accent); background: #fff; }
+[data-theme="light"] .g-prog[class*='genre-'] { --tint: var(--gc); background: color-mix(in srgb, var(--gc) 7%, #fff); }
+[data-theme="light"] .g-prog:hover { background: color-mix(in srgb, var(--tint) 14%, #fff); }
+[data-theme="light"] .g-prog.past { background: color-mix(in srgb, var(--tint) 3%, var(--bg2)); }
+[data-theme="light"] .g-prog.live { background: color-mix(in srgb, var(--tint) 19%, #fff); }
+[data-theme="light"] .g-prog.playing { background: color-mix(in srgb, var(--accent) 28%, #fff); }
+[data-theme="light"] .g-prog.filler {
+  background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(22, 42, 88, .035) 8px 16px), var(--bg2);
+}
+
+/* Light theme: reds and small badges written for a dark page, too pale to read on a white one */
+[data-theme="light"] .error-text { color: #c81e3a !important; }
+[data-theme="light"] .tag.rec { color: #c81e3a; }
+[data-theme="light"] .g-score.in::before { background: var(--live); color: #fff; }
+[data-theme="light"] .pmenu { box-shadow: var(--shadow); }
+
+/* Filled as well as ringed, so a glance is enough */
+:is(html.keys, html.gamepad) :is(.group-item, .rail-item, .settings-tab, .ch-row, .title-row, .nav-picker-item,
+  .sp-row, .sp-opt, .sp-back, .tv-hit, .chip, .sh-row):focus {
+  background: var(--lit); color: var(--text);
+}
+
+[data-theme="light"] .sched-clash { color: #9a5b00; }
+[data-theme="light"] .backup-note { color: #9a5b00; }
+
+/* Team logos get the same plates as channel logos */
+[data-theme="dark"] .team-logo[data-ink="dark"], [data-theme="light"] .team-logo[data-ink="light"],
+.team-logo[data-ink="both"] {
+  padding: 2px; border-radius: 6px; background: var(--plate-mid);
+}
+[data-theme="dark"] .team-logo[data-ink="dark"] { background: var(--plate-light); }
+[data-theme="light"] .team-logo[data-ink="light"] { background: var(--plate-dark); }
+[data-theme="light"] .hero {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 62%, transparent), color-mix(in srgb,
+    var(--panel) 18%, transparent));
+}
+[data-theme="light"] .toolbar { background: color-mix(in srgb, var(--panel) 72%, transparent); }
+[data-theme="light"] .groups { background: color-mix(in srgb, var(--panel) 58%, transparent); }
+[data-theme="light"] .group-item.active { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+[data-theme="light"] .seg button.on { background: var(--panel); }
+[data-theme="light"] .g-timebar, [data-theme="light"] .g-corner { background: var(--panel); }
+[data-theme="light"] .g-channels { background: color-mix(in srgb, var(--panel) 70%, var(--bg)); }
+[data-theme="light"] .g-ch:hover { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+[data-theme="light"] .g-prog { background: var(--panel); }
+[data-theme="light"] .g-prog[class*='genre-'] { background: color-mix(in srgb, var(--gc) 7%, var(--panel)); }
+[data-theme="light"] .g-prog:hover { background: color-mix(in srgb, var(--tint) 14%, var(--panel)); }
+[data-theme="light"] .g-prog.past { background: color-mix(in srgb, var(--tint) 3%, var(--bg2)); }
+[data-theme="light"] .g-prog.live { background: color-mix(in srgb, var(--tint) 19%, var(--panel)); }
+[data-theme="light"] .g-prog.playing { background: color-mix(in srgb, var(--accent) 28%, var(--panel)); }
+[data-theme="light"] .g-prog.filler {
+  background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(22, 42, 88, .035) 8px 16px), var(--bg2);
+}
+
+[data-theme="light"] .guide-opts-box { box-shadow: var(--lift); }
+
+[data-theme="light"] .skel { background: color-mix(in srgb, var(--text) 9%, transparent); }
+
+[data-theme="light"] .dialog .gs-bar > i { background: var(--team, var(--accent)); }
+
+[data-theme="light"] .ontv-backdrop { opacity: .2; }
+
+/* (its white is for a picture: on a light page the button that copies the address was not to be seen) */
+[data-theme="light"] .lan-addr .pbtn { color: var(--text); }
+
+/* ---- Light theme: pills, marks and hints whose colours were made for a dark page, in ones that can be read here.
+   (The list of channels over the picture and the panel beside it are dark in both themes, and keep theirs.) ---- */
+[data-theme="light"] :is(.pill.ok, .status.ok, .rating.tmdb b, .review-rating, .cc.local, .offers li.yes .offers-mark) {
+  color: #0a5f35;
+}
+[data-theme="light"] .cc.local { border-color: #0a5f35; }
+[data-theme="light"] :is(.pill.bad, .pill.live, .g-ch-watch.rec, .ff-stat.bad b) { color: #a8162b; }
+[data-theme="light"] :is(.pill.warn, .pill.away, .hint, .rating.link b, .lock-badge, .pin-ico, .team-mine,
+  .notice.warn .icon) {
+  color: #7a4a00;
+}
+[data-theme="light"] :is(.device-nums .bad b, .plays-table .bad, .ontv-vote .icon) { color: #7a4a00; }
+[data-theme="light"] :is(.pill.info, .g-ch-watch:not(.rec)) { color: #1a4fb8; }
+[data-theme="light"] .chp .lock-badge { color: #f5a524; }
+[data-theme="light"] .gs-side .ontv-vote .icon { color: #f5c518; }
+/* (the light theme's button is a gradient, which took the place of these two buttons' own colours) */
+[data-theme="light"] .game.in .btn.game-play:not(.ghost) { background: var(--live); box-shadow: none; }
+[data-theme="light"] .remote-bar .btn.small:not(.ghost):not(.danger) {
+  background: #fff; color: #16181d; box-shadow: none;
+}
+[data-theme="light"] .player-frame.mini.mirrors .mb-remote:not(.ghost):not(.danger) {
+  background: #fff; color: #16181d;
+}
+/* (white is for a picture: in the small player's light bar "LIVE" and how far behind it is were not to be seen.
+   The TV layout's small player is a picture, and the bar of another device's picture is dark) */
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip { color: var(--text); }
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at) { background: var(--panel3); }
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at):hover {
+  background: var(--line2);
+}
+html[data-theme="light"]:not(.couch) .player-frame.mini:not(.mirrors) .live-chip:not(.at) .dot {
+  background: var(--muted);
+}
+
+/* White on the red of "live" was too pale to read as small as this */
+[data-theme="dark"] :is(.live-tag, .game.in .btn.game-play:not(.ghost)) { background: #d92341; }
+[data-theme="light"] .g-day-chip { color: #1a4fb8; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-theme="light"] :is(.settings-tab small, .settings-group-title) { color: #414d63; }
+
+[data-theme="light"] .g-prog.past .g-prog-title { color: #414d63; }
+[data-theme="light"] .seg button.on { color: #1a4fb8; }
+
+html[data-theme='light'] { --link: var(--accent-strong); }

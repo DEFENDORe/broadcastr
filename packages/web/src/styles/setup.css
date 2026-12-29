@@ -1,0 +1,108 @@
+/* Who is watching, signing in, and the first-run guide. */
+
+.boot { height: 100%; position: relative; }
+
+.welcome {
+  height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto;
+  background: radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 50%),
+    radial-gradient(circle at 80% 80%, color-mix(in srgb, var(--accent2) 14%, transparent), transparent 50%);
+}
+.welcome-card {
+  max-width: 620px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  color: var(--accent);
+}
+.welcome-card h1 { color: var(--text); font-size: 34px; margin-top: 10px; }
+.welcome-card p { color: var(--muted); font-size: 16px; }
+
+/* Sign-in, setup and profile picker */
+.signin {
+  height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto;
+  background: radial-gradient(circle at 25% 20%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 50%),
+    radial-gradient(circle at 80% 85%, color-mix(in srgb, var(--accent2) 16%, transparent), transparent 50%);
+}
+.signin-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 30px;
+  width: min(460px, 100%); display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow);
+}
+.signin-card.wide { width: min(760px, 100%); align-items: center; text-align: center; }
+.signin-card h1 { font-size: 26px; margin: 4px 0 0; }
+.signin-card label {
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); text-align: left;
+}
+.signin-card input { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.signin-logo {
+  display: flex; align-items: center; gap: 10px; color: var(--accent); font-weight: 700; font-size: 20px;
+  letter-spacing: .02em;
+}
+.signin-card.wide .signin-logo { justify-content: center; }
+.profiles { display: flex; flex-wrap: wrap; gap: 22px; justify-content: center; margin: 14px 0 6px; }
+.profile {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; border-radius: 14px;
+  width: 120px; color: var(--muted);
+}
+.profile:hover, .profile:focus-visible { color: var(--text); background: var(--panel2); }
+.profile:hover .avatar, .profile:focus-visible .avatar { outline: 3px solid var(--text); outline-offset: 2px; }
+.pw-form { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(340px, 100%); }
+.pw-form label { width: 100%; }
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px;
+  color: #fff; font-weight: 700; flex: none;
+}
+.avatar.big { width: 52px; height: 52px; font-size: 22px; border-radius: 14px; }
+.avatar.xl { width: 92px; height: 92px; font-size: 40px; border-radius: 20px; }
+
+.parental-row .avatar { width: 28px; height: 28px; font-size: 13px; }
+
+:is(html.keys, html.gamepad) :is(:focus, .switch input:focus + .switch-track, .profile:focus .avatar) {
+  outline: none !important;
+}
+
+/* ---- The first-run guide (views/FirstRun.tsx) */
+.first-run { align-items: flex-start; }
+.first-run-card { width: min(760px, 100%); margin: auto; display: grid; gap: 16px; }
+.first-run-card > form { display: grid; gap: 16px; }
+.first-run-card h1 { margin: 0; font-size: 30px; }
+.first-run-card p { margin: 0; line-height: 1.5; }
+.first-run-card form label {
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); min-width: 0;
+}
+.first-run-card form input {
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; min-width: 0;
+}
+.first-run-card .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.first-run-steps { display: flex; gap: 6px; }
+.first-run-steps span { width: 34px; height: 4px; border-radius: 2px; background: var(--line); }
+.first-run-steps .on { background: var(--accent); }
+.first-run-cols { display: flex; gap: 26px; align-items: flex-start; }
+.first-run-cols > .grow { min-width: 0; }
+.first-run-end { flex-direction: row-reverse; justify-content: flex-end; margin-top: 4px; }
+.first-run-extra {
+  display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel);
+}
+.first-run-extra > svg, .first-run-extra > .btn { flex: none; }
+.first-run-extra > .grow { min-width: 0; }
+.on-phone {
+  flex: none; width: 210px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+}
+.on-phone p { margin: 0; }
+.signin-card > .btn.big { justify-content: center; }
+/* Setting up from a TV: the code goes beside the form, which is as high as the screen already */
+.signin-card:has(> .on-phone) { position: relative; width: min(740px, 100%); padding-right: 280px; }
+.signin-card > .on-phone { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); }
+
+@media (max-width: 640px) {
+  .first-run-card .two { grid-template-columns: 1fr; }
+  .first-run-extra { flex-wrap: wrap; }
+}
+
+/* Settings → Profile: a new password, and the one there is now */
+.own-password { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 320px; max-width: 100%; }
+.own-password small { max-width: 320px; }
+.own-password label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.set-ctl .own-password input { min-width: 0; width: 100%; }
+.own-password .btn { align-self: flex-end; }
+
+/* ---- After a walk through the app as a person with a phone, a tablet and a computer does ---- */
+/* (what is typed is text: it had taken its label's grey, and looked like an example of what to type) */
+:is(.dialog, .signin-card, .first-run-card) label :is(input, select, textarea) { color: var(--text); }

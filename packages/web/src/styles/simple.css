@@ -1,0 +1,19 @@
+/* Simple graphics (html.light, lib/light.ts), for slow devices: nothing slides or is blurred. */
+
+/* ---- "Light" (lib/light.ts), for slow devices: nothing moves by itself, nothing is blurred, no wide soft shadows */
+/* (what turns while something is on its way goes on turning) */
+html.light *:not(.spinner, .pspin, .pspin *, .zap-wait, .bar.indeterminate *), html.light *::before,
+html.light *:not(.zap-wait)::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+html.light { --shadow: 0 0 0 1px var(--line2); }
+html.light .detail-bg { display: none; }
+/* The titles at the guide's left edge are put there, not stuck there: no box of theirs is a layer then, and sorting
+   the layers was the largest part of every step. (--seen is how much shows: guide/inSight.ts) */
+html.light .g-prog.cut { overflow: visible; }
+html.light .g-prog.cut > .g-prog-in { position: relative; left: calc(100% - var(--seen, 100%)); margin-right: 0; }
+
+html.light .ontv-backdrop { display: none; }
+
+html.light .disc-back { animation: none; }

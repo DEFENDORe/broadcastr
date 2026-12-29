@@ -1,0 +1,131 @@
+/* The player when it is not the whole screen: the bar along the bottom, picture in picture, a corner of the TV. */
+
+.video-parking {
+  position: fixed; left: -10px; top: -10px; width: 1px; height: 1px; overflow: hidden; opacity: 0;
+  pointer-events: none;
+}
+
+.player-frame.full { position: fixed; inset: 0; z-index: 50; }
+.player-frame.mini {
+  position: relative; flex: none; display: flex; align-items: center; gap: 14px; height: 76px;
+  padding: 6px 14px 0 10px; background: var(--panel); border-top: 1px solid var(--line); color: var(--text);
+  container-type: normal; overflow: visible; z-index: 30; animation: barUp .18s ease-out;
+}
+@keyframes barUp { from { transform: translateY(100%); } to { transform: none; } }
+.player-frame.mini > video {
+  flex: none; width: 108px; height: 61px; object-fit: cover; border-radius: 8px; background: #000; position: static;
+}
+.mb-progress { position: absolute; left: 0; right: 0; top: -1px; height: 3px; background: var(--line2); }
+.mb-progress div { height: 100%; background: var(--accent); border-radius: 0 2px 2px 0; }
+.mb-progress.seek { cursor: pointer; }
+.mb-progress.seek::before { content: ''; position: absolute; left: 0; right: 0; top: -7px; bottom: -7px; }
+.mb-progress.seek:hover { height: 5px; top: -3px; }
+.mb-thumb {
+  position: absolute; left: 10px; top: 50%; margin-top: -27.5px; width: 108px; height: 61px; border-radius: 8px;
+  display: grid; place-items: center; color: #fff;
+}
+.mb-expand {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(0,0,0,.6);
+  opacity: 0; transition: opacity .12s;
+}
+.mb-thumb:hover .mb-expand, .mb-thumb:focus-visible .mb-expand { opacity: 1; }
+.mb-spin { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.mb-info { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; }
+.mb-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 7px; flex: none; }
+.mb-text { min-width: 0; display: grid; gap: 2px; }
+.mb-title { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mb-info:hover .mb-title { text-decoration: underline; }
+.mb-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mb-sub.err { color: var(--live); }
+.mb-transport { display: flex; align-items: center; gap: 2px; flex: none; }
+.mb-play { width: 44px; height: 44px; border-radius: 50%; background: var(--text); color: var(--bg); }
+.mb-play:hover { background: #fff; color: #000; transform: scale(1.05); }
+.mb-right { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.player-frame.mini .pbtn { color: var(--muted); }
+.player-frame.mini .pbtn:hover { color: var(--text); background: var(--panel3); }
+.player-frame.mini .mb-play, .player-frame.mini .mb-play:hover { color: var(--bg); }
+.player-frame.mini .pc-time { color: var(--muted); font-size: 12.5px; white-space: nowrap; margin-right: 6px; }
+
+@media (max-width: 760px) {
+  .player-frame.mini { height: 64px; gap: 10px; padding-right: 6px; }
+  .player-frame.mini > video, .mb-thumb { width: 84px; height: 47px; }
+  .mb-thumb { margin-top: -20.5px; }
+  .mb-right { flex: none; }
+  .mb-logo { display: none; }
+}
+
+/* The bottom bar sizes to the window, not to a player box */
+@media (max-width: 1100px) { .player-frame.mini .hide-sm { display: none !important; } }
+
+@media (max-width: 620px) { .player-frame.mini .hide-xs { display: none !important; } }
+
+/* Picture in picture: our own tile where the picture was (Chromium's built-in text is hidden) */
+.mb-pip {
+  flex: none; width: 108px; height: 61px; border-radius: 8px; display: flex; align-items: center;
+  justify-content: center; gap: 6px; background: var(--panel3); color: var(--text); font-weight: 700;
+  font-size: 13px; letter-spacing: .06em; border: 1px solid var(--line);
+}
+.mb-pip:hover { background: var(--accent-strong); color: #fff; border-color: transparent; }
+
+@media (max-width: 620px) { .mb-pip { width: 84px; height: 47px; } }
+.pip-card {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; background: #0b0d12; color: rgba(255,255,255,.75); z-index: 0;
+}
+.pip-card .pip-label { font-weight: 800; letter-spacing: .12em; font-size: 15px; color: #fff; }
+.pip-card .btn { position: relative; z-index: 3; }
+
+/* Buttons: a primary with some depth; a quiet one whose hover shows (it was white on white) */
+[data-theme="light"] .btn:not(.ghost):not(.danger) {
+  background: linear-gradient(180deg, var(--accent-top, var(--accent)), var(--accent-strong));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .28) inset, 0 4px 12px rgba(37, 99, 235, .26);
+}
+
+.mp-open { position: absolute; inset: 0; z-index: 2; }
+.mp-words {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; display: flex; flex-direction: column; gap: 1px;
+  padding: 34px 14px 13px; background: linear-gradient(0deg, rgba(0, 0, 0, .85), transparent); opacity: 0;
+  transition: opacity .4s;
+}
+.mp-words.on { opacity: 1; }
+.mp-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-words b { font-size: 15px; }
+.mp-words span { font-size: 12.5px; opacity: .8; }
+.mp-words .err { white-space: normal; color: #ffb4b4; opacity: 1; }
+.mp-mark { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; }
+
+.player-frame.pip.idle { cursor: default; }
+
+/* (a small player: one line, between the title and the timeline) */
+@container player (max-height: 260px) {
+  .pip-card { flex-direction: row; padding-bottom: 18px; }
+  .pip-card .pip-label { display: none; }
+}
+
+/* ---- What went wrong, in the small player's bar: two lines of it rather than one that is cut off ---- */
+.mb-sub.err {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3;
+}
+
+.mirrors .mb-sub, .mirrors .mb-sub.err, .player-frame.mini.mirrors .pc-time { color: #fff; }
+.player-frame.mini.mirrors .pbtn { color: #fff; }
+.player-frame.mini.mirrors .pbtn:hover { background: rgba(255,255,255,.16); }
+.player-frame.mini.mirrors .mb-play, .player-frame.mini.mirrors .mb-play:hover,
+.player-frame.mini.mirrors .mb-remote, .player-frame.mini.mirrors .mb-remote:hover {
+  background: #fff; color: #16181d;
+}
+.mirrors .mb-progress { background: rgba(255,255,255,.3); }
+.mirrors .mb-progress div { background: #fff; }
+
+@media (max-width: 620px) {
+  .player-frame.mini.mirrors .mb-remote {
+    width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%;
+  }
+}
+
+.player-frame.full.split.split > video { left: 0; right: auto; width: calc(100% - var(--side)); object-fit: contain; }
+
+/* The shape of the picture, set for a channel (player/shape.ts). Bars that are part of a 16:9 picture round a 4:3
+   one, or above and below a wide film, are gone when it is a third larger. Beside a game's numbers it stays whole. */
+.player-frame.shape-zoom:not(.mini):not(.split) > video { transform: scale(1.3334); }
+.player-frame.shape-stretch:not(.mini):not(.split) > video { object-fit: fill; }

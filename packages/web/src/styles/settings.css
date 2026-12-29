@@ -1,0 +1,263 @@
+/* The Settings page: its menu, its groups and rows, and the panels that have something of their own. */
+
+label.check input { margin-top: 3px; width: auto; }
+
+.settings-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 28px; align-items: start; }
+.settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav h1 { margin: 0 0 10px; }
+.settings-group { display: flex; flex-direction: column; gap: 2px; }
+.settings-group + .settings-group { margin-top: 14px; }
+.settings-group-title {
+  padding: 0 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--muted); opacity: .8;
+}
+.settings-tab {
+  display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 12px; border-radius: 10px;
+  color: var(--muted); transition: background .15s, color .15s;
+}
+.settings-tab:hover { background: var(--panel); color: var(--text); }
+.settings-tab.active { background: var(--panel2); color: var(--text); }
+.settings-tab.active .icon { color: var(--accent); }
+.settings-tab span { display: flex; flex-direction: column; min-width: 0; }
+.settings-tab b { font-size: 13.5px; font-weight: 600; }
+.settings-tab small { font-size: 11.5px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-tab.active small { opacity: .8; }
+.settings-panel { min-width: 0; max-width: 940px; }
+.settings-panel > .card-section { margin-top: 0; }
+.settings-panel-head { margin-bottom: 14px; }
+.settings-panel-head h2 { margin: 0; font-size: 24px; }
+.settings-panel-head p { margin: 2px 0 0; }
+.set-group h3 {
+  margin: 0 0 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
+}
+.set-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.set-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+.set-label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.set-label b { font-weight: 600; font-size: 14px; }
+.set-label small { color: var(--muted); font-size: 12.5px; line-height: 1.45; max-width: 62ch; }
+.set-ctl { display: flex; align-items: center; gap: 8px; justify-self: end; }
+.set-ctl select { max-width: 260px; }
+.num-input { display: inline-flex; align-items: center; gap: 6px; }
+.num-input input { width: 92px; text-align: right; }
+.num-input small { color: var(--muted); font-size: 12px; }
+/* Toggle */
+.switch { display: inline-flex; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch-track {
+  width: 44px; height: 26px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line);
+  position: relative; transition: background .15s, border-color .15s;
+}
+.switch-track::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--muted); transition: transform .15s, background .15s;
+}
+.switch input:checked + .switch-track { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + .switch-track::after { transform: translateX(18px); background: #fff; }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .set-row { grid-template-columns: 1fr; gap: 8px; }
+  .set-ctl { justify-self: start; }
+}
+
+/* The panel heading already names the section, so a card with nothing but the same title drops it */
+/* the panel title already says it, unless several sections share the page */
+.settings-panel > .settings-panel-head + .card-section > h2:first-child { display: none; }
+
+@media (max-width: 900px) {
+  .settings-layout { grid-template-columns: 1fr; gap: 14px; }
+  /* Phones: the sections are a list of their own (Settings opens on it); a section fills the screen */
+  .settings-nav { display: none; }
+  .settings-panel-head h2 { font-size: 22px; }
+}
+
+.m3u-name {
+  margin: -6px 0 8px; font-size: 12px; color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; opacity: .8;
+}
+
+/* Settings extras */
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-all; }
+.row.nowrap { flex-wrap: nowrap; }
+.row.nowrap input { min-width: 0; flex: 1; }
+.set-ctl input:not([type=checkbox]):not([type=radio]):not([type=number]) { min-width: 260px; }
+
+/* Folder picker */
+.folder-picker .fp-path { font-size: 13px; }
+.fp-list {
+  display: flex; flex-direction: column; max-height: 50vh; overflow: auto; border: 1px solid var(--line);
+  border-radius: 10px; padding: 4px;
+}
+.fp-list button {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; text-align: left;
+}
+.fp-list button:hover, .fp-list button:focus-visible { background: var(--panel2); }
+
+.copy-field { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.copy-label { width: 120px; flex: none; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+.copy-field input {
+  flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px !important;
+}
+ol.steps { padding-left: 18px; display: grid; gap: 8px; margin: 12px 0 0; line-height: 1.5; }
+
+@media (max-width: 600px) {
+  .copy-field { flex-wrap: wrap; }
+  .copy-label { width: 100%; }
+}
+
+/* ---------- Channel builder: methods, blocks, timetable, preview ---------- */
+label.inline {
+  display: inline-flex !important; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600;
+  color: var(--muted);
+}
+label.inline input { width: 76px; }
+
+.parental-list { display: grid; gap: 6px; }
+.parental-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg2);
+}
+.parental-row .grow { min-width: 0; }
+.parental-row .grow > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kids-opts {
+  display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg2);
+  border: 1px solid var(--line);
+}
+.kids-opts p { margin: 0; }
+.parental-how { margin: 0; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; }
+
+.lan-addr { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.help-details { margin-top: 10px; }
+.help-details summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+.help-details summary:hover { color: var(--text); }
+.help-details ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); font-size: 14px; }
+.help-details b, .help-details code { color: var(--text); }
+.lan-box { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 6px 0; }
+.lan-qr { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.lan-qr .qr { border-radius: 10px; display: block; }
+
+/* ---------- Phones: Settings as a list of sections ---------- */
+.settings-home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding-bottom: 40px; }
+.sh-group, .sh-list { min-width: 0; }
+.sh-group .settings-group-title { margin: 0 0 6px; padding: 0 4px; }
+.sh-list { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.sh-row {
+  display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 14px; text-align: left;
+  color: var(--text);
+}
+.sh-row + .sh-row { border-top: 1px solid var(--line); }
+.sh-row:active { background: var(--panel2); }
+.sh-icon {
+  flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel2)); color: var(--accent);
+}
+.sh-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sh-text b { font-size: 15px; font-weight: 600; }
+.sh-text small {
+  font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sh-chev { flex: none; color: var(--muted); }
+.sh-version { text-align: center; }
+
+/* ---------- Settings: what each key and button does ---------- */
+.keys-table { display: grid; }
+.keys-row {
+  display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 9px 0;
+  border-bottom: 1px solid var(--line); font-size: 14px;
+}
+.keys-row:last-child { border-bottom: 0; }
+.keys-row > span:not(:first-child) { color: var(--muted); font-variant-numeric: tabular-nums; }
+.keys-head { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.keys-head > span { color: var(--muted); }
+
+.vers-row.away { opacity: .5; }
+.vers-row.away:hover, .vers-row.away:focus-visible { opacity: .85; }
+
+/* Settings rows: a long folder path in a hint wraps instead of pushing the page sideways */
+.set-label small { overflow-wrap: anywhere; }
+
+/* ...and on phones a text field with its button takes the row's width rather than a fixed 260px */
+@media (max-width: 640px) {
+  .set-ctl { width: 100%; min-width: 0; }
+  .set-ctl > .row.nowrap { flex: 1; min-width: 0; margin: 0; }
+  .set-ctl input:not([type=checkbox]):not([type=radio]):not([type=number]) { min-width: 0; flex: 1; }
+  /* Keys table: the two narrow columns hold "CONTROLLER" without spilling */
+  .keys-row { gap: 10px; }
+  .keys-head { letter-spacing: .03em; font-size: 10.5px; }
+}
+
+/* ==================== What a console can't do (shell.ts: canOpenLinks, canUseFiles) ==================== */
+.keys-table.pad-only .keys-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.plex-scan .qr { flex: none; border-radius: 10px; }
+
+.device-dialog .kv { margin: 0; }
+
+/* ---- Settings → Backups */
+.backup-note { display: flex; align-items: center; gap: 8px; color: #f5a524; }
+.backup-note > svg { flex: none; }
+.backup-folder { overflow-wrap: anywhere; }
+
+/* ---- Settings → Notifications */
+.notify-steps { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.notify-topic { margin: 6px 0 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.notify-topic code { font-size: 17px; overflow-wrap: anywhere; user-select: all; }
+
+/* ---- Settings → Updates */
+.update-found { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.how-to {
+  margin: 8px 0; padding: 10px 14px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line);
+  font-size: 13.5px; overflow-x: auto; user-select: text;
+}
+.update-notes {
+  padding: 6px 8px; margin: 0 -8px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.first-run-extra .qr { border-radius: 8px; }
+.on-phone .qr { border-radius: 10px; display: block; }
+
+.cm-row > .switch { grid-column: 5; justify-self: end; }
+
+@media (max-width: 1100px) { .cm-row > .switch { grid-column: 3; grid-row: 1; } }
+.opt > .switch, .source-actions > .switch { flex: none; }
+.guide-opts-box .set-row { padding: 11px 0; gap: 12px; }
+.guide-opts-box .set-label b { font-size: 13.5px; }
+/* Who a page's or a group's settings are for: said quietly, after its name */
+.scope {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 12px; font-size: 12px; font-weight: 500;
+  letter-spacing: 0; text-transform: none; color: var(--muted); white-space: nowrap; vertical-align: 1px;
+}
+.scope .icon { opacity: .8; }
+
+.gd-line > .switch { flex: none; margin: 0 4px; }
+
+.remote-address .qr { flex: none; border-radius: 8px; }
+
+/* Activity → Sign-ins: devices connected from outside, and the list of sign-ins */
+.away-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.away-list li {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--panel2); border-radius: 10px;
+}
+.away-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.away-name small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.away-now { flex: none; text-align: right; }
+.away-now .pill {
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block;
+}
+.pill.away { background: rgba(255, 176, 32, .16); color: #f0a93a; }
+
+.settings-group-title, .settings-tab small, .settings-tab.active small { opacity: 1; }
+.settings-tab:not(.active) b { color: color-mix(in srgb, var(--text) 86%, transparent); }
+
+/* A switch stays at the end of its line, as everywhere on a phone; what is wider goes under the words */
+@media (max-width: 700px) {
+  .set-row:has(> .set-ctl > .switch:only-child) { grid-template-columns: minmax(0, 1fr) auto; gap: 14px; }
+  .set-row > .set-ctl:has(> .switch:only-child) { width: auto; justify-self: end; }
+}
+
+/* (a line that may be broken: on a phone it made the whole page wider than the screen) */
+.parental-row .grow > div { white-space: normal; overflow-wrap: anywhere; }

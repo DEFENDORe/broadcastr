@@ -1,0 +1,301 @@
+/* A movie's or a series' own page, its episodes and versions, and the lists of titles. */
+
+.vod-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.detail { height: 100%; overflow: auto; position: relative; }
+.detail-bg {
+  position: absolute; inset: 0; background-size: cover; background-position: center;
+  filter: blur(40px) brightness(.35); transform: scale(1.2); opacity: .8;
+}
+.detail-in { position: relative; padding: 20px clamp(16px, 4vw, 48px) 120px; }
+.detail-cols { display: grid; grid-template-columns: minmax(140px, 240px) 1fr; gap: 28px; margin-top: 14px; }
+.detail-body { min-width: 0; }
+.detail-body h1 { font-size: clamp(24px, 3vw, 38px); }
+.episodes { display: flex; flex-direction: column; gap: 6px; }
+.episode { display: flex; gap: 14px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 10px; }
+.ep-num { font-size: 20px; font-weight: 800; color: var(--muted); width: 34px; text-align: center; flex: none; }
+.ep-body { flex: 1; min-width: 0; }
+.ep-title { font-weight: 600; }
+.ep-plot {
+  color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 900px) { .detail-cols { grid-template-columns: 110px 1fr; gap: 16px; } }
+
+@media (max-width: 520px) {
+  .detail-cols { grid-template-columns: 1fr; }
+  .detail-poster { max-width: 160px; }
+}
+
+/* ---------- Artwork ---------- */
+.detail-backdrop {
+  position: absolute; inset: 0 0 auto 0; height: min(70vh, 640px); background-size: cover;
+  background-position: center 20%; opacity: .55;
+  -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent);
+  mask-image: linear-gradient(180deg, #000 30%, transparent);
+}
+.detail.has-backdrop .detail-in::before {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 45%,
+    transparent 100%);
+  z-index: -1; pointer-events: none;
+}
+.detail.has-backdrop .detail-in { isolation: isolate; }
+.detail.has-backdrop .detail-cols { margin-top: clamp(40px, 16vh, 180px); }
+.detail-plot { -webkit-line-clamp: 6; margin: 10px 0 14px; color: var(--text); opacity: .9; }
+.credits {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 12px 0 18px; font-size: 13px;
+  max-width: 900px;
+}
+.ep-still {
+  position: relative; width: 160px; aspect-ratio: 16 / 9; flex: none; border-radius: 8px; overflow: hidden;
+  background: var(--panel2);
+}
+.ep-still img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-still .ep-num {
+  position: absolute; left: 6px; bottom: 4px; width: auto; font-size: 15px; color: #fff; text-shadow: 0 1px 4px #000;
+}
+.ep-still.broken img { display: none; }
+
+@media (max-width: 640px) { .ep-still { width: 104px; } }
+
+/* ---------- Rich media details ---------- */
+.tagline { font-style: italic; color: var(--muted); margin: -2px 0 6px; font-size: 15px; }
+.title-meta .cert {
+  border: 1px solid var(--muted); border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700;
+  line-height: 16px; color: var(--text);
+}
+.ratings { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; }
+.rating {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent); border: 1px solid var(--line);
+  text-decoration: none; color: var(--text);
+}
+.rating b { font-size: 16px; }
+.rating small { color: var(--muted); font-size: 11px; }
+.rating.tmdb b { color: #01d277; }
+.rating.link b { color: #f5c518; }
+.facts { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 22px; max-width: 1100px; }
+.facts .fact { display: flex; flex-direction: column; gap: 2px; }
+.facts dt { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.media-section { margin: 26px 0 6px; }
+.media-section h3 { margin-bottom: 10px; }
+
+.tmdb-credit { margin-top: 28px; }
+.ver-pill {
+  display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 6px; font-size: 10px; font-weight: 700;
+  line-height: 15px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
+  vertical-align: 1px;
+}
+.versions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; }
+.versions .fchip { font-size: 12px; padding: 4px 10px; }
+.card-versions {
+  position: absolute; top: 6px; right: 6px; z-index: 1; font-size: 11px; font-weight: 800; padding: 1px 6px;
+  border-radius: 6px; background: rgba(0,0,0,.72); color: #fff; pointer-events: none;
+}
+
+/* detail pages: full-bleed backdrop */
+.detail-backdrop { filter: saturate(1.05); }
+
+/* detail pages: the main action reads like a streaming app's */
+.detail .detail-body > .row > .btn:not(.ghost):first-child {
+  background: #fff; color: #0a0c10; box-shadow: 0 6px 20px rgba(0,0,0,.35); padding: 11px 22px; font-size: 15px;
+}
+.detail .detail-body > .row > .btn:not(.ghost):first-child:hover { filter: none; background: #e8ecf2; }
+.detail-body h1 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.03em; }
+.detail-poster .poster, .detail-poster img { border-radius: 14px; box-shadow: 0 24px 50px rgba(0,0,0,.55); }
+
+button.link { color: var(--accent); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .detail-in { padding-top: 14px; }
+  /* A small poster beside the title; the description wraps round it; buttons and episodes run full width */
+  .detail-cols, .detail.has-backdrop .detail-cols { display: block; margin-top: 0; }
+  .detail-poster { float: left; width: 104px; max-width: none; margin: 4px 16px 10px 0; }
+  .detail-poster .poster, .detail-poster img { border-radius: 10px; box-shadow: 0 10px 24px rgba(0,0,0,.45); }
+  .detail-body h1 { font-size: 24px; line-height: 1.15; margin: 0 0 4px; }
+  .detail-body > .row, .detail-body > .row ~ * { clear: both; }
+  .detail-body > .row:first-of-type { padding-top: 4px; }
+  .detail.has-backdrop .detail-backdrop { height: 260px; }
+}
+
+/* Poster beside the title; what comes after the buttons (cast, episodes, more like this) runs the full width */
+@media (min-width: 901px) {
+  .detail-cols, .detail.has-backdrop .detail-cols { display: block; margin-top: 52px; }
+  /* With TMDB art: a band of it above the title */
+  .detail.has-backdrop .detail-cols { margin-top: clamp(60px, 9vh, 96px); }
+  .detail-poster { float: left; width: clamp(150px, 15vw, 210px); margin: 0 32px 20px 0; }
+  .detail-body > h1:first-child { margin-top: 0; }
+  .detail-body > .row ~ * { clear: both; }
+  .detail-body > .row { margin-bottom: 6px; }
+  .detail-body > .row + * { padding-top: 14px; }
+  .detail-body h1 { text-shadow: 0 2px 18px rgba(0,0,0,.45); }
+  .detail-backdrop { height: min(62vh, 560px); }
+}
+.detail.has-backdrop .detail-in { min-height: 100%; }
+
+/* ---------- A title's page: where each copy comes from and what it is (views/vod/Versions.tsx) ---------- */
+.vers { margin: 18px 0 6px; max-width: 760px; }
+.vers-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.vers-head b { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.vers-list { display: grid; gap: 6px; }
+.vers-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 12px;
+  text-align: left; color: var(--text);
+  background: color-mix(in srgb, var(--panel) 82%, transparent); border: 1px solid var(--line);
+  transition: border-color .15s, background .15s, opacity .15s;
+}
+button.vers-row:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.vers-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.vers-ico { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; }
+.vers-ico.lib { color: var(--ok); background: rgba(60, 207, 142, .13); }
+.vers-ico.plex { color: #e5a00d; background: rgba(229, 160, 13, .14); }
+.vers-ico.jellyfin { color: #aa5cc3; background: rgba(170, 92, 195, .15); }
+.vers-ico.emby { color: #52b54b; background: rgba(82, 181, 75, .14); }
+.vers-ico.srv { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.vers-ico.iptv { color: var(--live); background: rgba(255, 61, 85, .12); }
+.vers-main { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.vers-src { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vers-q { display: flex; flex-wrap: wrap; gap: 5px; }
+.vq {
+  font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--panel3); color: var(--muted);
+  font-weight: 600;
+}
+.vq.strong { background: color-mix(in srgb, var(--text) 12%, var(--panel3)); color: var(--text); }
+.vers-check {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  border: 2px solid var(--line2); color: transparent;
+}
+.vers-check.on { border-color: var(--accent-strong); background: var(--accent-strong); color: #fff; }
+
+/* beside the poster (not pushed down below it) */
+@media (min-width: 901px) { .detail-body > .vers { clear: none; display: flow-root; padding-top: 0; } }
+
+/* ---------- Versions: thinner rows on wide screens; five at most, then the list scrolls ---------- */
+.vers-list {
+  --vers-row: 70px; max-height: calc(5 * var(--vers-row) + 4 * 6px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; padding-right: 2px;
+}
+.vers-row { min-height: var(--vers-row); }
+
+@media (min-width: 1100px) {
+  .vers-list { --vers-row: 46px; }
+  .vers-row { padding: 6px 12px; }
+  .vers-ico { width: 30px; height: 30px; border-radius: 8px; }
+  .vers-ico .icon { width: 16px; height: 16px; }
+  /* where it's from and what it is on one line */
+  .vers-main { display: flex; align-items: center; gap: 14px; }
+  .vers-src { flex: 0 1 auto; min-width: 0; }
+  .vers-q { flex: 1 0 auto; flex-wrap: nowrap; justify-content: flex-end; }
+}
+
+/* ---------- Movies and Series: poster sizes and the list ----------
+   The switch is four buttons in the toolbar; a phone has no room for them and gets one button
+   that steps through the layouts. The list reuses the poster grid's scrolling box. */
+.toolbar .layout-seg button { padding: 6px 9px; }
+.layout-next { display: none; }
+
+@media (max-width: 640px) {
+  .toolbar .layout-seg { display: none; }
+  .layout-next { display: inline-flex; }
+}
+.poster-grid.as-list { padding: 8px 8px 14px 10px; }
+.title-row {
+  position: absolute; left: 0; right: 0; top: 0;
+  display: flex; align-items: center; gap: 14px;
+  padding: 0 12px 0 8px; border-radius: 12px; text-align: left; min-width: 0;
+}
+.title-row::after {
+  content: ''; position: absolute; left: 68px; right: 12px; bottom: 0; height: 1px; background: var(--line);
+  opacity: .7;
+}
+.title-row:hover, .title-row:focus-visible { background: var(--panel); }
+.title-row:hover::after, .title-row:focus-visible::after { opacity: 0; }
+.title-row-thumb { flex: none; width: 46px; }
+.title-row-thumb .poster { border-radius: 6px; }
+/* (a made poster writes the title across itself: unreadable this small, and the name is beside it) */
+.title-row-thumb .poster-name { font-size: 0; padding: 0; }
+.title-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.title-row-main > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title-row-name { font-weight: 650; font-size: 14.5px; }
+.title-row-facts { font-size: 12.5px; color: var(--muted); }
+.title-row-plot { font-size: 12.5px; color: var(--muted); opacity: .8; }
+.title-row-copies {
+  flex: none; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--panel2);
+  color: var(--muted);
+}
+.title-row > .icon { flex: none; color: var(--muted); }
+
+@media (max-width: 600px) {
+  .title-row { gap: 10px; padding: 0 6px 0 4px; }
+  .title-row::after { left: 54px; right: 6px; }
+  .title-row-thumb { width: 40px; }
+  .title-row-name { font-size: 14px; }
+  .title-row-copies { display: none; }
+}
+
+/* (a poster a hand wide, drawn over the whole screen, is blurred enough: blurring it again costs every frame) */
+html.tv .detail-bg { filter: none; opacity: .22; }
+
+.badge.ep-new { margin: 0 0 0 6px; }
+
+/* The file a title of your own is: small, and all of its name */
+.file-line { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.file-line code, .ep-file { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.ep-file { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+
+@media (max-width: 640px) { .vod-main .toolbar .sfield { flex: 0 1 104px; min-width: 76px; } }
+
+/* Where posters and details come from (ui/TmdbNotice.tsx) */
+.tmdb-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.tmdb-notice img { flex: none; }
+
+.vers-file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere;
+}
+
+/* An episode and, at the end of its line, the eye that says it was seen (views/vod/Seen.tsx). The line is the card and
+   the two lie side by side in it: a button inside another can't be reached with the arrows. */
+.ep-line {
+  display: flex; align-items: center; border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+}
+.ep-line > .episode { flex: 1; min-width: 0; padding-right: 6px; }
+.ep-line.playing { box-shadow: inset 3px 0 0 var(--accent); background: var(--panel2); }
+.ep-line > .seen-eye { margin-right: 6px; }
+.seen-eye {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--muted);
+}
+.seen-eye > .icon { opacity: .55; }
+.seen-eye.on { color: var(--accent); }
+.seen-eye.on > .icon { opacity: 1; fill: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+@media (hover: hover) {
+  .ep-line:hover { background: var(--panel2); }
+  .seen-eye:hover { background: var(--panel3); }
+  .seen-eye:hover > .icon { opacity: 1; }
+}
+
+@media (hover: none) { .seen-eye:active { background: var(--panel3); } }
+
+.sheet-head .tmdb-notice span, .sheet-head p.ontv-credit { font-size: 11px; -webkit-line-clamp: unset; display: flex; }
+
+/* A title's versions use the room there is: a row is never wider than the list (its file name gives way, with
+   "…", before what it is does), so the list has no scrollbar along its bottom */
+.vers { max-width: min(1180px, 100%); }
+.vers-list { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.vers-row { min-width: 0; }
+
+@media (min-width: 1100px) {
+  .vers-src { flex: 1 1 auto; }
+  .vers-q { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .vers-q > .vq { flex: none; }
+}
+
+.vod-view.browse .toolbar .sfield { flex: 0 1 300px; }
+
+/* The seasons, and saying of one that it was seen, on one line above the episodes */
+.ep-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 18px 0 10px; }
+.ep-head > .tabs { margin: 0; }
+.ep-head > .btn { margin-left: auto; }

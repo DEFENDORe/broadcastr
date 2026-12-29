@@ -1,0 +1,125 @@
+/* The Home page. */
+
+/* ---------- Continue watching & Activity ---------- */
+.shelf.continue h3 { margin-bottom: 8px; }
+.continue-item { position: relative; width: 140px; }
+.continue-play { display: flex; flex-direction: column; gap: 4px; text-align: left; width: 100%; position: relative; }
+.continue-play .poster { transition: transform .15s; }
+.continue-play:hover .poster, .continue-play:focus-visible .poster { transform: scale(1.03); }
+.continue-icon {
+  position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px;
+  border-radius: 50%; background: rgba(0,0,0,.6); display: grid; place-items: center; color: #fff; opacity: 0;
+  transition: opacity .15s;
+}
+.continue-play:hover .continue-icon, .continue-play:focus-visible .continue-icon { opacity: 1; }
+.continue-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.continue-play small { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.continue-x {
+  position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; background: rgba(0,0,0,.6); color: #fff;
+  opacity: 0;
+}
+.continue-item:hover .continue-x, .continue-x:focus-visible { opacity: 1; }
+
+@media (hover: none) { .continue-x { opacity: .85; } }
+
+@media (max-width: 640px) { .continue-x { width: 24px; height: 24px; } }
+
+@media (max-width: 900px) { .continue-item { width: 104px; } }
+
+html.keys .continue-item:focus-within .continue-x, html.gamepad .continue-item:focus-within .continue-x { opacity: 1; }
+
+/* ---------- Continue watching as a category (Movies, Series) ----------
+   The same cards as the shelf on the Activity page, wrapped over as many rows as they need.
+   It fills the space the poster grid has in any other category and scrolls by itself. */
+.continue-grid {
+  flex: 1; min-height: 0; overflow-y: auto; align-content: start;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 18px 12px;
+  padding: 14px 8px 14px 14px;
+}
+.continue-grid .continue-item { width: auto; min-width: 0; }
+
+@media (max-width: 600px) {
+  .continue-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 14px 10px; padding: 10px 8px; }
+}
+
+:is(html.keys, html.gamepad) .continue-play:focus .poster { transform: none; }
+:is(html.keys, html.gamepad) :is(input, select, textarea):focus {
+  border-color: transparent !important; box-shadow: none !important;
+}
+
+/* ---------- Home ----------
+   Rows that scroll sideways: posters as on Activity, and cards for channels, what is booked and games. */
+.home .shelf { padding: 0; margin: 0 0 26px; }
+.home .shelf h3 { margin-bottom: 10px; }
+/* Rows run on to the edge of the page (and have room for a card to grow a little under the pointer) */
+.home .shelf-row {
+  margin: 0 calc(-1 * var(--pad)); padding: 4px var(--pad) 10px; scrollbar-color: var(--panel3) transparent;
+}
+.home .shelf-item { width: 140px; }
+.home-card {
+  flex: none; width: 250px; min-height: 112px; display: flex; flex-direction: column; gap: 4px;
+  padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); text-align: left;
+}
+.home-card:hover { background: var(--panel2); }
+.home-card.playing { border-color: var(--accent); }
+.home-card-top { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 2px; }
+.home-card-top .tag, .home-card-top .live-tag { flex: none; margin: 0; }
+.home-card-name { min-width: 0; font-size: 12.5px; color: var(--muted); }
+.home-card > b { font-size: 14.5px; font-weight: 650; }
+.home-card > small { min-height: 1.4em; font-size: 12px; }
+.home-card > b, .home-card > small, .home-card-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-card > .bar { margin-top: auto; }
+.home-card > .bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.home-team { display: flex; align-items: center; gap: 10px; min-height: 26px; font-size: 14.5px; font-weight: 600; }
+.home-team img { width: 24px; height: 24px; object-fit: contain; flex: none; }
+.home-team b { font-variant-numeric: tabular-nums; }
+:is(html.keys, html.gamepad) .home-card:focus { background: var(--lit); }
+
+@media (max-width: 900px) {
+  .home .shelf { margin-bottom: 20px; }
+  .home .shelf-item { width: 104px; }
+  .home-card { width: 220px; }
+}
+
+.disc-about .btn { margin-top: 4px; padding: 9px 20px; font-size: 14.5px; }
+
+.disc-rows .shelf.continue { padding: 0; margin: 0 0 22px; }
+.disc-rows .shelf.continue h3 { margin: 0 var(--dp) 8px; }
+
+/* Home: a greeting, the thing to go on with at the top, and rows with a mouse's arrows at their ends */
+.home { --dp: var(--pad); }
+.home-hello { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 2px 0 14px; }
+.home-hello h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.home-hello span { font-size: 14px; }
+.home-kicker {
+  font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent);
+}
+.home-what { font-size: 14.5px; color: color-mix(in srgb, var(--text) 82%, transparent); }
+.home-bar {
+  width: min(340px, 100%); height: 4px; border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 18%, transparent); overflow: hidden;
+}
+.home-bar > div { height: 100%; background: var(--accent); }
+.home-hero-acts { display: flex; gap: 10px; margin-top: 6px; }
+.home-hero-acts .btn { margin: 0; padding: 9px 20px; font-size: 14.5px; }
+.home .disc-strip .shelf-row { margin: 0; padding: 4px var(--pad) 10px; }
+.home .disc-strip .shelf-item { width: 140px; }
+
+@media (max-width: 900px) {
+  .home-hello h1 { font-size: 20px; }
+  .home .disc-strip .shelf-item { width: 104px; }
+}
+
+/* What was left unfinished: the card plays on; its page is the small button at the other corner from Remove */
+.continue-info {
+  position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; background: rgba(0,0,0,.6); color: #fff;
+  opacity: 0;
+}
+.continue-item:hover .continue-info, .continue-info:focus-visible { opacity: 1; }
+
+@media (hover: none) { .continue-info { opacity: .85; } }
+
+@media (max-width: 640px) { .continue-info { width: 24px; height: 24px; } }
+html.keys .continue-item:focus-within .continue-info, html.gamepad .continue-item:focus-within .continue-info {
+  opacity: 1;
+}

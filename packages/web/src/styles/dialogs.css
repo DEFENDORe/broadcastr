@@ -1,0 +1,295 @@
+/* Dialogs, menus, questions, notes and pickers: what lies over a page. */
+
+label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+
+/* ---------- Dialog ---------- */
+.dialog-backdrop {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: center;
+  justify-content: center; z-index: 100; padding: 16px; backdrop-filter: blur(4px); animation: fade .15s;
+}
+.dialog {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px;
+  width: min(560px, 100%); max-height: 100%; overflow: auto; box-shadow: var(--shadow); display: flex;
+  flex-direction: column; gap: 12px;
+}
+.dialog label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+.dialog label.check { flex-direction: row; color: var(--text); }
+.dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.file-pick input { padding: 6px 0; }
+@keyframes fade { from { opacity: 0; } }
+
+/* ---------- Player ---------- */
+@keyframes pop { from { transform: scale(.9); opacity: 0; } }
+.menu {
+  position: absolute; bottom: 46px; right: 0; background: rgba(14, 18, 26, .97); border: 1px solid #2a3546;
+  border-radius: 12px; padding: 6px; display: flex; flex-direction: column; min-width: 280px; z-index: 5;
+  box-shadow: var(--shadow);
+}
+.menu button { text-align: left; padding: 10px 12px; border-radius: 8px; }
+.menu button:hover, .menu button:focus-visible { background: rgba(255, 255, 255, .1); }
+
+/* ---------- Toast & welcome ---------- */
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel2);
+  border: 1px solid var(--line); padding: 12px 18px; border-radius: 12px; box-shadow: var(--shadow); z-index: 200;
+  max-width: min(640px, 92vw); animation: toast .25s;
+}
+.toast.error { border-color: #c4384f; background: color-mix(in srgb, #c4384f 25%, var(--panel2)); }
+@keyframes toast { from { transform: translate(-50%, 20px); opacity: 0; } }
+
+@media (max-width: 900px) { .toast { bottom: 84px; } }
+
+@media (max-width: 520px) { .dialog .two { grid-template-columns: 1fr; } }
+
+/* ---------- Content filter ---------- */
+.dialog.wide { width: min(880px, 100%); }
+.dialog-section { border-top: 1px solid var(--line); padding-top: 12px; }
+.dialog-section h3 { margin-bottom: 8px; }
+
+.toast { display: flex; align-items: center; gap: 12px; }
+
+.menu button.on { color: var(--accent); }
+
+.dialog.wide { width: min(760px, 100%); }
+.dialog h3 { margin-top: 6px; }
+.menu.inline {
+  position: static; min-width: 0; max-height: 240px; overflow: auto; background: var(--panel2);
+  border-color: var(--line); box-shadow: none;
+}
+.menu.inline button { text-align: left; }
+
+.pin-backdrop { z-index: 400; }
+.pin-dialog { max-width: 360px; text-align: center; justify-items: center; }
+.pin-dialog .row.end { width: 100%; }
+.pin-ico {
+  display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%;
+  background: color-mix(in srgb, #f5a524 18%, var(--panel2)); color: #f5a524;
+}
+.pin-dialog h2 { margin: 4px 0 0; }
+.pin-dialog p { margin: 0; }
+input.pin-input {
+  width: 200px; text-align: center; font-size: 28px; letter-spacing: .4em; padding: 10px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pin-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pin-form input { width: 150px; letter-spacing: .25em; }
+.pin-dialog { display: flex; flex-direction: column; align-items: center; }
+.pin-dialog .row.end { align-self: stretch; }
+
+.dialog-backdrop { padding-top: calc(16px + var(--sa-top)); padding-bottom: calc(16px + var(--sa-bottom)); }
+
+@media (max-width: 900px) { .toast { bottom: calc(70px + var(--sa-bottom)); } }
+
+/* Fix a TMDB match */
+.match-dialog {
+  width: min(620px, 100%); max-height: min(760px, 100%); display: flex; flex-direction: column; gap: 12px;
+}
+.match-dialog h2 { margin: 0; }
+.match-search input {
+  padding: 10px 12px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line);
+  color: var(--text); font-size: 15px;
+}
+.match-year { width: 90px; }
+.match-list { flex: 1; min-height: 120px; overflow-y: auto; display: grid; gap: 6px; align-content: start; }
+.match-row {
+  display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; text-align: left;
+  border: 1px solid transparent;
+}
+.match-row:hover, .match-row:focus-visible { background: var(--panel3); border-color: var(--line); }
+.match-poster {
+  flex: none; display: grid; place-items: center; width: 46px; height: 69px; border-radius: 6px; overflow: hidden;
+  background: var(--panel3); color: var(--muted);
+}
+.match-poster img { width: 100%; height: 100%; object-fit: cover; }
+.match-text { display: grid; gap: 3px; min-width: 0; }
+.match-overview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.match-search { flex-wrap: nowrap; gap: 8px; }
+.match-search input.grow { min-width: 0; width: auto; }
+.match-search input.grow { flex: 1 1 auto; }
+.match-search input.match-year { flex: 0 0 92px; width: 92px; }
+
+/* The guide's own highlight belongs to the guide: not shown while the focus is on its Now button */
+/* ---------- The list a drop-down opens as for a controller (input/picker.ts) ---------- */
+.nav-picker {
+  position: fixed; inset: 0; z-index: 500; display: grid; place-items: center; background: rgba(0, 0, 0, .55);
+}
+.nav-picker-box {
+  width: min(420px, 92vw); max-height: 76vh; display: flex; flex-direction: column; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
+}
+.nav-picker-title { padding: 14px 18px 10px; font-weight: 750; font-size: 16px; border-bottom: 1px solid var(--line); }
+.nav-picker-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.nav-picker-group {
+  padding: 10px 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--muted);
+}
+.nav-picker-item { text-align: left; padding: 11px 14px; border-radius: 10px; color: var(--text); font-size: 15px; }
+.nav-picker-item.active { color: var(--accent); font-weight: 650; }
+.nav-picker-item:hover, .nav-picker-item:focus { background: var(--panel2); }
+
+/* ---------- Messages and dialogs over the turned player ----------
+   A phone held upright draws the full-screen player on its side (see "the player is drawn turned"
+   above), and whoever is watching is holding the phone sideways. So what pops up over it is turned
+   the same way: a message sits along the picture's bottom edge (the phone's left edge), reading
+   the way the title does, and a dialog (the parental PIN) is centred on the picture. */
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  .player-frame.full ~ .toast {
+    left: 92px;
+    top: 50%;
+    bottom: auto;
+    width: max-content;
+    max-width: min(640px, 86vh);
+    max-width: min(640px, 86dvh);
+    /* From its top-left corner: turned a quarter clockwise, then moved (along its own, turned,
+       axes) half its length back and its whole thickness out, which centres it on the picture
+       and stands it off the edge by the `left` above */
+    transform-origin: 0 0;
+    transform: rotate(90deg) translate(-50%, -100%);
+    animation: fade .25s;
+  }
+  .player-frame.full ~ .dialog-backdrop {
+    inset: auto;
+    top: 0;
+    left: 100%;
+    width: 100vh;
+    width: 100dvh;
+    height: 100vw;
+    transform-origin: 0 0;
+    transform: rotate(90deg);
+    /* the picture's left and right ends are the phone's top (island) and bottom (home bar) */
+    padding: 12px calc(16px + var(--sa-bottom)) 12px calc(16px + var(--sa-top));
+  }
+  html.ios-standalone .player-frame.full ~ .dialog-backdrop { width: 100lvh; }
+  .player-frame.full ~ .dialog-backdrop > .dialog { max-height: 100%; }
+}
+
+/* -- what the buttons do */
+.pad-hints {
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 22px; height: 40px;
+  padding: 0 24px; border-top: 1px solid var(--line); background: var(--bg2); color: var(--muted); font-size: 13.5px;
+  font-weight: 600; white-space: nowrap; overflow: hidden; position: relative; z-index: 26;
+}
+.pad-hint { display: inline-flex; align-items: center; gap: 8px; }
+/* (two buttons with one meaning stand together) */
+.pad-hint:has(.b-lb, .b-lt) { margin-right: -16px; }
+.pad-btn {
+  display: inline-grid; place-items: center; min-width: 23px; height: 23px; padding: 0 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); font: 800 12px/1 var(--font);
+}
+.pad-btn.b-a { background: #2f9e53; color: #fff; }
+.pad-btn.b-b { background: #cf3f46; color: #fff; }
+.pad-btn.b-x { background: #2f78d6; color: #fff; }
+.pad-btn.b-y { background: #d9a21b; color: #1b1400; }
+.pad-hints.in-player {
+  height: auto; padding: 0 10px; border: 0; background: none; color: rgba(255, 255, 255, .82); gap: 18px;
+}
+.pad-hints.in-player .pad-btn:not(.b-a, .b-b, .b-x, .b-y) { background: rgba(255, 255, 255, .2); color: #fff; }
+
+.osk .pad-hints { height: auto; padding: 12px 4px 0; border: 0; background: none; }
+
+/* ---- A question with a few answers (ui/Question.tsx), and recordings that clash */
+.question-backdrop { z-index: 400; }
+.dialog.question { width: min(480px, 100%); }
+.question h2, .question > p { margin: 0; }
+.question-answers { display: grid; gap: 8px; }
+.question-answer {
+  display: flex; align-items: center; gap: 14px; padding: 12px 14px; text-align: left; color: var(--text);
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 12px;
+}
+.question-answer:hover { border-color: var(--accent); }
+.question-answer > .icon, .question-answer > svg { flex: none; }
+.question-answer > span { display: grid; gap: 2px; min-width: 0; }
+.question-answer small { font-size: .86em; }
+
+.card-back { background: none; backdrop-filter: none; animation: none; }
+
+.chp > .pad-hints.in-player { padding: 14px 20px 22px; justify-content: flex-start; }
+
+/* A keyboard's keys in place of a controller's buttons: a key's shape, and no button's colour */
+.pad-btn.key {
+  min-width: 25px; padding: 0 7px; border-radius: 6px; font-weight: 700;
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--text) 14%, transparent);
+}
+.pad-hints.in-player .pad-btn.key { box-shadow: inset 0 -2px 0 rgba(255, 255, 255, .22); }
+
+/* ---- The X in the corner of every dialog and pop-up (ui/CloseX.tsx) ---- */
+.dialog, .sheet, .nav-picker-box { position: relative; }
+.close-x {
+  position: absolute; top: 10px; right: 10px; z-index: 3; width: 34px; height: 34px; flex: none; color: var(--muted);
+}
+.close-x:hover { color: var(--text); }
+/* (what the dialog begins with leaves room for it) */
+.dialog > .close-x + :not(.pin-ico), .nav-picker-title { padding-right: 44px; }
+.guide-opts-head .close-x { position: static; margin-right: -8px; }
+
+/* ---- Safari before 18 (iOS 17 and older) knows the blur only by its old name ---- */
+.dialog-backdrop { -webkit-backdrop-filter: blur(4px); }
+
+/* ---- What went wrong, over the picture: it covers the player's own buttons, so it has an X, and says of what ---- */
+.pc-error .close-x {
+  position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
+  width: 42px; height: 42px; color: rgba(255,255,255,.8);
+}
+.pc-error .close-x:hover { color: #fff; background: rgba(255,255,255,.12); }
+
+.dialog-backdrop > .broken { background: var(--bg2); }
+
+/* ---- A phone held sideways: the picture is over everything, so what is said meanwhile goes over the picture ---- */
+html.phone-sideways-playing .toast { z-index: 310; }
+
+.gs-side > .pad-hints.in-player { flex: none; padding: 8px 0 14px; justify-content: flex-start; }
+
+/* (the arrows are the numbers' then, which say so themselves) */
+.split .pc-bar .pad-hints { display: none; }
+
+/* Which of a title's files a match is for (views/vod/MatchDialog.tsx): the whole title, or one file by itself */
+.match-for { display: grid; gap: 6px; }
+.match-for-row {
+  display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 12px; border-radius: 12px;
+  text-align: left; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+}
+.match-for-row.on { border-color: var(--accent); }
+.match-for-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.match-file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere;
+}
+.match-dialog .match-list { min-height: 96px; }
+
+@media (hover: hover) { .match-for-row:not(.on):hover { border-color: var(--line2); } }
+
+@media (hover: none) { :is(.match-for-row, .match-row):active { background: var(--panel3); } }
+
+.ab-head > .close-x, .ab-head > button:last-child { position: absolute; top: -6px; right: -10px; }
+
+.dialog.about-prog .ab-head > .close-x, .dialog.about-prog .ab-head > button:last-child { top: -8px; right: -8px; }
+
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  html.picture-full body > .toast {
+    left: 92px; top: 50%; bottom: auto;
+    width: max-content; max-width: min(640px, 86vh); max-width: min(640px, 86dvh);
+    transform-origin: 0 0; transform: rotate(90deg) translate(-50%, -100%);
+    animation: fade .25s;
+  }
+  html.picture-full body > .dialog-backdrop {
+    inset: auto; top: 0; left: 100%; width: 100vh; width: 100dvh; height: 100vw;
+    transform-origin: 0 0; transform: rotate(90deg);
+    padding: 12px calc(16px + var(--sa-bottom)) 12px calc(16px + var(--sa-top));
+  }
+  html.ios-standalone.picture-full body > .dialog-backdrop { width: 100lvh; }
+  html.picture-full body > .dialog-backdrop > .dialog { max-height: 100%; }
+}
+
+.pin-form input::placeholder { letter-spacing: normal; }
+/* A box to search in keeps its height where a dialog has more in it than fits */
+.dialog > .sfield, .dialog > label { flex: none; }
+
+/* A note is as wide as its words want: placed from the middle, it was given half the screen at most */
+.toast { width: max-content; }
+/* A yes or no (ui/ask.ts): two buttons side by side, or one under the other where their words need the room */
+.question-short { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.question-short .btn { justify-content: center; min-width: 120px; min-height: 44px; }
+
+@media (max-width: 480px) { .question-short .btn { flex: 1 1 auto; } }
+
+/* A note never lies over the buttons of the small player */
+.app:has(.player-frame.mini) ~ .toast, body:has(.player-frame.mini) .toast { bottom: 100px; }

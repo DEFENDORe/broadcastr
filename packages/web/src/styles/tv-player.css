@@ -1,0 +1,82 @@
+/* The TV layout: the player. */
+
+/* -- the full-screen player: a title, the timeline and a short bar, well inside the edges */
+html.couch .player-frame.full .pc-top { padding: 34px 48px; }
+html.couch .player-frame.full .pc-title { font-size: 32px; }
+html.couch .player-frame.full .pc-sub { font-size: 18px; margin-top: 4px; }
+html.couch .player-frame.full .pc-logo { width: 64px; height: 64px; margin-right: 8px; }
+html.couch .player-frame.full .pc-bottom { padding: 0 48px 30px; }
+html.couch .player-frame.full .pc-center > .pbtn { display: none; }
+html.couch .player-frame.full .pc-bar { gap: 8px; margin-top: 6px; }
+html.couch .player-frame.full .pc-bar .pbtn { min-width: 52px; height: 52px; }
+html.couch .player-frame.full .ptl { font-size: 15px; }
+html.couch .player-frame.full .ptl-rail, html.couch .player-frame.full .ptl-fill { height: 6px; }
+html.couch .player-frame.full .sp { right: 48px; bottom: 120px; width: 400px; }
+html.couch .player-frame.full :is(.sp-row, .sp-opt, .sp-back) { font-size: 17px; padding: 14px 16px; }
+html.couch .player-frame.full .sp-info { font-size: 15px; }
+html.couch .player-frame.full .sp-head .pbtn, html.couch .sp-link { display: none; }
+/* (what is on comes before how it is sent) */
+html.couch .player-frame.full .sp { display: flex; flex-direction: column; }
+html.couch .player-frame.full .sp > .sp-info { order: 2; }
+html.couch .player-frame.full .sp > .sp-desc { order: 1; font-size: 16px; margin-top: 8px; opacity: 1; }
+html.couch .pc-error-card { width: min(560px, 100%); }
+html.couch .pc-error-card p { font-size: 18px; }
+
+/* ==================== The small player on a TV (MiniPicture.tsx) ====================
+   A picture in the corner, above the line of button hints. It sits at the bottom, or (.up) at the
+   top when it would cover what is highlighted. */
+html.couch .player-frame.mini {
+  position: fixed; right: 24px; bottom: 56px; z-index: 35; display: block; width: 324px; height: auto;
+  aspect-ratio: 16 / 9; padding: 0;
+  border: 0; border-radius: 14px; overflow: hidden; background: #000; color: #fff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 18px 50px rgba(0, 0, 0, .6);
+  transition: transform .32s cubic-bezier(.2, .8, .25, 1); animation: mpIn .28s cubic-bezier(.2, .8, .25, 1);
+}
+/* (in the guide: as high as the lines about the programme, and no higher) */
+html.couch .app:has(.live-view) .player-frame.mini { width: 262px; }
+/* (from 56px above the bottom edge to 16px under the top one) */
+html.couch .player-frame.mini.up { transform: translateY(calc(-100vh + 100% + 72px)); }
+@keyframes mpIn { from { opacity: 0; scale: 1.12; } }
+
+@media (prefers-reduced-motion: reduce) { html.couch .player-frame.mini { transition: none; animation: none; } }
+html.couch .player-frame.mini > video {
+  position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; object-fit: contain;
+}
+html.couch .player-frame.mini .mb-progress {
+  position: absolute; left: 0; right: 0; top: auto; bottom: 0; z-index: 1; height: 4px;
+  background: rgba(255, 255, 255, .22);
+}
+
+html.couch .player-frame.full .still { width: 288px; }
+html.couch .player-frame.full .ptl-bubble.with-still { left: clamp(149px, var(--at), calc(100% - 149px)); }
+html.couch .player-frame.full .pc-osd.with-still { max-width: 304px; }
+
+html.couch .player-frame.full .ptl-bubble.with-words { left: clamp(110px, var(--at), calc(100% - 50px)); }
+
+html.couch .player-frame.full .pc-next { font-size: 16px; margin-top: 9px; }
+html.couch .player-frame.full .pc-clock { font-size: 28px; }
+html.couch .player-frame.full .pc-tags { font-size: 15px; }
+
+html.couch .chp { width: 520px; }
+html.couch .chp-head { padding: 26px 22px 14px; }
+html.couch .chp-list { padding: 0 14px; }
+html.couch .chp-name { font-size: 18px; }
+html.couch .chp-now { font-size: 15px; }
+html.couch .chp-until { font-size: 14px; }
+html.couch .pc-typed { right: 48px; top: 130px; }
+html.couch .pc-typed b { font-size: 60px; }
+html.couch .pc-typed span { font-size: 20px; }
+
+html.couch .player-frame.full .sp-note { font-size: 15px; }
+html.couch .player-frame.full .step-note { font-size: 18px; padding: 12px 22px; }
+
+html.couch .pc-error-title { font-size: 24px; }
+
+html.couch .player-frame { --side: clamp(380px, 31%, 560px); }
+
+/* (with a mouse there is the power for it to glide over; a phone's and a console's picture is there at once) */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html:not(.couch) .player-frame.full > video { transition: width .22s ease-out; }
+}
+
+html.couch .player-frame.full:not(.idle) > .subs-over:not(.place-top) { --subs-up: 142px; }

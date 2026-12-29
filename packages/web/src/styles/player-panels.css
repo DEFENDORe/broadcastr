@@ -1,0 +1,164 @@
+/* The full-screen player's panels: its settings, the channels over the picture, how subtitles look. */
+
+.cc {
+  font-size: 10px; font-weight: 800; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line);
+  color: var(--muted); line-height: 15px;
+}
+.cc.local { border-color: #2fbf71; color: #2fbf71; }
+
+/* Player extras */
+.cc { font-size: 11px; font-weight: 700; border: 1.5px solid currentColor; border-radius: 4px; padding: 0 3px; }
+.ib.on .cc { background: currentColor; }
+.ib.on .cc { color: var(--accent); }
+
+/* settings panel: a floating card on big players, a bottom sheet on small ones */
+.sp {
+  position: absolute; right: 14px; bottom: 74px; width: 320px; max-height: calc(100% - 100px); overflow-y: auto;
+  z-index: 3;
+  background: rgba(16,19,26,.94); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255,255,255,.1); border-radius: 14px; padding: 6px; box-shadow: 0 18px 50px rgba(0,0,0,.6);
+  animation: spin-in .16s ease-out;
+}
+@keyframes spin-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+.sp-grab { display: none; }
+.sp-head {
+  display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px;
+  letter-spacing: .02em; padding: 6px 6px 6px 12px; opacity: .9;
+}
+.sp-row, .sp-opt, .sp-back {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; border-radius: 9px;
+  text-align: left; font-size: 14px;
+}
+.sp-row:hover, .sp-opt:hover, .sp-back:hover, .sp-row:focus-visible, .sp-opt:focus-visible {
+  background: rgba(255,255,255,.09);
+}
+.sp-row { justify-content: space-between; }
+.sp-val {
+  display: inline-flex; align-items: center; gap: 4px; opacity: .65; font-size: 13px; max-width: 60%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sp-back {
+  font-weight: 700; opacity: .9; border-bottom: 1px solid rgba(255,255,255,.08); border-radius: 9px 9px 0 0;
+  margin-bottom: 4px;
+}
+.sp-check { opacity: 0; color: var(--accent); flex: none; }
+.sp-opt.on .sp-check { opacity: 1; }
+.sp-opt.on { font-weight: 700; }
+.sp-hint {
+  font-size: 12px; opacity: .55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%;
+}
+.sp-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 6px 12px 10px; font-size: 13px; }
+.sp-info dt { opacity: .6; }
+.sp-info dd { margin: 0; overflow-wrap: anywhere; }
+.sp-desc { font-size: 13px; opacity: .8; margin: 0 12px 10px; line-height: 1.5; }
+.sp-link {
+  margin: 4px 6px 6px; padding: 10px 6px 4px; border-top: 1px solid rgba(255,255,255,.1); display: flex;
+  flex-direction: column; gap: 6px;
+}
+.sp-link-head { font-weight: 700; font-size: 13px; }
+.sp-link input {
+  width: 100%; font-family: ui-monospace, monospace; font-size: 11px; color: inherit;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 6px 8px;
+}
+.sp-link .row { margin: 0; }
+.sp-link small { line-height: 1.4; font-size: 11.5px; }
+
+/* settings become a sheet from the bottom of the player */
+@container player (max-width: 520px) {
+  .sp {
+    left: 0; right: 0; bottom: 0; width: auto; max-height: 78%; border-radius: 16px 16px 0 0; border-width: 1px 0 0;
+  }
+  .sp-grab {
+    display: block; width: 40px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.3);
+    margin: 4px auto 6px; cursor: pointer;
+  }
+}
+
+@container player (max-height: 260px) { .sp { bottom: 0; max-height: 100%; } }
+
+/* ---- Layout fixes from the phone-to-ultrawide pass ---- */
+/* Icons never squash: in a crowded row it's the text beside them that shortens */
+.icon { flex-shrink: 0; }
+
+html.tv .player-frame .sp { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* -- the channels: a column at the left, the picture goes on beside it */
+.chp {
+  position: absolute; z-index: 4; left: 0; top: 0; bottom: 0; width: min(400px, 100%); display: flex;
+  flex-direction: column; padding: var(--sa-top) 0 var(--sa-bottom) var(--sa-left); background: rgba(13,16,22,.93);
+  color: #fff; animation: chp-in .16s ease-out; outline: none; cursor: default;
+}
+@keyframes chp-in { from { opacity: 0; transform: translateX(-24px); } }
+.chp-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 12px; }
+.chp-head select { flex: 1; min-width: 0; background: rgba(255,255,255,.1); border-color: transparent; color: #fff; }
+.chp-head option { background: #14181f; }
+.chp-group {
+  flex: 1; min-width: 0; text-align: center; font-size: 19px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chp-list {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 8px;
+}
+.chp-row {
+  position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px;
+  border-radius: 10px; text-align: left; color: #fff;
+}
+.chp-row:hover, :is(html.keys, html.gamepad) .chp-row:focus { background: rgba(255,255,255,.12); }
+.chp-row.playing { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.chp-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.chp-name, .chp-now { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chp-name { font-weight: 600; font-size: 14.5px; }
+.chp-num { margin-right: 7px; opacity: .6; font-variant-numeric: tabular-nums; }
+.chp-now { font-size: 13px; opacity: .74; }
+.chp-row .bar {
+  display: block; height: 3px; margin-top: 3px; border-radius: 3px; overflow: hidden;
+  background: rgba(255,255,255,.18);
+}
+.chp-row .bar > span { display: block; height: 100%; background: var(--accent); }
+.chp-until { flex: none; font-size: 12px; opacity: .6; }
+.chp-none { padding: 30px 16px; text-align: center; opacity: .7; }
+
+/* (an upright phone draws the player turned: its left edge is the top of the phone) */
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  .player-frame.full .chp { padding: 0 0 0 var(--sa-top); }
+}
+
+.sp-note { font-size: 12.5px; line-height: 1.45; opacity: .8; padding: 4px 12px 8px; margin: 0; }
+
+/* ---- A stream's whole name: it is how one is told from another, so it takes a second line rather than being cut */
+.sp-name { overflow-wrap: anywhere; }
+
+/* Subtitles and a channel's captions, drawn by the app over the picture (player/Subtitles.tsx): as big as the
+   player is high (set there), and how and where the profile wants them (Settings → Playback). */
+.subs-over {
+  position: absolute; left: 6%; right: 6%; bottom: 7%; z-index: 2; display: flex; flex-direction: column;
+  align-items: center; gap: .12em; pointer-events: none; text-align: center; line-height: 1.25; font-weight: 600;
+  color: #fff;
+}
+.subs-over > div {
+  max-width: 100%; padding: .08em .45em .12em; border-radius: .18em; background: rgba(0, 0, 0, .68);
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.subs-over.back-solid > div { background: #000; }
+.subs-over.back-none > div {
+  background: transparent;
+  text-shadow: 0 0 .12em #000, 0 0 .12em #000, .05em .05em .1em #000, -.05em -.05em .1em #000;
+}
+.subs-over.colour-yellow { color: #ffe14d; }
+.subs-over.place-raised { bottom: 16%; }
+.subs-over.place-higher { bottom: 28%; }
+.subs-over.place-top { bottom: auto; top: 7%; }
+/* (beside a game's numbers or what TMDB knows, the picture is the part to the left) */
+.player-frame.split > .subs-over { right: calc(var(--side) + 4%); left: 4%; }
+.sub-sample {
+  position: relative; height: 200px; margin: 4px 0 12px; border-radius: 10px; overflow: hidden;
+  background: linear-gradient(135deg, #7c93a8, #d8c9a0 55%, #5e7a59);
+}
+
+/* Subtitles make way for the controls while those show */
+.player-frame.full:not(.idle) > .subs-over:not(.place-top) { bottom: max(var(--subs-up, 118px), 7%); }
+
+/* The channel something is recorded from, once chosen (views/recordings/PickChannel.tsx) */
+.pc-chosen { display: flex; flex-direction: column; gap: 5px; }
+.pc-chosen small { font-size: 13px; color: var(--muted); }
+.pc-chosen b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

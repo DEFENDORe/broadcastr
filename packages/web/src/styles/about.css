@@ -1,0 +1,223 @@
+/* What is known of a film or a show: cast, reviews, trailers, and the pane beside the player. */
+
+.credits dt { color: var(--muted); }
+.credits dd { margin: 0; }
+
+.cast-row, .video-row { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.cast {
+  width: 108px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center;
+  font-size: 12px; border-radius: 12px; padding: 4px;
+}
+.cast:hover, .cast:focus-visible { background: var(--panel2); }
+.cast-photo {
+  width: 92px; height: 92px; border-radius: 50%; overflow: hidden; background: var(--panel2); display: grid;
+  place-items: center; font-weight: 800; color: var(--muted); font-size: 22px;
+}
+.cast-photo img { width: 100%; height: 100%; object-fit: cover; }
+.cast-name { font-weight: 600; }
+.cast small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.video-card {
+  width: 240px; flex: none; display: flex; flex-direction: column; gap: 4px; text-align: left; font-size: 12px;
+}
+.video-thumb {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; display: grid;
+  place-items: center;
+}
+.video-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .85; }
+.video-thumb .icon { position: relative; color: #fff; filter: drop-shadow(0 2px 6px #000); }
+.video-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reviews { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.review {
+  background: color-mix(in srgb, var(--panel) 85%, transparent); border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.review-head { display: flex; align-items: center; gap: 8px; }
+.review-avatar {
+  width: 28px; height: 28px; border-radius: 50%; background: var(--panel2); display: grid; place-items: center;
+  font-weight: 800; font-size: 13px;
+}
+.review-rating { font-size: 12px; font-weight: 700; color: #01d277; }
+.review-body {
+  margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-line;
+  color: color-mix(in srgb, var(--text) 85%, var(--muted));
+}
+.trailer-box {
+  position: relative; width: min(1100px, 100%); aspect-ratio: 16 / 9; background: #000; border-radius: 12px;
+  overflow: hidden; box-shadow: var(--shadow);
+}
+.trailer-box iframe { width: 100%; height: 100%; border: 0; }
+.trailer-close { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,.6); color: #fff; }
+.person-dialog { width: min(860px, 100%); }
+.person-head { display: flex; gap: 16px; align-items: flex-start; }
+.person-photo {
+  width: 110px; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--panel2); flex: none;
+}
+.person-photo img { width: 100%; height: 100%; object-fit: cover; }
+.person-bio {
+  font-size: 13px; line-height: 1.55; color: color-mix(in srgb, var(--text) 85%, var(--muted)); display: -webkit-box;
+  -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; white-space: pre-line;
+  margin: 0;
+}
+.person-bio.open { -webkit-line-clamp: unset; display: block; }
+.credit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 12px; }
+.credit-grid .rec { width: auto; }
+
+/* What TMDB knows of a programme that is on TV (views/programme/OnTv.tsx): a poster beside what the guide says,
+   a line of facts, who is in it. None of it takes the focus. */
+.ontv-poster {
+  display: block; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--panel2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+}
+.ontv-facts { color: var(--text); font-size: 13px; font-weight: 600; margin: 2px 0 6px; }
+.ontv-with {
+  color: var(--muted); font-size: 13px; margin: 6px 0 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ontv-more { margin-top: 12px; }
+.ontv-credit { margin: 8px 0 0; font-size: 10.5px; line-height: 1.35; opacity: .8; }
+.ontv-credit img { width: 62px; height: auto; }
+.pmenu-head .ontv-facts { font-size: 12.5px; margin: 6px 0 0; }
+.pmenu-head .ontv-more { clear: both; }
+.sheet-head .ontv-facts { font-size: 15px; margin: 8px 0 0; }
+.sheet-head .ontv-more { clear: both; }
+
+/* A programme with TMDB's details at the top of Live TV: the poster as tall as the panel, a wide picture faded
+   behind the text, the facts as small marks and the cast as faces with names. */
+.ontv-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-weight: 600; }
+.ontv-vote { display: inline-flex; align-items: center; gap: 4px; }
+.ontv-vote .icon { color: #f5c518; }
+.ontv-cert {
+  padding: 0 6px; border: 1px solid color-mix(in srgb, var(--text) 45%, transparent); border-radius: 4px;
+  font-size: .88em; line-height: 1.5;
+}
+.ontv-genre {
+  padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent);
+  font-weight: 500; font-size: .92em;
+}
+.ontv-people { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; max-height: 32px; overflow: hidden; }
+.ontv-people > span {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 3px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent); font-size: 12.5px; font-weight: 500;
+  white-space: nowrap;
+}
+.ontv-people img, .ontv-people i {
+  width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex: none; background: var(--panel2);
+  display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted);
+}
+.ontv-backdrop {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(78%, 900px); border-radius: 12px; z-index: -1;
+  background-size: cover; background-position: center 22%; opacity: .3; pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent, #000 45%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent, #000 45%);
+  mask-composite: intersect;
+}
+.hero-info .ontv-facts { font-size: 13.5px; margin: 0 0 10px; }
+
+@media (max-height: 760px), (max-width: 900px) {
+  .hero-info .ontv-facts { margin-bottom: 4px; font-size: 12.5px; }
+  .hero-info .ontv-people { display: none; }
+}
+.pmenu-head .ontv-facts, .sheet-head .ontv-facts { font-weight: 600; }
+
+/* What TMDB knows of what plays, beside the picture (player/AboutPanel.tsx): in the frame a game's numbers have */
+.ab-side { gap: 0; }
+.ab-in { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.ab-head {
+  position: relative; display: flex; gap: 14px; flex: none; padding: 16px 26px 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ab-poster {
+  width: 84px; flex: none; align-self: flex-start; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px;
+  background: var(--panel2);
+}
+.ab-what { min-width: 0; display: flex; flex-direction: column; gap: 6px; color: var(--text); }
+.ab-what h3 {
+  margin: 0; font-size: 18px; line-height: 1.2; text-transform: none; letter-spacing: 0; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ab-sub { color: var(--muted); font-size: 13px; }
+.ab-what .ontv-facts { font-size: 12.5px; margin: 0; }
+.ab-body {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+  padding: 14px 4px 14px 0; color: var(--text);
+}
+.ab-tagline { margin: 0 0 8px; font-style: italic; color: var(--muted); }
+.ab-overview { margin: 0 0 16px; line-height: 1.5; font-size: 14px; }
+.ab-body h4 {
+  margin: 0 0 8px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+}
+.ab-cast { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+.ab-cast li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ab-cast img, .ab-cast i {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; background: var(--panel2);
+  display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 13px; color: var(--muted);
+}
+.ab-cast span { min-width: 0; display: grid; }
+.ab-cast b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-cast small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-credit { margin: 0; font-size: 10.5px; opacity: .75; }
+.ab-credit img { width: 62px; height: auto; }
+
+/* (a phone on its side, where the column is narrow and low: the poster gives way to the words) */
+@media (max-height: 500px) {
+  .ab-head { padding: 0 26px 8px 0; gap: 10px; }
+  .ab-poster { width: 48px; }
+  .ab-what h3 { font-size: 15px; -webkit-line-clamp: 2; }
+  .ab-body { padding-top: 8px; }
+  .ab-overview { font-size: 13px; }
+}
+
+/* A programme's card: who is in it is one line of names; faces and parts are in its details (Details.tsx),
+   which is what is beside the picture while it is watched, as a dialog. */
+.ontv-with { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dialog.about-prog { width: min(520px, 100%); max-height: min(86vh, 760px); overflow: hidden; gap: 0; outline: none; }
+.dialog.about-prog .ab-head { padding-top: 0; }
+
+/* While TMDB is asked about a programme: the shapes of what it adds, so the card has its size from the start */
+.ontv-wait-poster { aspect-ratio: 2 / 3; border-radius: 8px; }
+.ontv-wait i { display: block; height: 1.15em; width: 3.2em; border-radius: 6px; }
+.ontv-wait i.wide { width: 6em; }
+.ontv-wait i.line { height: .9em; width: 78%; margin-top: 7px; }
+.ontv-wait i.line.short { width: 46%; }
+
+/* What TMDB knows, as a dialog (a programme's card, the small player on a page): the poster large beside the title,
+   and the cast a row of faces to scroll along. */
+.dialog.about-prog { width: min(620px, 100%); flex: none; padding: 22px 24px 18px; }
+.dialog.about-prog .ab-head { gap: 18px; padding: 0 30px 18px 0; }
+.dialog.about-prog .ab-poster { width: 118px; border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
+.dialog.about-prog .ab-what { gap: 8px; justify-content: center; }
+.dialog.about-prog .ab-what h3 { font-size: 23px; line-height: 1.15; }
+.dialog.about-prog .ab-sub { font-size: 14px; }
+.dialog.about-prog .ab-what .ontv-facts { font-size: 13px; }
+.dialog.about-prog .ab-tagline { margin: 2px 0 0; font-size: 13.5px; }
+.dialog.about-prog .ab-body { padding: 16px 0 0; overflow-x: hidden; }
+.dialog.about-prog .ab-overview { font-size: 14.5px; line-height: 1.55; margin-bottom: 18px; }
+.ab-cast.along {
+  display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 6px; margin: 0 0 12px; padding: 2px 0 10px;
+  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent; overscroll-behavior-x: contain;
+}
+.ab-cast.along li {
+  flex: none; width: 96px; flex-direction: column; gap: 8px; padding: 8px 4px; border-radius: 12px;
+  text-align: center; scroll-snap-align: start;
+}
+.ab-cast.along li:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.ab-cast.along img, .ab-cast.along i { width: 72px; height: 72px; font-size: 20px; box-shadow: 0 0 0 1px var(--line); }
+.ab-cast.along span { width: 100%; gap: 2px; }
+.ab-cast.along b {
+  font-size: 12.5px; line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.ab-cast.along small { font-size: 11.5px; }
+
+@media (max-width: 560px) {
+  .dialog.about-prog { padding: 16px 16px 12px; }
+  .dialog.about-prog .ab-poster { width: 84px; }
+  .dialog.about-prog .ab-what h3 { font-size: 19px; }
+  .ab-cast.along li { width: 84px; }
+  .ab-cast.along img, .ab-cast.along i { width: 60px; height: 60px; }
+}
+.disc-about .ontv-facts { margin: 0; font-size: 13.5px; }
+
+.dialog:focus { outline: none; }

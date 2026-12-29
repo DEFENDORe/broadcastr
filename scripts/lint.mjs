@@ -5,6 +5,7 @@
 //   - no files that import each other in a circle (types may)
 //   - nothing is exported that no other file uses
 //   - no pattern looks back, (?<= or (?<!, in what a browser runs: Safari before 16.4 stops at one, wherever it is
+//   - a stylesheet has one subject, says it in its first line, and stays short enough to read; styles.css names them all
 //   - the web client asks and tells in dialogs and notes of its own, never in the browser's: over a full-screen video
 //     those end the full screen or don't show
 //
@@ -18,6 +19,8 @@ import ts from 'typescript'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGES = ['core', 'server', 'web', 'desktop']
 const MAX = 120
+/** …and a stylesheet no more lines than this */
+const MAX_STYLES = 600
 /** A text at least this long may be what makes a line too long */
 const LONG_TEXT = 40
 const { SyntaxKind: Kind } = ts
@@ -37,6 +40,7 @@ for (const s of sources) {
 }
 const imports = new Map(sources.map((s) => [s.file, importsOf(s)]))
 findCircles()
+lookAtStyles()
 findUnusedExports()
 
 if (problems.length) {
@@ -45,6 +49,20 @@ if (problems.length) {
   process.exit(1)
 }
 console.log(`${sources.length} files, nothing to complain about`)
+
+function lookAtStyles () {
+  const src = join(ROOT, 'packages', 'web', 'src')
+  const all = join(src, 'styles.css')
+  const named = readFileSync(all, 'utf8')
+  for (const name of readdirSync(join(src, 'styles'))) {
+    const file = join(src, 'styles', name)
+    const lines = readFileSync(file, 'utf8').split('\n')
+    if (!lines[0].startsWith('/*')) problem(file, 1, 'starts without a comment saying what it is for')
+    if (lines.length > MAX_STYLES) problem(file, MAX_STYLES, `is ${lines.length} lines long: give a part of it a file`)
+    if (!named.includes(`'./styles/${name}'`)) problem(all, 1, `leaves out styles/${name}`)
+    lines.forEach((l, i) => { if (l.length > MAX) problem(file, i + 1, `is ${l.length} characters long`) })
+  }
+}
 
 function filesIn (dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

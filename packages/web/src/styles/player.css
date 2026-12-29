@@ -1,0 +1,523 @@
+/* The player: the picture, its controls, the timeline, and what it says while it waits or fails. */
+
+.player-video::cue { background: rgba(0, 0, 0, .7); font-size: 1.1em; }
+
+/* =====================================================================================
+   Player. Sized by its own box (container queries), so a small docked player or a narrow
+   window drops secondary buttons into the settings panel instead of cutting them off.
+   ===================================================================================== */
+.player-frame {
+  position: relative; background: #000; overflow: hidden; color: #fff; container: player / size; isolation: isolate;
+}
+
+.player-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.player-click { position: absolute; inset: 0; }
+.player-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; color: #6f7b8c; font-weight: 500; background: radial-gradient(ellipse at 50% 35%, #172030, #06080c 70%);
+}
+.player-frame.idle { cursor: none; }
+
+.pc { position: absolute; inset: 0; font-size: 14px; }
+.pc-scrim {
+  position: absolute; inset: 0; pointer-events: none; transition: opacity .3s;
+  background: linear-gradient(to bottom, rgba(0,0,0,.72) 0, rgba(0,0,0,.25) 22%, transparent 40%, transparent 55%,
+    rgba(0,0,0,.35) 72%, rgba(0,0,0,.85) 100%);
+}
+.pc-top, .pc-bottom, .pc-center, .pc-badges {
+  position: absolute; left: 0; right: 0; transition: opacity .25s, transform .25s;
+}
+.player-frame.idle .pc-top, .player-frame.idle .pc-bottom, .player-frame.idle .pc-center,
+.player-frame.idle .pc-scrim {
+  opacity: 0; pointer-events: none;
+}
+.player-frame.idle .pc-top { transform: translateY(-8px); }
+.player-frame.idle .pc-bottom { transform: translateY(8px); }
+
+/* buttons */
+.pbtn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 40px;
+  height: 40px; padding: 0 8px; border-radius: 999px; color: #fff; flex: none;
+  transition: background .15s, transform .1s, opacity .15s;
+}
+.pbtn:hover:not(:disabled) { background: rgba(255,255,255,.14); }
+.pbtn:active:not(:disabled) { transform: scale(.94); }
+.pbtn.on { color: var(--accent); }
+.pbtn.small { min-width: 32px; height: 32px; padding: 0; }
+/* No backdrop blur on anything that sits over the picture all the time: the browser would re-blur every video frame
+   under it */
+.pbtn.ring { width: 58px; height: 58px; background: rgba(20,24,32,.58); border: 1px solid rgba(255,255,255,.12); }
+.pbtn.ring.big { width: 76px; height: 76px; background: rgba(255,255,255,.16); }
+.pbtn.ring:hover { background: rgba(255,255,255,.26); }
+.pbtn.rec { color: #ff4d5e; }
+.pbtn.rec.on { background: rgba(255,77,94,.2); }
+
+/* top */
+.pc-top { top: 0; display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
+.pc-logo {
+  width: 44px; height: 44px; object-fit: contain; border-radius: 8px; background: rgba(255,255,255,.08);
+  padding: 4px; flex: none;
+}
+.pc-titles { flex: 1; min-width: 0; }
+.pc-title {
+  font-weight: 700; font-size: 17px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0,0,0,.5);
+}
+.player-frame.full .pc-title { font-size: 22px; }
+.pc-sub {
+  font-size: 13px; opacity: .82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
+}
+.pc-prog {
+  height: 3px; width: min(240px, 60%); background: rgba(255,255,255,.22); border-radius: 3px; margin-top: 6px;
+  overflow: hidden;
+}
+.pc-prog div { height: 100%; background: #fff; }
+.pc-top-actions { display: flex; gap: 2px; }
+
+/* badges */
+.pc-badges { top: 72px; display: flex; gap: 8px; justify-content: center; pointer-events: none; }
+.pbadge {
+  display: inline-flex; align-items: center; gap: 7px; background: rgba(10,12,16,.8); padding: 6px 12px;
+  border-radius: 999px; font-size: 12px; font-weight: 600;
+}
+.pbadge.rec { color: #ffb3ba; }
+
+/* centre */
+.pc-center {
+  top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; gap: 36px;
+  pointer-events: none;
+}
+.pc-center > * { pointer-events: auto; }
+.player-frame.idle .pc-center { transform: translateY(-50%); }
+.pc-loading { width: 76px; height: 76px; display: grid; place-items: center; }
+.pspin { width: 28px; height: 28px; animation: spin 1s linear infinite; }
+.pspin.big { width: 56px; height: 56px; }
+.pspin circle {
+  fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 90 150;
+  animation: pdash 1.4s ease-in-out infinite;
+}
+@keyframes pdash {
+  0% { stroke-dasharray: 1 150; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 90 150; stroke-dashoffset: -35; }
+  100% { stroke-dasharray: 90 150; stroke-dashoffset: -124; }
+}
+/* when playing, the big centre button only shows on hover over the player */
+.pc-center .pbtn.big { opacity: 1; }
+
+/* bottom */
+.pc-bottom { bottom: 0; padding: 0 14px 10px; }
+.pc-bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.pc-group { display: inline-flex; }
+.pc-time {
+  font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 500; opacity: .92; margin-left: 8px;
+  white-space: nowrap;
+}
+.live-chip {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 800; letter-spacing: .04em;
+  padding: 6px 12px; margin-left: 6px; border-radius: 999px; background: rgba(255,255,255,.14); color: #fff;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.live-chip.at { background: transparent; cursor: default; }
+.live-chip:not(.at):hover { background: rgba(255,255,255,.24); }
+
+/* volume: slider slides out on hover */
+.pvol { display: inline-flex; align-items: center; }
+.pvol-slider { width: 0; overflow: hidden; transition: width .2s; display: flex; align-items: center; }
+.pvol:hover .pvol-slider, .pvol:focus-within .pvol-slider { width: 84px; }
+.pvol input {
+  width: 76px; margin: 0 6px 0 2px; height: 4px; -webkit-appearance: none; appearance: none; border-radius: 4px;
+  cursor: pointer;
+  background: linear-gradient(to right, #fff var(--v, 100%), rgba(255,255,255,.28) var(--v, 100%));
+}
+.pvol input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff;
+}
+.pvol input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+
+/* timeline */
+.ptl {
+  display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 500;
+  font-variant-numeric: tabular-nums; padding: 0 4px;
+}
+.ptl-label { opacity: .85; white-space: nowrap; min-width: 38px; }
+.ptl-label:last-child { text-align: right; }
+.ptl-track {
+  position: relative; flex: 1; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none;
+}
+.ptl-rail, .ptl-fill, .ptl-hover {
+  position: absolute; left: 0; height: 4px; border-radius: 4px; transition: height .12s; pointer-events: none;
+}
+.ptl-rail { right: 0; background: rgba(255,255,255,.24); }
+.ptl-hover { background: rgba(255,255,255,.3); }
+.ptl-fill { background: var(--accent); }
+.ptl-knob {
+  position: absolute; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.4); transform: scale(0); transition: transform .12s; pointer-events: none;
+}
+.ptl-track:hover .ptl-rail, .ptl-track:hover .ptl-fill, .ptl-track:hover .ptl-hover { height: 6px; }
+.ptl-track:hover .ptl-knob, .ptl-track:focus-within .ptl-knob { transform: scale(1); }
+.ptl-track input { position: absolute; inset: 0; width: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ptl-bubble {
+  position: absolute; bottom: 24px; transform: translateX(-50%); background: rgba(10,12,16,.92); padding: 4px 9px;
+  border-radius: 6px; white-space: nowrap; pointer-events: none; font-weight: 600;
+}
+
+/* error card */
+.pc-error {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(4,6,10,.78);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 2; overflow: auto;
+}
+.pc-error-card { width: min(460px, 100%); text-align: center; }
+.pc-error-icon {
+  width: 48px; height: 48px; margin: 0 auto 10px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,90,100,.16); color: #ff8a93;
+}
+.pc-error-card p { font-size: 14.5px; line-height: 1.5; margin-bottom: 14px; }
+.pc-busy {
+  text-align: left; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); border-radius: 12px;
+  padding: 6px; margin-bottom: 12px;
+}
+.pc-busy-head {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .7; padding: 6px 8px;
+}
+.pc-busy-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 8px;
+  text-align: left; font-weight: 600;
+}
+.pc-busy-row:hover { background: rgba(255,255,255,.1); }
+
+/* mini player */
+.player-video::cue { background: rgba(0, 0, 0, .7); font-size: 1.1em; }
+
+/* ---- the player's own size decides what fits ---- */
+@container player (max-width: 720px) {
+  .hide-sm { display: none !important; }
+  .pc-center { gap: 20px; }
+  .pbtn.ring.big { width: 64px; height: 64px; }
+  .pc-logo { width: 36px; height: 36px; }
+}
+
+@container player (max-width: 520px) {
+  .hide-xs { display: none !important; }
+  .pc-top { padding: 8px 10px; gap: 8px; }
+  .pc-title { font-size: 15px !important; }
+  .pc-sub { font-size: 12px; }
+  .pc-prog { display: none; }
+  .pc-logo { display: none; }
+  .pc-bottom { padding: 0 6px 4px; }
+  .pbtn { min-width: 36px; height: 36px; padding: 0 6px; }
+  .pbtn.ring.big { width: 56px; height: 56px; }
+  .pvol:hover .pvol-slider { width: 0; }
+  .ptl { gap: 8px; }
+  .live-chip { padding: 5px 9px; margin-left: 2px; }
+  .pc-badges { top: 52px; }
+}
+
+@container player (max-height: 260px) {
+  .pc-center { display: none; }
+  .pc-badges { display: none; }
+  .pc-prog, .pc-sub { display: none; }
+}
+
+@container player (max-width: 380px) { .pc-time { margin-left: 2px; font-size: 12px; } }
+
+@media (hover: none) {
+  .pvol-slider { display: none; }
+  .ptl-knob { transform: scale(1); }
+}
+
+.pc-error { display: flex; place-items: initial; }
+.pc-error-card { margin: auto; }
+
+@container player (max-width: 520px) {
+  .pc-error { padding: 10px; }
+  .pc-error-icon { display: none; }
+  .pc-error-card p { font-size: 13px; margin-bottom: 8px; }
+  .pc-busy { padding: 2px; margin-bottom: 8px; }
+  .pc-busy-head { padding: 4px 8px; }
+  .pc-busy-row { padding: 6px 8px; }
+  .pc-error .row { margin: 4px 0 0; }
+  .pc-error .btn { padding: 7px 12px; font-size: 13px; }
+}
+
+.copy-field .pbtn { color: var(--muted); }
+.copy-field .pbtn:hover { color: var(--text); background: var(--panel3); }
+
+.player-frame.pip .pc-center, .player-frame.pip .pc-scrim { display: none; }
+.player-frame.pip .player-click { pointer-events: none; }
+
+.player-frame.full .pc-top {
+  padding-top: calc(14px + var(--sa-top)); padding-left: calc(16px + var(--sa-left));
+  padding-right: calc(16px + var(--sa-right));
+}
+.player-frame.full .pc-bottom {
+  padding-bottom: var(--sa-bottom); padding-left: var(--sa-left); padding-right: var(--sa-right);
+}
+
+/* Nothing playing: no empty player taking a third of the screen */
+@media (max-width: 900px) { .hero-player:has(.player-empty) { display: none; } }
+
+/* ---------- Phones: portrait app, landscape player ---------- */
+/* Full screen on an upright phone: the player is drawn turned on its side, so it's landscape with or
+   without the phone's rotation lock. Its left edge is the top of the phone (status bar / island), its
+   right edge the bottom (home bar). */
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  .player-frame.full {
+    inset: auto; top: 0; left: 100%; width: 100vh; width: 100dvh; height: 100vw; transform-origin: 0 0;
+    transform: rotate(90deg);
+  }
+  html.ios-standalone .player-frame.full { width: 100lvh; }
+  .player-frame.full .pc-top {
+    padding-top: 14px; padding-left: calc(16px + var(--sa-top)); padding-right: calc(16px + var(--sa-bottom));
+  }
+  .player-frame.full .pc-bottom { padding-bottom: 4px; padding-left: var(--sa-top); padding-right: var(--sa-bottom); }
+}
+/* A phone held sideways with something playing: the player that's on the page covers the screen where
+   it is (nothing is moved or rebuilt), and the rest of the app steps aside */
+.player-frame.sideways {
+  position: fixed; inset: 0; z-index: 300; width: auto; height: auto; max-height: none; aspect-ratio: auto;
+  border-radius: 0; border: 0; padding: 0; display: block; animation: none; background: #000; color: #fff;
+  container: player / size; overflow: hidden;
+}
+.player-frame.sideways > video {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: 0;
+}
+
+/* ---------- Keyboard and controller: the player ---------- */
+.player-frame.full:focus, .player-frame.full:focus-visible { outline: none; }
+/* What a key just did (volume, a skip) */
+.pc-osd {
+  position: absolute; top: 18%; left: 50%; transform: translateX(-50%); z-index: 6; display: flex;
+  align-items: center; gap: 10px; padding: 10px 18px; border-radius: 999px; background: rgba(0, 0, 0, .68);
+  color: #fff; font-weight: 700; font-size: 16px; white-space: nowrap; pointer-events: none;
+  animation: osdIn .12s ease-out;
+}
+.pc-osd-bar { width: 96px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .28); overflow: hidden; }
+.pc-osd-bar > span { display: block; height: 100%; background: #fff; }
+@keyframes osdIn { from { opacity: 0; transform: translate(-50%, -4px); } }
+
+@container player (max-width: 420px) {
+  .pc-osd { font-size: 13px; padding: 7px 12px; top: 12%; }
+  .pc-osd-bar { width: 60px; }
+}
+
+/* ---------- Phones full screen: fit clear of the camera island, or fill edge to edge ---------- */
+/* Fit (default): the whole picture, black bars as needed, kept clear of the camera island and the home
+   bar on both sides. Zoom to fill (like YouTube or the TV app): the picture covers the screen edge to
+   edge, trimming a little off the top and bottom. */
+.player-frame.zoom > video { inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* (a video's width doesn't stretch between left and right on its own: it would keep its picture's shape and hug one
+   side) */
+.player-frame.sideways.fit > video {
+  --fit-x: max(var(--sa-left), var(--sa-right)); left: var(--fit-x); right: auto;
+  width: calc(100% - 2 * var(--fit-x));
+}
+
+/* An upright phone draws the player turned on its side: its left and right edges are the phone's top and bottom */
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  .player-frame.full.fit > video {
+    --fit-x: max(var(--sa-top), var(--sa-bottom)); left: var(--fit-x); right: auto;
+    width: calc(100% - 2 * var(--fit-x));
+  }
+}
+
+/* The player's own controls lie over the picture, dark in both themes; its small bar follows the theme */
+.pc-logo[data-ink="dark"], [data-theme="dark"] .mb-logo[data-ink="dark"] {
+  background: var(--plate-light); padding: 4px;
+}
+.pc-logo[data-ink="both"], .mb-logo[data-ink="both"] { background: var(--plate-mid); padding: 4px; }
+
+:is(html.keys, html.gamepad) .pbtn:focus { background: #fff; color: #0b0f15; }
+:is(html.keys, html.gamepad) .pbtn.rec:focus { color: #d3203a; }
+
+/* Waiting for the stream with the controls away: the spinner by itself */
+.player-frame.idle.waiting .pc-center { opacity: 1; }
+.player-frame.idle.waiting .pc-center > :not(.pc-loading) { visibility: hidden; }
+
+/* ---- Sleep timer: the note in the last minute, and the dark screen after it */
+.sleep-note {
+  position: absolute; z-index: 7; left: 50%; top: 24px; transform: translateX(-50%); display: flex;
+  align-items: center; gap: 12px; padding: 10px 18px; border-radius: 14px; background: rgba(10,12,16,.9);
+  color: #fff; white-space: nowrap; pointer-events: none;
+}
+.sleep-note > span { display: grid; gap: 1px; }
+.sleep-note small { color: #b7bdc9; }
+.content > .sleep-note { position: fixed; z-index: 350; }
+.sleep-badge { color: #cdd6ff; }
+.asleep {
+  position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 24px; background: #000;
+  color: #8a90a0; text-align: center; cursor: none;
+}
+.asleep > div { display: grid; justify-items: center; gap: 10px; animation: asleep 12s ease-in forwards; }
+.asleep p { margin: 0; font-size: 17px; }
+/* (then nothing at all: a lit word burns in on some TVs) */
+@keyframes asleep { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+/* (unlike REC, it is nothing to look at all evening: it comes and goes with the controls) */
+.player-frame.idle .sleep-badge, .player-frame:has(> .sleep-note) .sleep-badge { display: none; }
+
+/* ---- Pictures while looking for a place (player/stills.ts) */
+.still {
+  display: block; width: 208px; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 6px; background: #000;
+}
+/* (kept within the bar: at either end the picture would hang over the edge) */
+.ptl-bubble { left: var(--at); }
+.ptl-bubble.with-still {
+  left: clamp(109px, var(--at), calc(100% - 109px)); display: grid; justify-items: center; gap: 5px;
+  padding: 5px 5px 6px; border-radius: 10px;
+}
+.pc-osd.with-still {
+  flex-wrap: wrap; justify-content: center; max-width: 224px; gap: 6px; padding: 8px 8px 9px; border-radius: 14px;
+}
+
+@container player (max-width: 520px) {
+  .still { width: 144px; }
+  .ptl-bubble.with-still { left: clamp(77px, var(--at), calc(100% - 77px)); }
+  .pc-osd.with-still { max-width: 160px; }
+}
+
+/* ---- Skip intro (player/SkipButton.tsx) */
+.skip-part {
+  position: absolute; z-index: 6; right: 28px; bottom: 118px; display: inline-flex; align-items: center; gap: 9px;
+  padding: 12px 20px; border-radius: 10px; font-weight: 650; font-size: 15px; color: #fff;
+  background: rgba(18, 21, 28, .88); border: 1px solid rgba(255, 255, 255, .34); transition: opacity .2s;
+}
+.skip-part:hover { background: rgba(48, 54, 66, .95); }
+.player-frame.idle .skip-part:not(.fresh) { opacity: 0; pointer-events: none; }
+.player-frame.dock .skip-part { right: 12px; bottom: 64px; padding: 8px 13px; font-size: 13px; }
+
+/* "From the start · 8:00 PM" stays within the player, however small */
+.ptl-bubble.with-words { left: clamp(84px, var(--at), calc(100% - 40px)); }
+
+/* Picture in picture: the controls lie over the whole card, and took the clicks meant for its button. Only what there
+   is to press on them does now (while they are hidden, .player-frame.idle still says no). */
+.player-frame.pip .pc { pointer-events: none; }
+.pip .pc-top, .pip .pc-bottom, .pip .pc-error, .pip .sp { pointer-events: auto; }
+
+/* ---------- Full screen: a fuller info bar, the channels over the picture, a number being typed ---------- */
+.pc-num { margin-right: .5em; font-weight: 600; opacity: .62; font-variant-numeric: tabular-nums; }
+.pc-next {
+  margin-top: 7px; font-size: 13px; opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pc-next b { margin-right: 8px; opacity: .75; }
+.pc-aside {
+  display: flex; flex-direction: column; align-items: flex-end; align-self: flex-start; gap: 6px; flex: none;
+  padding-top: 5px;
+}
+.pc-clock {
+  font-size: 19px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0,0,0,.5);
+}
+.pc-tags { display: flex; gap: 10px; font-size: 12px; font-weight: 600; opacity: .72; }
+
+/* (what the controls say gives way to it) */
+.player-frame.picking :is(.pc-top, .pc-bottom, .pc-center, .pc-badges, .pc-scrim) { opacity: 0; pointer-events: none; }
+
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 540px) {
+  .player-frame.full .pc-typed { right: calc(32px + var(--sa-bottom)); top: 96px; }
+}
+
+/* -- a channel's number as it is typed */
+.pc-typed {
+  position: absolute; z-index: 5; right: calc(32px + var(--sa-right)); top: calc(96px + var(--sa-top));
+  display: flex; flex-direction: column; align-items: flex-end; max-width: 60%; padding: 12px 20px;
+  border-radius: 14px; background: rgba(13,16,22,.9); color: #fff; pointer-events: none;
+}
+.pc-typed b { font-size: 44px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pc-typed span {
+  min-height: 1.4em; font-size: 16px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* -- between two channels */
+.zap {
+  position: absolute; inset: 0; overflow: hidden; background: #000; display: grid; place-items: center;
+  pointer-events: none; transition: opacity .25s;
+}
+.zap.gone { opacity: 0; }
+.zap-back { position: absolute; inset: -4%; width: 108%; height: 108%; opacity: .34; image-rendering: auto; }
+.zap-what { position: relative; display: flex; flex-direction: column; align-items: center; gap: 26px; }
+.zap-wait {
+  position: relative; width: clamp(60px, 11cqw, 150px); height: 3px; border-radius: 3px; overflow: hidden;
+  background: rgba(255,255,255,.16);
+}
+.zap-wait::after {
+  content: ''; position: absolute; inset: 0; width: 40%; border-radius: 3px; background: rgba(255,255,255,.85);
+  animation: zap-wait 1.1s ease-in-out infinite;
+}
+@keyframes zap-wait { from { transform: translateX(-110%); } to { transform: translateX(260%); } }
+.zap:not(.gone) ~ .pc .pc-center { visibility: hidden; }
+
+/* The guide's player has a button for picture in picture too: the others move together a little for it, and in a
+   very small one the time gives way to "GO LIVE" (the seek bar still tells it) */
+@container player (min-width: 521px) and (max-width: 720px) { .dock .pc-bar .pbtn { min-width: 36px; padding: 0 6px; } }
+
+@container player (max-width: 335px) { .dock .live-chip ~ .pc-time { display: none; } }
+
+/* ---- Getting in step with another device (player/StepNote.tsx): said over the picture, as it may stand still
+   meanwhile. Below the sleep timer's note when both are there; it fits a small player too. */
+.step-note {
+  position: absolute; z-index: 7; left: 50%; top: 24px; transform: translateX(-50%); display: flex;
+  align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 8px 16px; border-radius: 999px;
+  background: rgba(10,12,16,.9); color: #fff; font-size: 14px; white-space: nowrap; pointer-events: none;
+}
+.step-note > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.step-note .spinner { flex: none; border-color: rgba(255,255,255,.25); border-top-color: #fff; }
+/* (full screen: under the channel's name and the clock, whatever their length) */
+.player-frame.full .step-note { top: 104px; }
+.player-frame.full .sleep-note ~ .step-note { top: 170px; }
+.sleep-note ~ .step-note { top: 92px; }
+.player-frame.dock .step-note, .player-frame.mini .step-note { top: 10px; padding: 5px 12px; font-size: 12px; }
+.remote-still .still { width: 176px; }
+
+/* ---- Watching together: the mark in the player (it comes and goes with the controls, like the sleep timer's),
+   and on the remote the sound's timing and whether this device is silent meanwhile */
+.player-frame.idle .step-badge { display: none; }
+.pc-error-title { font-weight: 700; font-size: 17px; margin: 0 40px 6px; }
+
+@container player (max-width: 520px) { .pc-error-title { font-size: 14px; margin-bottom: 2px; } }
+
+button.step-badge { cursor: pointer; }
+
+/* ---- A part of the app that could not be drawn (app/Guarded.tsx) ---- */
+.broken { margin: 24px auto; max-width: 460px; }
+
+.mirrors .live-chip { color: #fff; background: rgba(255,255,255,.18); }
+
+/* ---- The game in numbers while it is watched (player/StatsPanel.tsx): never over the picture. The big player gives
+   up a column at its right, and everything over the picture stays over the picture. Dark whatever the theme. ---- */
+.player-frame { --side: clamp(276px, 31%, 420px); }
+.player-frame.split > .pc { right: var(--side); container: player / size; }
+.player-frame.split > :is(.step-note, .sleep-note, .pc-osd) { left: calc((100% - var(--side)) / 2); }
+.player-frame.split > .skip-part { right: calc(var(--side) + 28px); }
+.player-frame.split > .pc-typed { right: calc(var(--side) + 32px); }
+
+.gs-side.under { padding: 16px 16px calc(12px + var(--sa-bottom)); box-shadow: none; animation-name: gs-up; }
+@keyframes gs-up { from { opacity: 0; transform: translateY(28px); } }
+
+/* (beside the column a phone's bar has all its buttons, a little closer together) */
+@container player (max-width: 600px) { .split .pc-bar .pbtn { min-width: 32px; padding: 0 4px; } }
+
+/* What the player is waiting for, under its spinner: also there when the controls have gone */
+.pc-loading { position: relative; }
+.pc-words {
+  position: absolute; top: 100%; left: 50%; width: max-content; max-width: 78vw; max-width: 80cqw; margin-top: 6px;
+  transform: translateX(-50%); color: #fff; font-size: 15px; font-size: clamp(11px, 2cqw, 22px); line-height: 1.4;
+  text-align: center; text-shadow: 0 1px 6px #000c;
+}
+.zap .pc-words { margin-top: 18px; }
+
+/* The small player in the guide has no buttons in its middle, but it does say that something is on its way: without
+   that, a programme from the archive or a film that took its time was a black box. */
+@container player (max-height: 260px) {
+  .pc-center.busy { display: flex; }
+  .pc-center.busy > :not(.pc-loading) { display: none; }
+}
+
+/* (the browser's own drawing of them is off: nothing of theirs shows twice) */
+.player-video::cue { color: transparent; background: transparent; }
+
+/* (an open list of the player's has the corner: "Skip intro" lay across its lines) */
+.player-frame:has(> .pc > .sp) .skip-part { display: none; }
+
+/* Words on the bare picture (player/Working.tsx) */
+.pc-words { text-shadow: 0 1px 2px rgba(0, 0, 0, .9), 0 0 12px rgba(0, 0, 0, .7); font-weight: 600; }

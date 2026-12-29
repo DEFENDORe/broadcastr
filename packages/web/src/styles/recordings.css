@@ -1,0 +1,73 @@
+/* The Recordings page and what is booked. */
+
+/* ---------- Recordings & settings ---------- */
+.rec-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 8px; margin-top: 16px;
+}
+.rec-item {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius); flex-wrap: wrap;
+}
+.rec-main { flex: 1; min-width: 200px; }
+.sched-day { margin-top: 22px; }
+.sched-day h3 { margin: 0; }
+.sched-time { display: flex; flex-direction: column; width: 86px; flex: none; }
+.sched-time b { font-variant-numeric: tabular-nums; font-size: 15px; }
+.sched-time small { color: var(--muted); font-size: 11.5px; }
+.rec-item.sched.on { border-color: var(--live); }
+.rec-item.sched.done { opacity: .75; }
+.sched-link {
+  align-items: center; gap: 8px; margin-top: 16px; padding: 10px 14px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.rec-title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.rec-dot {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--live);
+  animation: pulse 1s infinite;
+}
+
+.rec-row .rec { width: 120px; }
+
+.rec-item.disabled, .source-row.disabled { opacity: .55; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.sched { display: grid; gap: 2px; max-height: 520px; overflow-y: auto; }
+.sched-time {
+  font-variant-numeric: tabular-nums; font-weight: 650; color: var(--muted); width: 64px; flex: none;
+  font-size: 13px;
+}
+
+.rec-page .seg .count-pill { margin-left: 6px; }
+
+.sched-clash { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: #f5a524; }
+.sched-clash > svg { flex: none; }
+.rec-item.sched { display: flex; gap: 10px; max-height: none; overflow: visible; }
+.rec-item.sched .sched-time { width: 92px; color: inherit; font-weight: inherit; }
+
+/* A recording somebody is in the middle of: how far, under what is said of it */
+.rec-left { display: flex; align-items: center; gap: 10px; max-width: 420px; margin-top: 6px; }
+.rec-left > .bar { flex: 1; margin-top: 0; }
+.rec-left > small { white-space: nowrap; }
+
+.rec-stop > .icon { color: var(--live); }
+/* A provider's password, and the button that shows it */
+.secret { position: relative; display: block; }
+.secret > input { width: 100%; padding-right: 62px; }
+
+/* A recording: what it is, then what can be done with it */
+@media (max-width: 700px) { .rec-item:not(.sched) > .rec-main { flex: 1 1 100%; } }
+
+/* The recordings of one show under one line (views/recordings/RecordingList.tsx) */
+.rec-show.open { grid-column: 1 / -1; }
+.rec-show.open > .rec-list { margin: 8px 0 8px 22px; }
+.rec-fold { display: flex; align-items: center; gap: 10px; text-align: left; color: inherit; border-radius: 8px; }
+.rec-fold > .icon { flex: none; color: var(--muted); }
+.rec-fold > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+
+@media (max-width: 900px) { .rec-show.open > .rec-list { margin-left: 10px; } }
+
+/* (Play, Download, the tick and the bin in one line on a phone) */
+@media (max-width: 420px) {
+  .rec-item:not(.sched) { gap: 6px; }
+  .rec-item:not(.sched) > .btn { padding-inline: 12px; }
+}

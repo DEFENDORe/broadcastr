@@ -1,0 +1,22 @@
+/* What shows where one is: the highlight of a controller or a remote, and the look of a press. */
+
+.nav-ring {
+  position: fixed; left: 0; top: 0; z-index: 2147483000; pointer-events: none; box-sizing: border-box;
+  border: 3px solid var(--ring); opacity: 0; transition: opacity .12s; will-change: transform, width, height;
+  box-shadow: 0 0 0 2px var(--ring-edge), inset 0 0 0 1.5px var(--ring-edge), 0 10px 34px rgba(0, 0, 0, .4);
+}
+.nav-ring.on { opacity: 1; }
+
+/* A Series S draws the page with its processor (clients/xbox, App.xaml.cs), and a wide soft shadow is
+   the dearest thing there is to draw: the ring, which changes size as it goes, does without */
+html.tv .nav-ring { box-shadow: 0 0 0 2px var(--ring-edge), inset 0 0 0 1.5px var(--ring-edge); }
+
+body:has(.asleep) .nav-ring { display: none; }
+
+/* A finger has no hover: what is pressed shows it, in place of the browser's own flash */
+@media (hover: none) {
+  :is(.group-item, .group-heading, .ch-row, .title-row, .gm-item, .sheet-line, .question-answer, .settings-tab,
+    .nav-picker-item, .pick, .ib, .fchip):active {
+    background: var(--panel2);
+  }
+}

@@ -1,0 +1,114 @@
+/* Posters and the cards and shelves they stand in, on every page, and the shapes shown until they are here. */
+
+.empty-card {
+  border: 1px dashed var(--line); border-radius: var(--radius); padding: 28px; text-align: center;
+  color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+
+.poster {
+  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--panel2); position: relative;
+  width: 100%;
+}
+/* (still, on purpose: a poster out of sight isn't fetched and stays like this for good, and a hundred of them
+   moving kept a page nobody touched busy all the time) */
+.poster.loading { background: var(--panel2); }
+.poster img { width: 100%; height: 100%; object-fit: cover; }
+.poster-name {
+  position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 10px; font-weight: 700;
+  font-size: 14px; color: #fff;
+}
+.poster-grid { flex: 1; overflow: auto; padding: 14px 8px 14px 14px; contain: strict; }
+.poster-row { position: absolute; left: 0; right: 0; top: 0; display: grid; gap: 12px; padding-bottom: 12px; }
+.card {
+  text-align: left; display: flex; flex-direction: column; gap: 6px; min-width: 0; border-radius: 10px; padding: 0;
+  transition: transform .15s;
+}
+.card:hover .poster, .card:focus-visible .poster { transform: scale(1.03); box-shadow: var(--shadow); }
+.card .poster { transition: transform .2s, box-shadow .2s; }
+.card-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-meta { font-size: 12px; color: var(--muted); min-height: 1em; }
+.shelf { padding: 14px 14px 0; }
+.shelf-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.shelf-row.wrap { flex-wrap: wrap; overflow: visible; }
+.shelf-item {
+  width: 130px; flex: none; text-align: left; display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+}
+.shelf-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.card-section {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin: 18px 0;
+}
+
+.card-title { font-weight: 800; font-size: 16px; }
+
+.rec.have .poster { box-shadow: 0 0 0 2px var(--accent); }
+.rec small { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.count-pill {
+  margin-left: 4px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: #2fbf71; color: #04140b;
+  font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+}
+.card { position: relative; }
+
+/* cards & sections */
+.card-section { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+
+/* poster cards: lift on hover */
+.card { transition: transform .18s ease; }
+.card:hover { transform: translateY(-3px); }
+.card .poster, .card img { border-radius: 10px; }
+.card:hover .poster { box-shadow: 0 14px 30px rgba(0,0,0,.5), 0 0 0 2px rgba(255,255,255,.14); }
+.card-title { font-weight: 650; font-size: 13.5px; margin-top: 8px; }
+.card-meta { color: var(--muted); font-size: 12px; }
+
+.card-lock {
+  position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 8px; background: rgba(0,0,0,.7); color: #f5a524; z-index: 2;
+}
+
+:is(html.keys, html.gamepad) :is(.card, .shelf-item):focus .poster { transform: scale(1.04); }
+:is(html.keys, html.gamepad) .card:hover:not(:focus) { transform: none; }
+
+/* New episodes of a favourite series: on its poster, and beside the season they are in */
+.card-fresh {
+  position: absolute; top: 6px; left: 6px; z-index: 1; font-size: 11px; font-weight: 800; padding: 2px 7px;
+  border-radius: 6px; background: var(--accent-strong); color: #fff; pointer-events: none;
+}
+
+/* ---- Posters size themselves by the width of their box, and their box's width must not depend on them: with a
+   scrollbar that came and went as they did, a list about as tall as the window grew and shrank for ever (the bar
+   comes, the posters get narrower and so shorter, the list fits, the bar goes, they grow again). Its room is
+   kept whether it shows or not. ---- */
+.poster-grid { scrollbar-gutter: stable; }
+
+@supports not (scrollbar-gutter: stable) { .poster-grid { overflow-y: scroll; } }
+
+/* ---- Grey shapes while a list is on its way (ui/Skeleton.tsx). The box they are in comes after a moment and
+   breathes as one layer; in the TV layout, and for whoever asked for less motion, it stands still. ---- */
+.skel-box {
+  pointer-events: none; animation: skel-in .3s .18s both, skel-breathe 1.3s .5s ease-in-out infinite alternate;
+}
+@keyframes skel-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes skel-breathe { from { opacity: 1; } to { opacity: .5; } }
+
+@media (prefers-reduced-motion: reduce) { .skel-box { animation: skel-in .3s .18s both; } }
+.skel { background: var(--panel2); border-radius: 8px; }
+.skel-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.skel-poster { aspect-ratio: 2 / 3; border-radius: 10px; }
+.skel-line { height: 11px; width: 78%; }
+.skel-line.short { width: 42%; }
+.skel-grid { display: grid; align-content: start; row-gap: 26px !important; }
+.skel-shelf { margin-bottom: 30px; }
+.skel-heading { width: 160px; height: 12px; margin-bottom: 14px; }
+.skel-row { display: flex; gap: 12px; overflow: hidden; }
+.skel-row > .skel-card { width: 140px; flex: none; }
+.skel-wide { width: 250px; height: 96px; flex: none; border-radius: 12px; }
+.skel-lines { display: flex; flex-direction: column; gap: 24px; padding: 18px 16px; }
+.skel-bar { height: 12px; }
+.skel-guide { display: flex; flex-direction: column; overflow: hidden; height: 100%; }
+.skel-g-row { display: flex; gap: 3px; height: var(--rh, 64px); padding: 2px 0; flex: none; }
+.skel-g-ch { width: 207px; flex: none; border-radius: 4px; }
+.skel-g-prog { border-radius: 4px; }
+
+/* (a poster without a picture has its title on it: whole in the rows of Home too, where it was cut off) */
+.shelf-item .poster > .poster-name { white-space: normal; overflow: hidden; }

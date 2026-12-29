@@ -1,0 +1,186 @@
+/* Another device as the one that plays, and this one as its remote. */
+
+.share-bar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; }
+.share-bar > span { min-width: 3px; background: var(--accent); }
+.share-names { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; color: var(--muted); font-size: 13px; }
+.share-names i {
+  display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 3px; background: var(--accent);
+}
+.share-names b { color: var(--text); }
+
+/* ---- Another device as the one that plays, and this one as its remote (ui/Remote.tsx) */
+.dialog.remote { width: min(400px, 100%); gap: 14px; padding: 18px; touch-action: manipulation; }
+.remote-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.remote-head h2 { margin: 0; }
+.dialog.remote p { margin: 0; }
+.remote-devices { display: grid; gap: 8px; }
+.remote-device {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--bg2);
+}
+.remote-device:hover { border-color: var(--line2); }
+.remote-device.on { border-color: var(--accent); }
+.remote-device > .icon { flex: none; color: var(--accent); }
+.remote-none { padding: 4px 2px; line-height: 1.5; }
+.remote-which { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 16px; }
+.remote-which b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-which > .icon { flex: none; color: var(--muted); }
+
+/* (as tall with nothing playing as with a film, or the arrows would move from under the thumb) */
+.remote-now {
+  display: flex; flex-direction: column; justify-content: center; gap: 10px; min-height: 170px; padding: 14px;
+  border-radius: 16px; background: var(--bg2);
+}
+.remote-now.none { text-align: center; line-height: 1.5; }
+.remote-title { display: grid; gap: 2px; text-align: center; }
+.remote-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-title b { font-size: 16px; }
+.remote-title small { min-height: 1.4em; color: var(--muted); font-size: 13px; }
+.remote-title small.err { color: var(--live); }
+.remote-time {
+  display: flex; align-items: center; gap: 10px; font-size: 12px; font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.remote-time input {
+  flex: 1; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0; background: none; appearance: none;
+  -webkit-appearance: none; touch-action: none;
+}
+.remote-time input::-webkit-slider-runnable-track {
+  height: 5px; border-radius: 5px;
+  background: linear-gradient(90deg, var(--accent) var(--part), var(--panel3) var(--part));
+}
+.remote-time input::-moz-range-track {
+  height: 5px; border-radius: 5px;
+  background: linear-gradient(90deg, var(--accent) var(--part), var(--panel3) var(--part));
+}
+.remote-time input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6.5px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.remote-time input::-moz-range-thumb {
+  width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.remote-part { align-self: center; }
+.remote-transport { display: flex; align-items: center; justify-content: center; gap: 10px; }
+
+.rk, .rk-round, .rk-arrow, .rk-ok {
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
+  -webkit-tap-highlight-color: transparent; transition: background .12s, transform .08s;
+}
+.rk-round { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
+button.rk-round:hover { background: var(--panel2); }
+button.rk-round:active { background: var(--panel3); transform: scale(.94); }
+.rk-round.on { color: var(--accent); }
+.rk-round.big { width: 60px; height: 60px; background: var(--text); color: var(--bg); }
+button.rk-round.big:hover, button.rk-round.big:active { background: var(--text); }
+.rk {
+  display: grid; justify-items: center; gap: 4px; width: 62px; padding: 9px 0; border-radius: 14px;
+  color: var(--text);
+}
+.rk small { font-size: 11.5px; color: var(--muted); }
+button.rk:hover { background: var(--panel2); }
+button.rk:active { background: var(--panel3); transform: scale(.95); }
+.remote-pad { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.rk-ring {
+  position: relative; flex: none; width: 208px; height: 208px; border-radius: 50%; overflow: hidden;
+  background: var(--panel2); border: 1px solid var(--line);
+}
+/* Four quarters of the ring, each with its arrow near the edge */
+.rk-arrow { position: absolute; inset: 0; display: flex; color: var(--text); }
+.rk-arrow.up {
+  clip-path: polygon(0 0, 100% 0, 50% 50%); justify-content: center; align-items: flex-start; padding-top: 15px;
+}
+.rk-arrow.down {
+  clip-path: polygon(0 100%, 100% 100%, 50% 50%); justify-content: center; align-items: flex-end;
+  padding-bottom: 15px;
+}
+.rk-arrow.left {
+  clip-path: polygon(0 0, 0 100%, 50% 50%); justify-content: flex-start; align-items: center; padding-left: 15px;
+}
+.rk-arrow.right {
+  clip-path: polygon(100% 0, 100% 100%, 50% 50%); justify-content: flex-end; align-items: center;
+  padding-right: 15px;
+}
+.rk-arrow:active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.rk-ok {
+  position: absolute; z-index: 1; inset: 60px; border-radius: 50%; background: var(--panel);
+  border: 1px solid var(--line2); font-size: 17px; font-weight: 750;
+}
+.rk-ok:active { background: var(--accent-strong); color: #fff; }
+.remote-row { display: flex; align-items: center; justify-content: space-between; }
+.rk-volume { display: flex; border-radius: 999px; background: var(--panel2); }
+.remote-foot { display: flex; justify-content: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.remote-typing { display: flex; flex-direction: column; justify-content: center; gap: 14px; min-height: 208px; }
+.remote-typing input { font-size: 17px; padding: 12px 14px; }
+
+.remote-bar {
+  flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 12px;
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.remote-bar-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+
+/* A phone: a sheet from the bottom, within reach of the thumb */
+@media (max-width: 540px) {
+  .remote-back { align-items: flex-end; padding: 0 !important; }
+  .dialog.remote {
+    width: 100%; max-height: 96%; border-radius: 22px 22px 0 0; border-width: 1px 0 0;
+    padding-bottom: calc(18px + var(--sa-bottom));
+  }
+  .rk-ring { width: 224px; height: 224px; }
+  .rk-ok { inset: 66px; }
+}
+
+@media (hover: none) {
+  input, textarea, select, [contenteditable], p, code, pre, dd, .hero-desc, .pmenu-desc, .log-lines {
+    -webkit-user-select: text; user-select: text;
+  }
+}
+
+/* ---- Watching together: the line on the remote that says how well this device keeps in step, and the note
+   above the sound's timing in the player's settings ---- */
+.remote-step { text-align: center; margin: 10px 0 0; }
+
+/* ---- The remote's line through what plays there: the picture at the place the finger is on, above it
+   (ui/Remote.tsx), as over the player's own bar. It lies over the title, so nothing moves under the finger. */
+.remote-line { flex: 1; min-width: 0; position: relative; display: flex; }
+.remote-still {
+  position: absolute; z-index: 3; bottom: 32px; left: clamp(93px, var(--part), calc(100% - 93px));
+  transform: translateX(-50%); display: grid; justify-items: center; gap: 5px; padding: 5px 5px 6px;
+  border-radius: 10px; background: #0b0d11; color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap;
+  pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.45);
+}
+.remote-step > p { margin: 0 0 8px; }
+.remote-sound { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.remote-sound > span { min-width: 104px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- Another device is controlled from here: said in the app's own colour, on every page ---- */
+.remote-bar { background: var(--accent-strong); color: #fff; border-top: 0; }
+.remote-bar button.rk-round:hover { background: rgba(255,255,255,.16); }
+.remote-bar button.btn.small, .remote-bar button.btn.small:hover { background: #fff; color: #16181d; margin-left: 4px; }
+.remote-too {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: var(--bg2);
+}
+.remote-too + .remote-sound { margin-top: 10px; }
+html.phone-sideways-playing .remote-back { z-index: 310; }
+
+/* ---- The small player while it shows what another device shows: one bar for both, in the remote bar's colour
+   (player/MiniControls.tsx) ---- */
+.player-frame.mini.mirrors { background: var(--accent-strong); color: #fff; border-top: 0; }
+
+/* (three buttons when something plays on both devices) */
+.remote-foot { flex-wrap: wrap; }
+
+/* Settings → Remote access: the address for away from home, beside its QR code */
+.remote-address {
+  display: flex; gap: 18px; align-items: center; padding: 14px; margin: 8px 0 12px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel2);
+}
+.remote-address > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.remote-url { font-size: 17px; overflow-wrap: anywhere; user-select: text; }
+
+@media (max-width: 600px) { .remote-address { flex-direction: column; align-items: flex-start; } }
+
+@media (max-width: 350px) { .remote-pad .rk { width: 48px; font-size: 11px; } }
+
+.question:has(.question-short) { width: min(440px, 100%); }
