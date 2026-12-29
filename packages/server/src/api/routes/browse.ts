@@ -29,7 +29,7 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
   r.get('/api/groups', async (ctx) => {
     const kind = (ctx.query.get('kind') || 'live') as ItemKind
     // (in steps: counting a big library in one go would hold up everything that plays)
-    await s.queries.countFirst(viewer(ctx), kind)
+    await s.queries.counts.first(viewer(ctx), kind)
     return ctx.json(s.queries.groupsFor(viewer(ctx), kind))
   })
   r.get('/api/channels', async (ctx) => {
@@ -46,7 +46,7 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
   })
   r.get('/api/channels/:id/streams', (ctx) => {
     const c = found(ctx, s.queries.channel(ctx.params.id), true)
-    return ctx.json(s.queries.streamsOf(viewer(ctx), c))
+    return ctx.json(s.queries.versions.streamsOf(viewer(ctx), c))
   })
   r.get('/api/vod', async (ctx) => {
     const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
@@ -63,7 +63,7 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
   // Discover: rows of what is watched, new and well thought of, and by genre, of the titles there are here
   r.get('/api/vod/discover', async (ctx) => {
     const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
-    const rows = await s.queries.discover(viewer(ctx), kind)
+    const rows = await s.queries.discover.rows(viewer(ctx), kind)
     return ctx.json(rows.map((row) => ({ ...row, items: forList(row.items, false) })))
   })
   r.get('/api/movies/:id', (ctx) => {
@@ -101,11 +101,11 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
     const item = kind === 'movie'
       ? s.queries.movie(ctx.query.get('id') ?? '')
       : s.queries.series(ctx.query.get('id') ?? '')
-    return ctx.json(s.queries.versionsOf(viewer(ctx), kind, found(ctx, item)))
+    return ctx.json(s.queries.copies.versionsOf(viewer(ctx), kind, found(ctx, item)))
   })
   r.get('/api/search', async (ctx) => {
-    await s.queries.searchFirst()
-    return ctx.json(s.queries.search(viewer(ctx), ctx.query.get('q') ?? ''))
+    await s.queries.names.first()
+    return ctx.json(s.queries.names.search(viewer(ctx), ctx.query.get('q') ?? ''))
   })
   r.get('/api/search/programmes', async (ctx) => {
     // (nobody waits for it any more once the page has gone: the rest of the guide needn't be looked through)
@@ -113,7 +113,7 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
     ctx.res.on('close', () => gone.abort())
     const who = viewer(ctx)
     const q = ctx.query.get('q') ?? ''
-    const hits = await s.queries.searchProgrammes(who, q, 50, `${who.id}|${ctx.device ?? ctx.token}`, gone.signal)
+    const hits = await s.queries.programmes.search(who, q, 50, `${who.id}|${ctx.device ?? ctx.token}`, gone.signal)
       .catch((e) => {
         if (gone.signal.aborted) return null
         throw e
@@ -130,24 +130,24 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
     const b = await ctx.body<{ keys?: string[], from?: number, to?: number }>()
     shaped(b, { keys: 'texts?', from: 'number?', to: 'number?' })
     const now = Date.now()
-    return ctx.json(s.queries.programmes(
+    return ctx.json(s.queries.programmes.programmes(
       heard(ctx, b.keys ?? []).slice(0, 600),
       b.from ?? now - 13 * 3600_000, b.to ?? now + 9 * 86400_000
     ))
   })
   // ---- Guide match: which guide channel a channel has (an admin chooses, for everyone)
-  r.get('/api/guide/channels', (ctx) => ctx.json(s.queries.allGuideChannels()), 'admin')
-  r.get('/api/guide/now', async (ctx) => ctx.json(await s.queries.allOnNow()), 'admin')
+  r.get('/api/guide/channels', (ctx) => ctx.json(s.queries.guides.allGuideChannels()), 'admin')
+  r.get('/api/guide/now', async (ctx) => ctx.json(await s.queries.programmes.allOnNow()), 'admin')
   r.post('/api/guide/now', async (ctx) =>
-    ctx.json(s.queries.onNow(heard(ctx, ids((await ctx.body<{ keys?: unknown }>()).keys)))))
+    ctx.json(s.queries.programmes.onNow(heard(ctx, ids((await ctx.body<{ keys?: unknown }>()).keys)))))
   r.post('/api/guide/of', async (ctx) =>
-    ctx.json({ epgKey: s.queries.guideOf(ids((await ctx.body<{ ids?: unknown }>()).ids)) }))
-  r.get('/api/guide/match', (ctx) => ctx.json({ channels: s.queries.pinnedCount() }), 'admin')
+    ctx.json({ epgKey: s.queries.guides.guideOf(ids((await ctx.body<{ ids?: unknown }>()).ids)) }))
+  r.get('/api/guide/match', (ctx) => ctx.json({ channels: s.queries.guides.pinnedCount() }), 'admin')
   r.post('/api/guide/match', async (ctx) => {
     const b = await ctx.body<{ ids?: unknown, epgKey?: unknown }>()
     const channels = ids(b.ids)
     if (!channels.length) throw new HttpError(400, 'Which channel?')
-    s.queries.setPins(channels, typeof b.epgKey === 'string' ? b.epgKey : undefined)
+    s.queries.guides.setPins(channels, typeof b.epgKey === 'string' ? b.epgKey : undefined)
     await s.scheduler.rules.guideChanged(channels)
     return ctx.json({ ok: true })
   }, 'admin')

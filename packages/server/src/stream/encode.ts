@@ -2,7 +2,7 @@
 // resizes and encodes it, and who does when that fails.
 
 import type { MediaProbe } from '@broadcastr/core/types'
-import type { ServerSettings } from '../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { ff } from './ffmpeg'
 import { chipCanRead, chipToEncoder, offChip, readOnChip, resizeOnChip, type Video } from './chip'
 import { HW_ENCODER, hwPossible } from './hardware'

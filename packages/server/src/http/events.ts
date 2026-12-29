@@ -13,6 +13,8 @@ export interface EventClient {
   device?: string
   /** The sign-in it was opened with */
   token?: string | null
+  /** It is not on the home network */
+  outside?: boolean
   res: ServerResponse
   /** Stream/session ids this client is using (for "stopped because…" notices) */
   client?: string
@@ -112,7 +114,7 @@ export class EventBus {
     res: ServerResponse,
     userId: string,
     hello: ServerEvent & { type: 'hello' },
-    from: Pick<EventClient, 'device' | 'token'> = {}
+    from: Pick<EventClient, 'device' | 'token' | 'outside'> = {}
   ): EventClient {
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -121,7 +123,7 @@ export class EventBus {
       'x-accel-buffering': 'no',
     })
     res.write('retry: 3000\n\n')
-    const c: EventClient = { id: ++this.seq, userId, device: from.device, token: from.token, res }
+    const c: EventClient = { id: ++this.seq, userId, ...from, res }
     this.clients.set(c.id, c)
     res.on('close', () => { this.clients.delete(c.id); this.onClients(c, false) })
     this.write(c, { ...hello, client: c.id })

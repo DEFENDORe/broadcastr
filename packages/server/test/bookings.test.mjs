@@ -97,8 +97,10 @@ function scheduler (t, name, listed) {
     { db, log: (level, msg) => logged.push(`${level}: ${msg}`), changed: (tables) => told.push(...tables) },
     {
       channel: (id) => ({ id, name: 'One', sourceId: 'src', group: 'All', epgKey: 'g|one' }),
-      between: (key, a, b) => listed.map((p) => ({ ...p, start: from + p.start, stop: from + p.stop }))
-        .filter((p) => p.start >= a && p.start <= b),
+      programmes: {
+        between: (key, a, b) => listed.map((p) => ({ ...p, start: from + p.start, stop: from + p.stop }))
+          .filter((p) => p.start >= a && p.start <= b),
+      },
     },
     { list: () => [], bookings: () => [] }, {}, { drop () {} }
   )

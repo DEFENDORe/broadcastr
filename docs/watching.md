@@ -94,6 +94,19 @@ The two are the same to the frame for live channels, recordings and films. A pro
 
 The other device has to have broadcastr open: a phone can't start the app on a TV or turn the TV on. Give a device a name you recognise under **Activity → Devices**. Only devices signed in to the same profile can control each other.
 
+### Chromecast and TVs with Google Cast
+
+A Chromecast, or a TV with Google Cast in it, is in the same list by itself when the server is on the same network: no app and no Chrome needed, it works from an iPhone too. Pick it while something plays and that moves to the TV; after that, whatever you pick plays there. The remote has play, pause, skipping, volume and channel up and down. It goes on when you close your phone, and where you got to in a movie is kept. If the TV can't show something as it is, the server converts it.
+
+- It is your profile that plays: its locks ask for the PIN on your phone. Another profile only sees that the TV is in use, and can take it over by picking something.
+- It works at home only, and "Let other devices connect" has to be on (Settings → Devices & apps).
+- Subtitles come along for movies and episodes on the server itself, when your profile starts them by itself (Settings → Playback). Live captions and a provider's subtitles don't.
+- A server in Docker finds TVs only with `--network host`.
+
+### AirPlay
+
+In Safari, on an iPhone, an iPad or a Mac, the player has an AirPlay button whenever Safari sees a screen to send to. On a Mac and an iPad the video starts again for it, and the button may have to be pressed a second time. Open broadcastr by its network address, not as `localhost`: the TV fetches the video from the server itself. Subtitles and captions stay on the device, as the app draws them.
+
 ## Remotes, controllers and the TV layout
 
 Connect an Xbox, PlayStation or similar controller and press a button: broadcastr switches to a layout made for a TV, and switches back when you move the mouse. **Settings → General → TV layout** can keep it on or off, or have it come up when you move around with the keyboard's arrow keys as well. The bar at the bottom of the screen always shows what the buttons do, and names the keyboard's keys when that is what you are using.

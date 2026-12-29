@@ -99,6 +99,10 @@ export interface RemoteDevice {
   state: RemoteState | null
   /** How long ago it said so (ms): what plays has gone on since */
   age: number
+  /** A Chromecast, or a TV with Google Cast: it shows what it is sent, and has no pages to move about in */
+  cast?: true
+  /** …on which somebody of another profile is watching */
+  busy?: true
 }
 
 const word = <T extends string>(x: unknown, from: readonly T[]): T | undefined =>

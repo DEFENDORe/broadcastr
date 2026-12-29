@@ -16,7 +16,7 @@ import { recordingsTab } from '../../app/nav'
 import { canUseFiles } from '../../shell/shell'
 import { backend } from '../../backend'
 import { post } from '../../backend/http'
-import { SeenTick, markSeen } from '../vod/Seen'
+import { SeenEye, markSeen } from '../vod/Seen'
 import { useMine } from './whose'
 
 type Rec = Recording & { active?: boolean, size?: number }
@@ -136,7 +136,7 @@ function Row ({ r, playing, first, inShow, mine }: {
           Download
         </button>
       )}
-      {!isActive && <SeenTick seen={seen} name={r.title} onToggle={toggle} />}
+      {!isActive && <SeenEye seen={seen} name={r.title} onToggle={toggle} />}
       {/* (not beside Play: one press beside it ended a recording that can't be gone on with) */}
       {isActive && mine && (
         <>

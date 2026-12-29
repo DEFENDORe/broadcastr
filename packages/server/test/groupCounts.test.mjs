@@ -1,4 +1,4 @@
-// The numbers beside the groups (src/data/counts.ts, Queries.counts): as many as the list of that group has lines,
+// The numbers beside the groups (src/data/counts.ts, groupCounts.ts): as many as the list of that group has lines,
 // for whoever asks, whatever is merged, hidden, matched or kept from kids.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -99,7 +99,7 @@ const agree = async (what) => {
   for (const [i, viewer] of viewers.entries()) {
     for (const kind of ['live', 'movie']) {
       // (counted a little at a time, as a page has it done, or at once)
-      if (i % 2) await q.countFirst(viewer, kind)
+      if (i % 2) await q.counts.first(viewer, kind)
       for (const g of q.groupsFor(viewer, kind)) {
         if (g.heading || g.count === undefined) continue
         const list = kind === 'live' ? await q.channelsFor(viewer, g.key) : await q.vodFor(viewer, kind, g.key)

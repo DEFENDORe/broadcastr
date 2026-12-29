@@ -6,7 +6,7 @@
 import { bareTitle, hitOfTmdb, kindKey, nothingOn, type TmdbHit } from '@broadcastr/core/lib/genre'
 import type { OnTv } from '@broadcastr/core/lib/tmdb'
 import type { Meta } from './meta'
-import type { Viewer } from './queries'
+import type { Viewer } from './viewer'
 
 const DAY = 86400_000
 /** How long a title found is that title, and how long TMDB not knowing one is */

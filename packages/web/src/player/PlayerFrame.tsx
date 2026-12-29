@@ -21,6 +21,7 @@ import { keysMode } from '../input/mode'
 import { Icon } from '../ui/Icon'
 import { useStore } from '../lib/store'
 import { parking, placeVideo } from './place'
+import { wireAirplay } from './airplay'
 import { pipStore, usePip, wirePip, PipCard } from './pip'
 import { useShape } from './shape'
 import { fillStore, setFill, isPhone, spread } from './fill'
@@ -92,6 +93,7 @@ export function PlayerFrame ({ variant }: { variant: Variant }) {
   const pinch = useRef(0)
   const pipN = useStore(pipStore, (s) => s.n)
   wirePip()
+  wireAirplay()
   // A phone turned sideways: this player covers the screen where it is, with the full-screen controls.
   // Only its look changes (the element and the video in it stay put), so turning back is just as clean.
   const sideways = usePhoneSideways() && !!item

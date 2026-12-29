@@ -3,7 +3,7 @@
 // anywhere. It isn't in the code: a copy built from it has none, unless BROADCASTR_TMDB_KEY gives it one.
 // Anybody who looks can find it in the app, so it is worth nothing to a thief; still, it isn't shown or sent about.
 
-import type { ServerSettings } from '../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 
 declare const __TMDB_KEY__: string | undefined
 

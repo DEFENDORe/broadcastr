@@ -8,7 +8,8 @@ import { join, dirname } from 'node:path'
 import type { Source } from '@broadcastr/core/types'
 import type { Db } from './db/sqlite'
 import { openDatabase } from './backup/open'
-import { DEFAULT_SERVER_SETTINGS, makePaths, type Paths, type ServerOptions, type ServerSettings } from './config'
+import { DEFAULT_SERVER_SETTINGS, makePaths, type Paths, type ServerOptions } from './config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { Auth } from './http/auth'
 import { EventBus } from './http/events'
 import { ConnectionLimiter } from './net/limiter'
@@ -17,7 +18,7 @@ import { setUserAgent } from './net/fetch'
 import type { Notifier } from './data/notify'
 import type { SignIns } from './data/signIns'
 
-export const VERSION = '0.3.0'
+export const VERSION = '0.4.0'
 
 /** The log starts a new file beyond this (bytes); one old one is kept */
 const LONGEST_LOG = 5 * 1024 * 1024

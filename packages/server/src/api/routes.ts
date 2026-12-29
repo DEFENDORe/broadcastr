@@ -19,6 +19,7 @@ import { appRoutes } from './routes/apps'
 import { hlsRoutes } from './routes/hls'
 import { recordingRoutes } from './routes/recordings'
 import { libraryRoutes } from './routes/library'
+import { castRoutes } from './routes/cast'
 import { deviceRoutes } from './routes/devices'
 import { adminRoutes } from './routes/admin'
 import { remoteRoutes } from './routes/remote'
@@ -39,6 +40,7 @@ export function routes (app: App, s: Services): Router {
   recordingRoutes(api)
   libraryRoutes(api)
   deviceRoutes(api)
+  castRoutes(api)
   adminRoutes(api)
   remoteRoutes(api)
   return api.r

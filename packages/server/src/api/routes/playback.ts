@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import type { ClientCaps, PlayPlan } from '@broadcastr/core/play'
 import { HttpError } from '../../http/router'
 import { Players } from '../../stream/players'
-import type { VodKind } from '../../stream/vod'
+import type { VodKind } from '../../stream/vodItem'
 import { archiveUrl, kindOf } from '../../stream/urls'
 import { shaped } from '../../http/shape'
 import type { Api } from './context'
@@ -71,7 +71,7 @@ export function playbackRoutes (api: Api) {
     // Whoever keeps in step with this device is about to follow it: what they hold elsewhere is not in its way
     s.tuners.goAlong(s.remotes.following(ctx.device), b.kind === 'live' ? b.id : undefined)
     let plan: PlayPlan
-    if (b.kind !== 'movie' && b.kind !== 'episode') s.vod.goAlong(s.remotes.following(ctx.device))
+    if (b.kind !== 'movie' && b.kind !== 'episode') s.vod.watching.goAlong(s.remotes.following(ctx.device))
     if (b.kind === 'live') {
       const ch = s.queries.channel(b.id)
       if (!ch) throw new HttpError(404, 'That channel is no longer available.')
@@ -103,10 +103,10 @@ export function playbackRoutes (api: Api) {
       }
     } else if (b.kind === 'movie' || b.kind === 'episode') {
       const it = s.vod.item(b.kind, b.id)
-      s.vod.goAlong(s.remotes.following(ctx.device), it)
+      s.vod.watching.goAlong(s.remotes.following(ctx.device), it)
       const prog = s.userdata.progress(u.id, b.id)
       const resume = prog && prog.position > 10 && prog.position < prog.duration - 30 ? prog.position : undefined
-      plan = await s.vod.plan(it, caps, {
+      plan = await s.vod.plans.of(it, caps, {
         quality: b.quality ?? prefs.streamQuality,
         audio: b.audio,
         burn: typeof b.burn === 'number' && b.burn >= 0 ? b.burn : undefined,
@@ -126,11 +126,11 @@ export function playbackRoutes (api: Api) {
       const ch = s.queries.channel(b.id)
       if (!ch) throw new HttpError(404, 'That channel is no longer available.')
       // (the version that keeps it may be another provider's: it is that one's stream that is taken)
-      const kept = s.queries.withArchive(ch, typeof b.via === 'string' ? b.via : undefined)
+      const kept = s.queries.versions.withArchive(ch, typeof b.via === 'string' ? b.via : undefined)
       const url = archiveUrl(kept, app.source(kept.sourceId), b.from ?? b.start!, b.stop!)
       const stream = s.vod.proxy.url(url, kept.sourceId, true) + `&lane=${encodeURIComponent(b.lane ?? '')}`
       const hls = stream.replace('/api/proxy?', '/api/proxy/hls/index.m3u8?')
-      const converted = b.force !== 'transcode' ? undefined : await s.vod.converted(
+      const converted = b.force !== 'transcode' ? undefined : await s.vod.plans.converted(
         archived(kept, url, (b.stop! - b.start!) / 1000), caps, true,
         `${stream.replace('/api/proxy?', '/api/proxy/converted?')}&ch=${encodeURIComponent(kept.id)}&mode=transcode`,
         ctx.device ?? u.id
@@ -147,7 +147,7 @@ export function playbackRoutes (api: Api) {
       const { duration = 0 } = it
       const hls = `/api/recordings/${rec.id}/hls/index.m3u8`
       const stills = `/api/recordings/${rec.id}/still`
-      const converted = await s.vod.converted(
+      const converted = await s.vod.plans.converted(
         it, caps, b.force === 'transcode',
         `${caps.hls ? hls : `/api/recordings/${rec.id}/stream`}?mode=transcode`,
         ctx.device ?? u.id
@@ -183,7 +183,7 @@ export function playbackRoutes (api: Api) {
     const { kind, id } = await ctx.body<{ kind?: string, id?: string }>()
     if ((kind !== 'movie' && kind !== 'episode') || typeof id !== 'string') throw new HttpError(400, 'Look into what?')
     checkParental(ctx, kind, id)
-    return ctx.json({ ready: await s.vod.lookAhead(s.vod.item(kind, id), page.signal) })
+    return ctx.json({ ready: await s.vod.looks.lookAhead(s.vod.item(kind, id), page.signal) })
   })
 
   const text = (x: unknown, n: number) =>
@@ -245,7 +245,7 @@ export function playbackRoutes (api: Api) {
         `player (${u.name}, ${client(ctx)}): ${title || 'something'} ${text(b.what, 60)}${b.detail ? ': ' + text(b.detail, 200) : ''} [${text(b.kind, 12)}${b.how ? ', ' + text(b.how, 20) : ''}, at ${Math.round(Number(b.at) || 0)} s]`
       )
     }
-    if (b.kind === 'movie' || b.kind === 'episode') s.vod.doubt(id)
+    if (b.kind === 'movie' || b.kind === 'episode') s.vod.looks.doubt(id)
     return ctx.json(s.vod.problem(u.id, id) ?? {})
   })
 
@@ -259,7 +259,7 @@ export function playbackRoutes (api: Api) {
     const sp = await s.vod.seekPoint(vodItem(api, ctx), t, mode)
     return ctx.json({ t: sp ? sp.at : t })
   })
-  r.get('/api/vod/:kind/:id/subs/:n', (ctx) => s.vod.serveSubs(ctx, vodItem(api, ctx), parseInt(ctx.params.n, 10)))
-  r.get('/api/vod/:kind/:id/media', async (ctx) => ctx.json(await s.vod.media(vodItem(api, ctx)) ?? null))
+  r.get('/api/vod/:kind/:id/subs/:n', (ctx) => s.vod.subs.serve(ctx, vodItem(api, ctx), parseInt(ctx.params.n, 10)))
+  r.get('/api/vod/:kind/:id/media', async (ctx) => ctx.json(await s.vod.looks.media(vodItem(api, ctx)) ?? null))
   r.get('/api/proxy', (ctx) => s.vod.proxy.serve(ctx))
 }

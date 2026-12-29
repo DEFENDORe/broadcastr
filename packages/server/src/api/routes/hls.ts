@@ -7,6 +7,7 @@ import type { Tuners } from '../../stream/tuners'
 import { BehindError } from '../../stream/tuner'
 import { hlsOutput } from '../../stream/hls'
 import { spawnFfmpeg } from '../../stream/ffmpeg'
+import { isCast } from '../../cast/casts'
 import { audioAacArgs } from '../../stream/encode'
 import { normVideo } from '../../stream/vodInfo'
 import type { Api, Services } from './context'
@@ -27,7 +28,7 @@ export function hlsRoutes (api: Api) {
   })
   r.get('/api/recordings/:id/hls/index.m3u8', async (ctx) => {
     const it = recordingOf(api, ctx)
-    const codec = (await s.vod.media(it))?.video?.codec
+    const codec = (await s.vod.looks.media(it))?.video?.codec
     return s.vod.serveHls(ctx, {
       key: `rec:${it.id}`,
       input: it.input,
@@ -114,7 +115,7 @@ export function liveHls (
       '-fflags', '+genpts', '-probesize', '1000000', '-analyzeduration', '500000', '-f', 'mpegts', '-i', 'pipe:0',
       '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', ...audioAacArgs('160k'), '-sn', '-dn',
       ...hlsOutput(dir, { live: true, hevc }),
-    ], { label: `${u.name}: ${ch.name} (iPhone)`, kind: 'remux' }, true)
+    ], { label: `${u.name}: ${ch.name} (${isCast(ctx.device ?? '') ? 'cast' : 'iPhone'})`, kind: 'remux' }, true)
     proc.stdin!.on('error', () => undefined)
     void (async () => {
       let offset = from

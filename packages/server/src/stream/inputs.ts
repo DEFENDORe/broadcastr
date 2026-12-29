@@ -3,7 +3,7 @@
 
 import { PROVIDER, UpstreamError, upstream } from '../net/fetch'
 import { REST_MS, isLimitStatus, limitBackoff } from '../net/limiter'
-import type { ServerSettings } from '../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { spawnFfmpeg, lastError, brokeOff, kill, type FfProc } from './ffmpeg'
 import { videoEncodeArgs, convertOtherwise, chipFailed, audioAacArgs, CHANNEL_IN } from './encode'
 import { findRandomAccess } from '@broadcastr/core/lib/keyframe'

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSticky } from '../lib/hooks'
-import { ALL_OF } from '@broadcastr/core/prefs'
+import { ALL_OF, type GroupEntry } from '@broadcastr/core/prefs'
 import { Icon } from './Icon'
 import { LOCKED_TIP } from './tips'
 import { SearchField } from './SearchField'
@@ -14,22 +14,6 @@ import { useCouch } from '../input/couch'
 import { enterPage } from '../input/spatial'
 import { stepTo } from '../input/nearest'
 import { bump } from '../input/highlight'
-
-export interface GroupEntry {
-  key: string
-  name: string
-  count?: number
-  icon?: string
-  sourceName?: string
-  /** Behind the parental PIN */
-  locked?: boolean
-  /** A section title in the list ("Your library"), not a category */
-  heading?: boolean
-  /** A provider's group an admin left out of the lineup (only the IPTV Manager is told of those) */
-  hidden?: boolean
-  /** A heading under the one before it (a provider's groups by their tag): folded away with that one */
-  sub?: boolean
-}
 
 /** The list as somebody is to see it: a heading with nothing under it is left out */
 function listed (groups: GroupEntry[]): GroupEntry[] {

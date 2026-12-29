@@ -287,7 +287,7 @@ export function signInRoutes ({ r, app, s, me, isAdmin, setSession, client, loca
       ctx.res,
       me(ctx).id,
       { type: 'hello', serverId: app.serverId, version: VERSION, web: app.webBuild() },
-      { device: ctx.device, token: ctx.token }
+      { device: ctx.device, token: ctx.token, outside: ctx.outside }
     )
     if (app.notice && isAdmin(ctx)) {
       app.toast(app.notice.text, app.notice.kind, me(ctx).id)

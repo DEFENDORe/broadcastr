@@ -2,6 +2,8 @@
 // Who signed in from where (data/signIns.ts).
 // And one of them driving another (data/remotes.ts): the phone as the TV's remote, "play it over there".
 
+import { readCommand } from '@broadcastr/core/remote'
+import { isCast } from '../../cast/casts'
 import { HttpError } from '../../http/router'
 import type { Api } from './context'
 
@@ -31,7 +33,7 @@ export function deviceRoutes ({ r, app, s, me, isAdmin }: Api) {
   // Who signed in and who tried to, for whoever runs the server
   r.get('/api/admin/sign-ins', (ctx) => ctx.json(app.signIns?.list() ?? []), 'admin')
 
-  r.get('/api/remotes', (ctx) => ctx.json(s.remotes.list(me(ctx).id, ctx.device)))
+  r.get('/api/remotes', (ctx) => ctx.json(s.remotes.list(me(ctx).id, ctx.device, ctx.outside)))
   // What this page is doing, for the remotes
   r.post('/api/remotes/me', async (ctx) => {
     const b = await ctx.body<{ client?: number, state?: unknown }>()
@@ -60,7 +62,12 @@ export function deviceRoutes ({ r, app, s, me, isAdmin }: Api) {
     return ctx.json({ ok: s.remotes.follow(me(ctx).id, ctx.device, b.client, ctx.params.id, b.on !== false) })
   })
   r.post('/api/remotes/:id', async (ctx) => {
-    s.remotes.send(me(ctx).id, ctx.device, ctx.params.id, await ctx.body())
+    const said = await ctx.body()
+    if (isCast(ctx.params.id)) {
+      const command = readCommand(said)
+      if (!command) throw new HttpError(400, "That isn't something a remote can ask for.")
+      await s.casts.send(ctx, ctx.params.id, command)
+    } else s.remotes.send(me(ctx).id, ctx.device, ctx.params.id, said)
     return ctx.json({ ok: true })
   })
 }

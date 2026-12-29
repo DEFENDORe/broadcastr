@@ -18,6 +18,7 @@ import { playingGuide } from './channelGuide'
 import { player } from './controller'
 import { usePlayer, itemTitle } from './state'
 import { rewoundTo, MiniProgress, PlayClock, Behind } from './position'
+import { AirplayButton } from './airplay'
 import { usePip, togglePip, PipButton } from './pip'
 import { MiniPicture } from './MiniPicture'
 import { Spinner, Volume } from './parts'
@@ -205,6 +206,7 @@ export function MiniControls () {
         )}
         <span className="hide-sm"><Volume muted={s.muted} volume={s.volume} /></span>
         <PipButton className="pbtn hide-xs" size={20} />
+        <AirplayButton className="pbtn hide-xs" size={20} />
         {mirrored
           ? (
             <button className="btn small mb-remote" onClick={openRemote} title={`Open the remote for ${mirrored.name}`}>

@@ -137,7 +137,7 @@ export function mergeVariants (
     // Use a guide from any version if the preferred one has none
     if (!primary.epgKey) primary.epgKey = variants.find((v) => v.epgKey)?.epgKey
     if (!primary.logo) primary.logo = variants.find((v) => v.logo)?.logo
-    // (the archive of another version is as good; the server asks for it there: Queries.withArchive)
+    // (the archive of another version is as good; the server asks for it there: Versions.withArchive)
     if (!archiveDays(primary)) primary.archiveDays = Math.max(...variants.map(archiveDays)) || undefined
     return primary
   })

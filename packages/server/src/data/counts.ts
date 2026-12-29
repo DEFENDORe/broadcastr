@@ -1,6 +1,6 @@
 // The numbers beside the groups in the group lists: how many lines the list of each has, which is fewer than what
 // is in it where several copies are one line. Counted without making a single line, in one walk through what there is
-// (Queries.counts), by the same rules as the lists: test/groupCounts.test.mjs holds the two against each other.
+// (groupCounts.ts), by the same rules as the lists: test/groupCounts.test.mjs holds the two against each other.
 
 import type { VodKey } from '@broadcastr/core/lib/vodVersions'
 

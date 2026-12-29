@@ -23,13 +23,14 @@ export function openRemote () {
 /** The way in: a remote. Only there while there is another device to use it on, and lit while one is driven. */
 export function RemoteButton ({ className, size = 21 }: { className: string, size?: number }) {
   const driven = useRemotes(drivenOf)
+  const casts = useRemotes((s) => s.devices.some((d) => d.cast))
   if (!useOtherDevices()) return null
   const says = driven
     ? `You are controlling ${driven.name}. Open its remote.`
     : 'Play on another device, control it from here, or show its picture here too'
   return (
     <button className={className + (driven ? ' on' : '')} onClick={openRemote} aria-label={says} title={says}>
-      <Icon name="remote" size={size} />
+      <Icon name={casts && !driven ? 'cast' : 'remote'} size={size} />
     </button>
   )
 }
@@ -38,7 +39,8 @@ export function RemoteButton ({ className, size = 21 }: { className: string, siz
 export const useOtherDevices = () => useRemotes((s) => s.devices.length > 0 || !!s.driving)
 
 const doing = (d: RemoteDevice) =>
-  d.state?.item ? `${playingIn(d.state) ? 'Playing' : 'Paused'}: ${d.state.title}`
+  d.busy ? 'Somebody else is watching on it'
+    : d.state?.item ? `${playingIn(d.state) ? 'Playing' : 'Paused'}: ${d.state.title}`
     : d.state?.hidden ? 'In the background'
     : 'Nothing playing'
 
@@ -57,7 +59,11 @@ export function RemoteDialog () {
         data-nav-scope
       >
         {!list ? <Pad d={driven} onList={() => setPicking(true)} />
-          : <DeviceList onPick={(d) => { if (d.id !== driven?.id) drive(d); setPicking(false) }} />}
+          : <DeviceList onPick={(d) => {
+            // (whoever picks a TV to cast to means what is on here, unless something plays there already)
+            if (d.id !== driven?.id) drive(d, !!d.cast && !d.busy && !d.state?.item)
+            setPicking(false)
+          }} />}
       </div>
     </div>
   )
@@ -84,7 +90,7 @@ function DeviceList ({ onPick }: { onPick: (d: RemoteDevice) => void }) {
         {devices.map((d) => (
           <Row
             key={d.id}
-            icon={DEVICE_ICONS[d.kind]}
+            icon={d.cast ? 'cast' : DEVICE_ICONS[d.kind]}
             name={d.name}
             sub={(d.id === driven?.id ? 'You are controlling it · ' : '') + doing(d)}
             on={d.id === driven?.id}
@@ -96,7 +102,7 @@ function DeviceList ({ onPick }: { onPick: (d: RemoteDevice) => void }) {
         <p className="remote-none muted">
           No other device is connected. Open broadcastr on your TV, console or computer
           {me ? <>, signed in as <b>{me}</b></> : null}
-          , and it turns up here by itself.
+          , and it turns up here by itself. So does a Chromecast on the server's network.
         </p>
       )}
     </>

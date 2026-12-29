@@ -101,6 +101,8 @@ export class Catalog {
     return [...this.app.sources(), ...this.virtual()].sort((a, b) => name(a).localeCompare(name(b)))
   }
 
+  /** What each source is called, by its id */
+  names () { return new Map(this.all().map((s) => [s.id, s.name])) }
   enabledIds (): string[] { return this.all().filter((s) => s.enabled).map((s) => s.id) }
 
   saveSource (src: Source) {

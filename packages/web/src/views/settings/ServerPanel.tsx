@@ -4,55 +4,15 @@ import { useEffect, useState } from 'react'
 import { toast, bump, appStore } from '../../app/state'
 import { useAsync, useDataVersion } from '../../lib/hooks'
 import { get, post, patch } from '../../backend/http'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { Row, Group, Toggle, NumInput, FolderInput, TextInput } from './parts'
 
-export interface ServerSettingsData {
-  userAgent: string
-  timeshiftMinutes: number
-  tunerLingerSeconds: number
-  recordPaddingMinutes: number
-  refreshHours: number
-  epgRefreshHours: number
-  audioFix: 'auto' | 'always' | 'off'
-  hwaccel: 'none' | 'vaapi' | 'nvenc' | 'qsv' | 'videotoolbox' | 'amf'
-  vaapiDevice: string
-  maxTranscodes: number
-  keepFilms: boolean
-  combineVariants: boolean
-  qualityPref: 'best' | 'hd' | 'low'
-  hideNoGuide: boolean
-  tidyNames: boolean
-  groupTags: boolean
-  allowLan: boolean
-  recordingsPreempt: boolean
-  tmdbKey: string
-  tmdbEnabled: boolean
+/** The settings themselves, and what the server says about itself beside them */
+export interface ServerSettingsData extends ServerSettings {
   /** This copy came with a key: TMDB works without entering one */
   tmdbIncluded: boolean
-  tmdbApi: string
-  sportsApi: string
-  guideDays: number
-  allowRemote: boolean
-  recordingsDir: string
-  ffmpegPath: string
   ffmpeg: FfmpegStatus
-  outXtream: boolean
-  outPlaylist: boolean
-  outGuide: boolean
-  hdhrEnabled: boolean
-  hdhrTuners: number
-  backups: boolean
-  backupCopyDir: string
-  notifyServer: string
-  updateCheck: boolean
-  trustedProxies: string
-  outOutside: boolean
-  adminOutside: boolean
-  remote: 'off' | 'domain' | 'ip'
-  remoteDomain: string
-  remotePort: number
-  remoteOpenPort: boolean
   dataDir: string
   defaultRecordingsDir: string
 }

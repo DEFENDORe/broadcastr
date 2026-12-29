@@ -28,7 +28,7 @@ export class Afterwards {
 
   /** Will the provider's archive have a programme that began then, once it is over? In any version of the channel */
   inArchive (ch: Channel | undefined, start: number) {
-    const days = ch ? archiveDays(this.queries.withArchive(ch)) : 0
+    const days = ch ? archiveDays(this.queries.versions.withArchive(ch)) : 0
     return days > 0 && start > Date.now() - days * DAY
   }
 
@@ -39,13 +39,13 @@ export class Afterwards {
     title: string
     sub?: string
   }): Schedule {
-    if (!canCatchup(this.queries.withArchive(ch), p.start)) {
+    if (!canCatchup(this.queries.versions.withArchive(ch), p.start)) {
       throw new HttpError(400, `${p.title} is not in your provider's catch-up archive.`)
     }
     if (this.recorder.list().some((r) => r.archive && r.channelId === ch.id && r.programmeStart === p.start)) {
       throw new HttpError(409, `${p.title} is already under Recordings.`)
     }
-    const guide = ch.epgKey ? this.queries.current(ch.epgKey, p.start + MINUTE) : undefined
+    const guide = ch.epgKey ? this.queries.programmes.current(ch.epgKey, p.start + MINUTE) : undefined
     const s: Schedule = {
       id,
       kind: 'record',
@@ -72,7 +72,7 @@ export class Afterwards {
   rescue (s: Schedule, why: string, part = false, knows?: string): boolean {
     const ch = this.queries.channel(s.channelId)
     if (!ch || !this.inArchive(ch, s.start)) return false
-    const guide = ch.epgKey ? this.queries.current(ch.epgKey, s.start + MINUTE) : undefined
+    const guide = ch.epgKey ? this.queries.programmes.current(ch.epgKey, s.start + MINUTE) : undefined
     this.scheduler.save({
       ...s, status: 'pending', archive: true, instead: why, sub: s.sub ?? guide?.sub ?? guide?.ep, desc: guide?.desc,
       error: undefined,
@@ -103,7 +103,7 @@ export class Afterwards {
       const pad = this.scheduler.pads(s)
       if (now < s.stop + pad.after + ARCHIVE_BEHIND || now < (s.retryAt ?? 0)) continue
       const booked = this.queries.channel(s.channelId)
-      const ch = booked && this.queries.withArchive(booked)
+      const ch = booked && this.queries.versions.withArchive(booked)
       if (!ch || !canCatchup(ch, s.start, now)) {
         this.archive.drop(s.id)
         this.lost(s, ch ? "It is no longer in your provider's archive." : 'The channel is no longer there.')

@@ -225,6 +225,20 @@ export declare interface XmltvParser {
   ) => boolean
 }
 
+/** What an attribute says, if it is there */
+const said = (value: unknown) => (typeof value === 'string' ? value : undefined)
+/** One of the words an attribute may be, or nothing */
+const oneOf = <T extends string>(value: unknown, words: readonly T[]) => words.find((w) => w === value)
+
+/** A picture of a programme or of somebody in it: its address is what stands in the tag */
+const imageOf = ({ attributes: a }: SaxesTagPlain, address: string): Image => ({
+  value: address,
+  type: oneOf(a.type, ['poster', 'backdrop', 'still', 'person', 'character']),
+  size: oneOf(a.size, ['1', '2', '3']),
+  orient: oneOf(a.orient, ['P', 'L']),
+  system: said(a.system)
+})
+
 export class XmltvParser extends EventEmitter {
 
   
@@ -342,22 +356,12 @@ export class XmltvParser extends EventEmitter {
     switch (node.name) {
       case 'tv': {
         const tv: TV = {
-          date: typeof node.attributes.date === 'string' ? node.attributes.date : undefined,
-          'source-info-url': typeof node.attributes['source-info-url'] === 'string'
-            ? node.attributes['source-info-url']
-            : undefined,
-          'source-info-name': typeof node.attributes['source-info-name'] === 'string'
-            ? node.attributes['source-info-name']
-            : undefined,
-          'source-data-url': typeof node.attributes['source-data-url'] === 'string'
-            ? node.attributes['source-data-url']
-            : undefined,
-          'generator-info-name': typeof node.attributes['generator-info-name'] === 'string'
-            ? node.attributes['generator-info-name']
-            : undefined,
-          'generator-info-url': typeof node.attributes['generator-info-url'] === 'string'
-            ? node.attributes['generator-info-url']
-            : undefined
+          date: said(node.attributes.date),
+          'source-info-url': said(node.attributes['source-info-url']),
+          'source-info-name': said(node.attributes['source-info-name']),
+          'source-data-url': said(node.attributes['source-data-url']),
+          'generator-info-name': said(node.attributes['generator-info-name']),
+          'generator-info-url': said(node.attributes['generator-info-url'])
         }
         this.emit('tv', tv)
         break
@@ -378,12 +382,12 @@ export class XmltvParser extends EventEmitter {
           channel: node.attributes.channel,
           start: node.attributes.start,
           title: [],
-          stop: typeof node.attributes.stop === 'string' ? node.attributes.stop : undefined,
-          'pdc-start': typeof node.attributes['pdc-start'] === 'string' ? node.attributes['pdc-start'] : undefined,
-          'vps-start': typeof node.attributes['vps-start'] === 'string' ? node.attributes['vps-start'] : undefined,
-          showview: typeof node.attributes.showview === 'string' ? node.attributes.showview : undefined,
-          videoplus: typeof node.attributes.videoplus === 'string' ? node.attributes.videoplus : undefined,
-          clumpidx: typeof node.attributes.clumpidx === 'string' ? node.attributes.clumpidx : undefined
+          stop: said(node.attributes.stop),
+          'pdc-start': said(node.attributes['pdc-start']),
+          'vps-start': said(node.attributes['vps-start']),
+          showview: said(node.attributes.showview),
+          videoplus: said(node.attributes.videoplus),
+          clumpidx: said(node.attributes.clumpidx)
         }
         break
       case 'icon': {
@@ -394,15 +398,15 @@ export class XmltvParser extends EventEmitter {
           if (this.currentChannel.icon === undefined) this.currentChannel.icon = []
           this.currentChannel.icon.push({
             src: node.attributes.src,
-            height: typeof node.attributes.height === 'string' ? node.attributes.height : undefined,
-            width: typeof node.attributes.width === 'string' ? node.attributes.width : undefined
+            height: said(node.attributes.height),
+            width: said(node.attributes.width)
           })
         } else if (this.currentProgramme !== null && parentNode.name === 'programme') {
           if (this.currentProgramme.icon === undefined) this.currentProgramme.icon = []
           this.currentProgramme.icon.push({
             src: node.attributes.src,
-            height: typeof node.attributes.height === 'string' ? node.attributes.height : undefined,
-            width: typeof node.attributes.width === 'string' ? node.attributes.width : undefined
+            height: said(node.attributes.height),
+            width: said(node.attributes.width)
           })
         } else if (
           this.currentProgramme !== null
@@ -413,8 +417,8 @@ export class XmltvParser extends EventEmitter {
           if (rating.icon === undefined) rating.icon = []
           rating.icon.push({
             src: node.attributes.src,
-            height: typeof node.attributes.height === 'string' ? node.attributes.height : undefined,
-            width: typeof node.attributes.width === 'string' ? node.attributes.width : undefined
+            height: said(node.attributes.height),
+            width: said(node.attributes.width)
           })
         } else if (
           this.currentProgramme !== null
@@ -425,8 +429,8 @@ export class XmltvParser extends EventEmitter {
           if (rating.icon === undefined) rating.icon = []
           rating.icon.push({
             src: node.attributes.src,
-            height: typeof node.attributes.height === 'string' ? node.attributes.height : undefined,
-            width: typeof node.attributes.width === 'string' ? node.attributes.width : undefined
+            height: said(node.attributes.height),
+            width: said(node.attributes.width)
           })
         }
         break
@@ -436,7 +440,7 @@ export class XmltvParser extends EventEmitter {
         if (this.currentProgramme === null) return
         if (this.currentProgramme[node.name] === undefined) this.currentProgramme[node.name] = []
         this.currentProgramme[node.name]?.push({
-          system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined,
+          system: said(node.attributes.system),
           value: ''
         })
         break
@@ -448,8 +452,8 @@ export class XmltvParser extends EventEmitter {
       case 'previously-shown':
         if (this.currentProgramme === null) return
         this.currentProgramme['previously-shown'] = {
-          start: typeof node.attributes.start === 'string' ? node.attributes.start : undefined,
-          channel: typeof node.attributes.channel === 'string' ? node.attributes.channel : undefined
+          start: said(node.attributes.start),
+          channel: said(node.attributes.channel)
         }
         break
       case 'credits':
@@ -464,7 +468,7 @@ export class XmltvParser extends EventEmitter {
           guest: node.attributes.guest === 'yes' || node.attributes.guest === 'no'
             ? node.attributes.guest as 'yes' | 'no'
             : undefined,
-          role: typeof node.attributes.role === 'string' ? node.attributes.role : undefined
+          role: said(node.attributes.role)
         })
         break
       case 'director':
@@ -517,7 +521,7 @@ export class XmltvParser extends EventEmitter {
         if (this.currentChannel === null) return
         this.currentChannel['display-name'].push({
           value: text,
-          lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+          lang: said(node.attributes.lang)
         })
         break
       case 'url':
@@ -525,7 +529,7 @@ export class XmltvParser extends EventEmitter {
           if (this.currentChannel.url === undefined) this.currentChannel.url = []
           this.currentChannel.url.push({
             value: text,
-            system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined
+            system: said(node.attributes.system)
           })
         } else if (this.currentProgramme !== null) {
           if (
@@ -553,7 +557,7 @@ export class XmltvParser extends EventEmitter {
               if (item.url === undefined) item.url = []
               item.url.push({
                 value: text,
-                system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined
+                system: said(node.attributes.system)
               })
               break
             }
@@ -572,7 +576,7 @@ export class XmltvParser extends EventEmitter {
         if (textItems === undefined) return
         textItems.push({
           value: text,
-          lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+          lang: said(node.attributes.lang)
         })
         break
       }
@@ -582,7 +586,7 @@ export class XmltvParser extends EventEmitter {
         if (this.currentProgramme === null) return
         this.currentProgramme[node.name] = {
           value: text,
-          lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+          lang: said(node.attributes.lang)
         }
         break
       case 'language': {
@@ -591,13 +595,13 @@ export class XmltvParser extends EventEmitter {
         if (parentNode.name === 'programme') {
           this.currentProgramme.language = {
             value: text,
-            lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+            lang: said(node.attributes.lang)
           }
         } else if (parentNode.name === 'subtitles') {
           if (this.currentProgramme.subtitles === undefined) return
           this.currentProgramme.subtitles[this.currentProgramme.subtitles.length - 1].language = {
             value: text,
-            lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+            lang: said(node.attributes.lang)
           }
         }
         break
@@ -611,7 +615,7 @@ export class XmltvParser extends EventEmitter {
         if (this.currentProgramme['episode-num'] === undefined) this.currentProgramme['episode-num'] = []
         this.currentProgramme['episode-num'].push({
           value: text,
-          system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined
+          system: said(node.attributes.system)
         })
         break
       case 'review':
@@ -621,9 +625,9 @@ export class XmltvParser extends EventEmitter {
         this.currentProgramme.review.push({
           value: text,
           type: node.attributes.type as 'text' | 'url',
-          source: typeof node.attributes.source === 'string' ? node.attributes.source : undefined,
-          reviewer: typeof node.attributes.reviewer === 'string' ? node.attributes.reviewer : undefined,
-          lang: typeof node.attributes.lang === 'string' ? node.attributes.lang : undefined
+          source: said(node.attributes.source),
+          reviewer: said(node.attributes.reviewer),
+          lang: said(node.attributes.lang)
         })
         break
       case 'length':
@@ -669,23 +673,7 @@ export class XmltvParser extends EventEmitter {
           case 'programme': {
             if (this.currentProgramme === null) return
             if (this.currentProgramme.image === undefined) this.currentProgramme.image = []
-            this.currentProgramme.image.push({
-              value: text,
-              type: node.attributes.type === 'poster'
-                || node.attributes.type === 'backdrop'
-                || node.attributes.type === 'still'
-                || node.attributes.type === 'person'
-                || node.attributes.type === 'character'
-                ? node.attributes.type as 'poster' | 'backdrop' | 'still' | 'person'
-                : undefined,
-              size: node.attributes.size === '1' || node.attributes.size === '2' || node.attributes.size === '3'
-                ? node.attributes.size as '1' | '2' | '3'
-                : undefined,
-              orient: node.attributes.orient === 'P' || node.attributes.orient === 'L'
-                ? node.attributes.orient as 'P' | 'L'
-                : undefined,
-              system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined
-            })
+            this.currentProgramme.image.push(imageOf(node, text))
             break
           }
           case 'director':
@@ -702,23 +690,7 @@ export class XmltvParser extends EventEmitter {
             if (items === undefined) return
             const item = items[items.length - 1]
             if (item.image === undefined) item.image = []
-            item.image.push({
-              value: text,
-              type: node.attributes.type === 'poster'
-                || node.attributes.type === 'backdrop'
-                || node.attributes.type === 'still'
-                || node.attributes.type === 'person'
-                || node.attributes.type === 'character'
-                ? node.attributes.type as "poster" | "backdrop" | "still" | "person" | "character"
-                : undefined,
-              size: node.attributes.size === '1' || node.attributes.size === '2' || node.attributes.size === '3'
-                ? node.attributes.size as '1' | '2' | '3'
-                : undefined,
-              orient: node.attributes.orient === 'P' || node.attributes.orient === 'L'
-                ? node.attributes.orient as 'P' | 'L'
-                : undefined,
-              system: typeof node.attributes.system === 'string' ? node.attributes.system : undefined
-            })
+            item.image.push(imageOf(node, text))
             break
           }
         }

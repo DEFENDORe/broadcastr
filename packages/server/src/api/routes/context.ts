@@ -2,7 +2,7 @@
 // they share (who is asking, are they allowed, is this the server's own computer).
 
 import type { Channel, EpgSource, Movie, Recording, Series, Source } from '@broadcastr/core/types'
-import type { ServerSettings } from '../../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import type { SystemStats } from '../../net/system'
 import { ADULT } from '@broadcastr/core/lib/contentFilter'
 import { fitFor, type Parental } from '../../data/parental'
@@ -30,6 +30,7 @@ import type { MediaServers } from '../../library/servers'
 import type { Outputs } from '../outputs'
 import type { Devices } from '../../data/devices'
 import type { PlayLog } from '../../data/playLog'
+import type { Casts } from '../../cast/casts'
 import type { Remotes } from '../../data/remotes'
 import type { Backups } from '../../backup/backups'
 import type { Updates } from '../../data/updates'
@@ -79,6 +80,7 @@ export interface Services {
   hls: HlsSessions
   devices: Devices
   remotes: Remotes
+  casts: Casts
   backups: Backups
   notifier: Notifier
   newEpisodes: NewEpisodes

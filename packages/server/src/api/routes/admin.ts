@@ -4,7 +4,7 @@ import os from 'node:os'
 import { existsSync as fileExists, createReadStream as readStream, statSync as fileStat } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { VERSION } from '../../app'
-import type { ServerSettings } from '../../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { sumUp } from '../../data/playLog'
 import { problemReport } from '../../data/report'
 import { fitFor } from '../../data/parental'
@@ -90,7 +90,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin, fromHome, maySet, unlockK
       // what the provider allows: set by hand, from the account, or learned when it refused one
       const limit = app.limiter.limitFor(src.id) || 0
       const inUse = app.limiter.inUse(src.id)
-      const films = [...s.vod.sessions.values()].filter((x) =>
+      const films = [...s.vod.watching.all.values()].filter((x) =>
         x.sourceId === src.id && x.open > 0 && !!ctx.device && x.device === ctx.device)
       // (what gives way to anybody, such as a programme being saved from the archive, makes no full provider)
       return {
@@ -122,7 +122,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin, fromHome, maySet, unlockK
     return ctx.json({
       ...base,
       tuners,
-      sessions: [...s.vod.sessions.values()],
+      sessions: [...s.vod.watching.all.values()],
       ffmpeg: [...ffRunning.values()],
       ffmpegRecent: ffFinished.slice(0, 15),
       recordings: s.recorder.activeAll(),
@@ -222,7 +222,7 @@ export function adminRoutes ({ r, app, s, me, isAdmin, fromHome, maySet, unlockK
   )
   r.post(
     '/api/admin/sessions/:id/stop',
-    (ctx) => { s.vod.stopSession(ctx.params.id, me(ctx).name); return ctx.json({ ok: true }) },
+    (ctx) => { s.vod.watching.stopSession(ctx.params.id, me(ctx).name); return ctx.json({ ok: true }) },
     'admin'
   )
 }

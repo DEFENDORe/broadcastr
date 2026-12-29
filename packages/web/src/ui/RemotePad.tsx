@@ -149,14 +149,16 @@ export function Pad ({ d, onList }: { d: RemoteDevice, onList: () => void }) {
           ? <Playing d={d} s={s} />
           : (
             <p className="muted">
-              {s?.hidden
+              {d.busy ? 'Somebody else is watching on it. What you pick here takes its place.'
+                : d.cast ? 'Nothing is playing. Pick something on this device, and it plays there.'
+                : s?.hidden
                 ? `broadcastr is in the background on ${d.name}. Bring it to the front there.`
                 : 'Nothing is playing. Find something with the arrows, or pick it on this device.'}
             </p>
           )}
       </div>
 
-      {s?.typing ? <Typing key={s.typing.label} what={s.typing} /> : (
+      {d.cast ? null : s?.typing ? <Typing key={s.typing.label} what={s.typing} /> : (
         <div className="remote-pad">
           <Key k="back" icon="arrowLeft" label="Back" title="Back, or close what is open" />
           <div className="rk-ring">
@@ -171,7 +173,8 @@ export function Pad ({ d, onList }: { d: RemoteDevice, onList: () => void }) {
       )}
 
       <div className="remote-row">
-        <Key k="search" icon="search" label="Search" title="Search, and type it on this device" />
+        {d.cast ? <span className="rk" aria-hidden="true" />
+          : <Key k="search" icon="search" label="Search" title="Search, and type it on this device" />}
         <div className="rk-volume" role="group" aria-label="Volume">
           <Volume by={-1} />
           <button
@@ -185,7 +188,7 @@ export function Pad ({ d, onList }: { d: RemoteDevice, onList: () => void }) {
           </button>
           <Volume by={1} />
         </div>
-        {on
+        {on && !d.cast
           ? (
             <Key
               k="video"
@@ -197,7 +200,7 @@ export function Pad ({ d, onList }: { d: RemoteDevice, onList: () => void }) {
           : <span className="rk" aria-hidden="true" />}
       </div>
 
-      {(on || mirrored) && (
+      {(on || mirrored) && !d.cast && (
         <div className="remote-step">
           <div className="remote-too">
             <span className="device-name">
@@ -265,6 +268,16 @@ export function Pad ({ d, onList }: { d: RemoteDevice, onList: () => void }) {
           >
             <Icon name={HERE} size={14} />
             Move it here
+          </button>
+        )}
+        {on && d.cast && (
+          <button
+            className="btn ghost small"
+            onClick={() => void tell({ do: 'player', what: 'stop' })}
+            title={`Close what plays on ${d.name}`}
+          >
+            <Icon name="stop" size={14} />
+            Stop
           </button>
         )}
         <button

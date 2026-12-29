@@ -2,6 +2,7 @@
 
 import type { MediaProbe } from '@broadcastr/core/types'
 import type { Ctx } from '../http/router'
+import { isLimitStatus } from '../net/limiter'
 
 export const MIME: Record<string, string> = {
   mp4: 'video/mp4',
@@ -82,6 +83,18 @@ export function serverSaysOf (name: string, err: string): string | undefined {
     : undefined
 }
 
+/** Why a provider wouldn't hand out a film, in words */
+export const FULL = 'Your provider says all its streams are in use. If nothing else is playing, give it two minutes before you ' +
+  'try again: it may not have noticed yet that the last one ended.'
+/** Nobody was there when it was asked for */
+export const SILENCE = "Your provider didn't answer."
+export const STOPPED = 'Your provider stopped sending this film. Try again in a few minutes.'
+export const refusedFile = (status: number) =>
+  isLimitStatus(status) ? FULL
+    : status === 404 || status === 410 ? "Your provider lists this, but doesn't have the file."
+      : status >= 500 ? `Your provider has trouble with this file (it answered ${status}).`
+        : `Your provider refused the file (it answered ${status}).`
+
 /** ffmpeg's last words about a file on this computer that no other way of playing will get either */
 export const hopeless = (err: string) =>
   /No such file|Permission denied|not permitted|Input\/output error|Device not configured|Stale file/i.test(err)
@@ -157,6 +170,8 @@ export function langCode (word: string): string | undefined {
 export const clientName = (ctx: Ctx) => {
   const ua = String(ctx.req.headers['user-agent'] || '')
   if (/Electron/.test(ua)) return 'desktop app'
+  // (a Chromecast, by the name it was given: api/routes/cast.ts)
+  if (ctx.device?.startsWith('cast:')) return ua
   const app = /(TiviMate|IPTVSmarters|Smarters|OTT ?Navigator|Kodi|VLC|mpv|Plex|Jellyfin|Emby|Channels|Infuse|GSE|Perfect ?Player|Televizo|Sparkle|iMPlayer|UHF)/i.exec(ua)
   if (app) return app[1]
   if (/ffmpeg|Lavf/i.test(ua)) return 'ffmpeg'

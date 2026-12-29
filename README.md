@@ -21,6 +21,7 @@ broadcastr comes with no channels, playlists or logins, and doesn't link to any.
 - **Recordings.** One-off recordings, series rules, recordings from one time to another, programmes you missed saved from your provider's catch-up, and warnings when two recordings need more streams than your provider allows.
 - **Your own library.** Movie and TV folders with artwork from TMDB, plus your Plex, Jellyfin and Emby servers.
 - **Away from home.** One switch opens your router's port, gets a certificate and answers over https. From out there every profile needs a password.
+- **Chromecast and AirPlay.** Play on a Chromecast or a TV with Google Cast from any device, an iPhone too, or send the picture with AirPlay from Safari.
 - **Your phone is the remote.** Browse on the phone and play it on the TV, move what you're watching between devices, and type searches on the phone's keyboard.
 - **For the whole household.** Profiles with optional passwords, kids profiles, parental controls, and favourites, history and resume that follow you between devices.
 - **A source for other apps.** An Xtream Codes login for IPTV apps, an HDHomeRun tuner for Plex, Jellyfin and Emby, and M3U and XMLTV links.

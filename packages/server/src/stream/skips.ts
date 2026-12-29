@@ -9,7 +9,7 @@
 import { chapterSkips, tidySkips, type Skip } from '@broadcastr/core/lib/skips'
 import type { App } from '../app'
 import type { MediaServers } from '../library/servers'
-import type { VodItem } from './vod'
+import type { VodItem } from './vodItem'
 import { fileChapters } from './probe'
 
 /** A media server may still be working it out: asked again after this long (ms) */

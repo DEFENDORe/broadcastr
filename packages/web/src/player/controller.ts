@@ -27,7 +27,7 @@ import { StallWatch, type Cure } from './stall'
 import { KeepsUp, tooMuch } from './keepsUp'
 import { isLight, modest } from '../lib/light'
 import { BehindLive } from './behindLive'
-import { hasMse, nativeHlsOnly } from './engines'
+import { canAirplay, hasMse, nativeHlsOnly } from './engines'
 import { convertFirst, rememberConvertFirst } from './convertFirst'
 import { archiveJump, NEARLY_NOW } from './reach'
 import { askAfter, Breaks, ENOUGH, filmFrom, programmeFrom } from './carryOn'
@@ -107,6 +107,8 @@ const withToken = (u: string) => {
   if (!a.searchParams.has('st')) a.searchParams.set('st', appStore.get().streamToken)
   return a.href
 }
+/** The video's own address. Sent to a TV with AirPlay, the TV fetches it, and it isn't signed in: that is in it. */
+const fetchable = (u: string) => (canAirplay() ? withToken(u) : u)
 
 const set = playerStore.set
 const get = playerStore.get
@@ -589,7 +591,7 @@ class PlayerController {
           reason: plan.reason ?? '',
           duration: plan.duration ?? 0,
         })
-        this.video.src = `${plan.url}?lane=${this.lane}`
+        this.video.src = fetchable(`${plan.url}?lane=${this.lane}`)
         this.addSubtitleTracks(plan.subtitles ?? [], 0)
         this.placed = false
         // (if something else was started before this one loaded, the jump is not for it)
@@ -625,7 +627,7 @@ class PlayerController {
         this.streamBase = at
         this.placed = true
         if (item.kind !== 'catchup') set({ position: at })
-        this.video.src = this.streamUrlAt(at)
+        this.video.src = fetchable(this.streamUrlAt(at))
         this.addSubtitleTracks(plan.subtitles ?? [], at)
         if (resumeAt && !opts.at) toast(`Resumed at ${fmtDuration(resumeAt)}`)
         await this.safePlay()
@@ -927,6 +929,14 @@ class PlayerController {
     void this.play(s.item, { quality: q, at, here: true })
   }
 
+  /** The same thing from the same place, asked for again: how this device plays has changed (airplay.tsx) */
+  playAnew () {
+    const s = get()
+    if (!s.item) return
+    const at = s.item.kind === 'live' ? undefined : this.currentSeconds()
+    void this.play(s.item, { quality: s.quality, at, here: true })
+  }
+
   /** The video is where it was meant to start */
   private placed = false
   /** Where that is (seconds); undefined: where the server says it was left */
@@ -1030,7 +1040,7 @@ class PlayerController {
     const native = nativeHlsOnly() && !isTsFallback
     // iPhone: Safari's own HLS player (AirPlay, picture in picture, lock-screen controls), with nothing to load first
     if (native) {
-      this.video.src = url
+      this.video.src = fetchable(url)
       set({ engine: 'native HLS' })
       await this.safePlay()
       return
@@ -1132,7 +1142,7 @@ class PlayerController {
       hls.attachMedia(this.video)
       set({ engine: 'hls.js' })
     } else if (this.video.canPlayType('application/vnd.apple.mpegurl')) {
-      this.video.src = url
+      this.video.src = fetchable(url)
       set({ engine: 'native HLS' })
     } else {
       throw new Error('This browser cannot play this stream format.')
@@ -1415,7 +1425,7 @@ class PlayerController {
       if (token !== this.token || seq !== this.seekSeq) return
       this.streamBase = at
       set({ position: at })
-      this.video.src = this.streamUrlAt(at)
+      this.video.src = fetchable(this.streamUrlAt(at))
       this.addSubtitleTracks(get().subtitles, at)
       if (!still) void this.safePlay()
     })

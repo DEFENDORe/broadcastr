@@ -90,7 +90,7 @@ export class Sharing {
   otherShowing (
     ch: Channel, p: Showing, rows: Programme[], book: Map<string, Booked[]>, here = false
   ): RecordingCheck['later'] {
-    const guide = ch.epgKey ? this.queries.current(ch.epgKey, p.start + MINUTE) : undefined
+    const guide = ch.epgKey ? this.queries.programmes.current(ch.epgKey, p.start + MINUTE) : undefined
     const want = guide && normTitle(guide.title) === normTitle(p.title) ? guide : p
     const soon = Date.now() + 2 * MINUTE
     const free = this.scheduler.rules.among({ title: p.title, newOnly: false }, rows, 300)

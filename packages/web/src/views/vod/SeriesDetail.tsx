@@ -24,7 +24,7 @@ import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { isWeakPoster } from '../../data/art'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
-import { SeenButton, SeenTick, markSeen } from './Seen'
+import { SeenButton, SeenEye, markSeen } from './Seen'
 import { nameOf, useFiles } from './files'
 
 export function SeriesDetail ({ id }: { id: string }) {
@@ -219,9 +219,9 @@ export function SeriesDetail ({ id }: { id: string }) {
           const name = /^(episode|ep\.?)\s*\d+(-\d+)?$|^S\d+E\d+/i.test(ep.title) && named ? named : ep.title
           const toggle = () => void markSeen('episode', [ep.id], !seen(ep))
           return (
-            <div key={ep.id} className="ep-line">
+            <div key={ep.id} className={'ep-line' + (on ? ' playing' : '')}>
             <button
-              className={'episode' + (on ? ' playing' : '')}
+              className="episode"
               data-nav
               onClick={() => play(ep)}
               // (a controller's X, or a remote's OK held down: seen or not, without leaving the line)
@@ -252,31 +252,31 @@ export function SeriesDetail ({ id }: { id: string }) {
                   {fresh.has(`${ep.season}x${ep.episode}`) && <span className="badge">NEW</span>}
                   {name}
                 </div>
-                {(info?.air || info?.vote) && (
+                {(ep.duration || info?.air || info?.vote) && (
                   <div className="muted small">
                     {[
-                      info.air
+                      ep.duration ? `${Math.round(ep.duration / 60)} min` : '',
+                      info?.air
                         ? new Date(info.air + 'T12:00:00').toLocaleDateString([], {
                           year: 'numeric',
                           month: 'short',
                           day: 'numeric',
                         })
                         : '',
-                      info.vote ? '★ ' + info.vote.toFixed(1) : '',
+                      info?.vote ? '★ ' + info.vote.toFixed(1) : '',
                     ].filter(Boolean).join(' · ')}
                   </div>
                 )}
                 {(ep.plot || info?.overview) && <div className="ep-plot">{ep.plot || info?.overview}</div>}
                 {files[ep.id] && <div className="ep-file">{nameOf(files[ep.id])}</div>}
-                {p && (
+                {p && !seen(ep) && (
                   <div className="bar">
                     <div style={{ width: `${Math.min(100, (p.position / p.duration) * 100)}%` }} />
                   </div>
                 )}
               </div>
-              {ep.duration ? <span className="muted">{Math.round(ep.duration / 60)} min</span> : null}
             </button>
-            <SeenTick seen={seen(ep)} name={`Episode ${numberOf(ep)}, ${name}`} onToggle={toggle} />
+            <SeenEye seen={seen(ep)} name={`Episode ${numberOf(ep)}, ${name}`} onToggle={toggle} />
             </div>
           )
         })}

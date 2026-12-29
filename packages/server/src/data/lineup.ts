@@ -1,9 +1,14 @@
 // The server's lineup, as an admin set it up in the IPTV Manager: which channels are hidden, which stream of a
 // channel plays first, the order of the groups and of the channels in one, and which of a provider's groups are
 // left out. One for everybody, and what other apps are given: only Favourites (and their order) are a profile's.
-// The groups an admin made are in myGroups.ts; names, pictures, merges and guides in looks.ts, joins.ts, queries.ts.
+// The groups an admin made are in myGroups.ts; names, pictures, merges and guides in looks.ts, joins.ts, guides.ts.
 
+import type { ItemKind } from '@broadcastr/core/types'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import type { App } from '../app'
+
+/** A group's id, from what is in it: `${sourceId}:${kind}:${name}` */
+export const groupIdOf = (kind: ItemKind, x: { sourceId: string, group: string }) => `${x.sourceId}:${kind}:${x.group}`
 
 export class Lineup {
   constructor (private app: App) {}
@@ -34,6 +39,12 @@ export class Lineup {
   get archive (): ReadonlySet<string> { return this.read().archive }
   /** A provider's groups that are left out, by their ids */
   get hiddenGroups (): ReadonlySet<string> { return this.read().groups }
+
+  /** Without what is in a group that is left out (for lists that span groups, and searches) */
+  shown<T extends { sourceId: string, group: string }> (kind: ItemKind, list: T[]): T[] {
+    const out = this.hiddenGroups
+    return out.size ? list.filter((x) => !out.has(groupIdOf(kind, x))) : list
+  }
 
   channels () {
     return this.db.all<{ channel_id: string, hidden: number | null, first: number | null }>(
@@ -113,4 +124,25 @@ export class Lineup {
     this.db.run('DELETE FROM guide_channels WHERE hidden IS NULL AND first IS NULL AND archive IS NULL')
     this.app.changed(['chanPrefs', 'channels', 'groups', 'movies', 'series'])
   }
+}
+
+/**
+ * How the lists are made was each profile's choice and is the server's now: once, what the first admin had chosen
+ * becomes it (the rest of what was theirs moved with the database: db/schema.ts)
+ */
+export function takeAdminsLists (app: App) {
+  if (app.db.kvGet<boolean>('lineupIsServers')) return
+  const admin = app.db.get<{ prefs: string | null }>(
+    "SELECT prefs FROM users WHERE role = 'admin' ORDER BY created, rowid LIMIT 1"
+  )
+  let had: Partial<Pick<ServerSettings, 'combineVariants' | 'qualityPref' | 'hideNoGuide'>> = {}
+  try { had = admin?.prefs ? JSON.parse(admin.prefs) : {} } catch { /* nothing chosen */ }
+  app.updateSettings({
+    ...(typeof had.combineVariants === 'boolean' ? { combineVariants: had.combineVariants } : {}),
+    ...(had.qualityPref === 'best' || had.qualityPref === 'hd' || had.qualityPref === 'low'
+      ? { qualityPref: had.qualityPref }
+      : {}),
+    ...(typeof had.hideNoGuide === 'boolean' ? { hideNoGuide: had.hideNoGuide } : {}),
+  })
+  app.db.kvSet('lineupIsServers', true)
 }

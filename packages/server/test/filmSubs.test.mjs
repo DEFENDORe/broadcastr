@@ -73,14 +73,14 @@ async function asked (query, handle) {
 
 test('a stretch of a Matroska film: its lines, at the film\'s own times, and how far it goes', { skip }, async () => {
   const it = film('film.mkv')
-  const often = await asked('kept=1&t=300', (ctx) => vod.serveSubs(ctx, it, 1))
+  const often = await asked('kept=1&t=300', (ctx) => vod.subs.serve(ctx, it, 1))
   const starts = [...often.text.matchAll(/(\d\d):(\d\d)\.\d{3} -->/g)].map((x) => Number(x[1]) * 60 + Number(x[2]))
   assert.ok(starts.includes(302), often.text.slice(0, 200))
   assert.ok(often.to > 340 && often.to <= 360, `as far as ${often.to}`)
   assert.ok(starts.includes(Math.floor(often.to / 2) * 2 - 4), 'all that it says it has')
   assert.ok(Math.max(...starts) < 380, `and not the rest of the film (${Math.max(...starts)})`)
   // The end of the film is read to its end
-  const last = await asked('kept=1&t=560', (ctx) => vod.serveSubs(ctx, it, 0))
+  const last = await asked('kept=1&t=560', (ctx) => vod.subs.serve(ctx, it, 0))
   assert.match(last.text, /09:50\.000 --> 09:51\.000\nline 590/)
   assert.equal(last.to, 620)
   assert.deepEqual(m.finished.filter((j) => j.error), [], 'nothing of this is a fault worth a line in the log')
@@ -106,7 +106,7 @@ test('subtitle files in the way they were written before UTF-8', { skip }, async
   writeFileSync(join(dir, 'old.ru.srt'), Buffer.concat([Buffer.from('1\n00:00:01,000 --> 00:00:02,000\n'), hello]))
   writeFileSync(join(dir, 'old.sv.srt'), lines([1], 'Räksmörgås'))
   const it = film('old.mkv', { media: { video: {} } })
-  const said = async (n) => (await asked('', (ctx) => vod.serveSubs(ctx, it, n))).text
+  const said = async (n) => (await asked('', (ctx) => vod.subs.serve(ctx, it, n))).text
   assert.match(await said(0), /Ça a été 1\n[^]*Ça a été 3/)
   assert.match(await said(1), /Привет/)
   assert.match(await said(2), /Räksmörgås/)
@@ -145,7 +145,7 @@ test('Dolby Vision with nothing ordinary underneath is converted by the filter t
   const plan = () => {
     writeFileSync(join(dir, 'dv.mp4'), 'x')
     const it = film('dv.mp4', { ext: 'mp4', media: { container: 'mov,mp4', video, audio: [] } })
-    return vod.plan(it, { video: ['h264', 'hevc', 'hevc-10'], audio: ['aac'], containers: ['mp4'] }, {})
+    return vod.plans.of(it, { video: ['h264', 'hevc', 'hevc-10'], audio: ['aac'], containers: ['mp4'] }, {})
   }
   const args = () => m.videoEncodeArgs(app.settings, undefined, { video }).args.join(' ')
   filters.add('tonemapx')
@@ -199,14 +199,14 @@ test('a film stopped on one device goes on on the other, unless a recording need
     res: { on () {}, destroy () { this.destroyed = true } },
   })
   const plays = { tv: ctx('tv'), phone: ctx('phone') }
-  const on = (d) => vod.session(plays[d], it, 'direct')
-  const mayGoOn = (d) => { try { vod.checkBlocked(plays[d], it); return true } catch { return false } }
-  vod.stopSession(on('tv').id, 'Ann')
+  const on = (d) => vod.watching.session(plays[d], it, 'direct')
+  const mayGoOn = (d) => { try { vod.watching.checkBlocked(plays[d], it); return true } catch { return false } }
+  vod.watching.stopSession(on('tv').id, 'Ann')
   on('phone')
   assert.deepEqual([heard.tv.length, heard.phone.length], [1, 0])
   assert.deepEqual([mayGoOn('tv'), mayGoOn('phone')], [false, true])
   assert.deepEqual([!!plays.tv.res.destroyed, !!plays.phone.res.destroyed], [true, false])
-  vod.endWatched(vod.watched(it.sourceId), 'It was needed.')
+  vod.watching.endWatched(vod.watching.watched(it.sourceId), 'It was needed.')
   assert.ok(heard.tv.length > 1 && heard.phone.length > 0)
   assert.deepEqual([mayGoOn('tv'), mayGoOn('phone')], [false, false])
 })

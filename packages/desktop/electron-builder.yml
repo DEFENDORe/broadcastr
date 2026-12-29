@@ -39,7 +39,7 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
-    NSLocalNetworkUsageDescription: Broadcastr finds Broadcastr servers and lets your other devices watch through this computer.
+    NSLocalNetworkUsageDescription: Broadcastr lets your other devices watch through this computer, and finds TVs and Chromecasts to play on.
 win:
   target: [nsis]
 nsis:

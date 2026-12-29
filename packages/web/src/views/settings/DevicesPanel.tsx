@@ -167,6 +167,7 @@ export function DevicesPanel () {
           </div>
         )}
         {isAdmin && <AllowRemote />}
+        {isAdmin && <CastRow />}
         <details className="help-details">
           <summary>A phone or tablet can't connect?</summary>
           <ol>
@@ -359,6 +360,25 @@ function AllowRemote () {
         onChange={async (v) => {
           if (!await save({ allowRemote: v })) return
           toast(v ? 'Devices at home can now connect.' : 'Devices at home can no longer connect, only this computer.')
+        }}
+      />
+    </Row>
+  )
+}
+
+function CastRow () {
+  const { s, save } = useServerSettings()
+  if (!s) return null
+  return (
+    <Row
+      label="Chromecasts and TVs with Google Cast"
+      hint="Finds them on your home network, so that everybody at home can play on them from any device: they are in the list behind the remote button. Other devices have to be let in, above, as the TV fetches the video from this server."
+    >
+      <Toggle
+        label="Chromecasts and TVs with Google Cast"
+        checked={s.cast}
+        onChange={async (v) => {
+          if (await save({ cast: v })) toast(v ? 'Looking for TVs. It takes a few seconds.' : 'TVs are no longer looked for.')
         }}
       />
     </Row>

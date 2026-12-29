@@ -10,7 +10,7 @@ import type { App } from '../app'
 import type { Slot } from '../net/limiter'
 import { overOneConnection } from './oneConnection'
 import { probe } from './probe'
-import type { VodItem } from './vod'
+import type { VodItem } from './vodItem'
 
 /** A file that couldn't be read is left alone this long (Play still tries it) */
 const AFTER_FAILURE = 10 * MINUTE

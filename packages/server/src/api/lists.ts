@@ -98,7 +98,7 @@ export class Lists {
    * server keeps it: an app can only book what it knows of
    */
   async xmltv (ctx: Ctx, channels: Channel[], chId: (c: Channel) => string, number = (c: Channel) => c.num) {
-    const withGuide = this.s.queries.withGuide(channels)
+    const withGuide = this.s.queries.guides.withGuide(channels)
     const now = Date.now()
     const until = now + this.app.settings.guideDays * 86400_000
     const answer = longAnswer(ctx, 'application/xml; charset=utf-8')
@@ -115,7 +115,7 @@ export class Lists {
     for (let i = 0; i < withGuide.length && !answer.gone; i += CHANNELS) {
       const batch = withGuide.slice(i, i + CHANNELS)
       const keys = [...new Set(batch.map((c) => c.epgKey).filter(Boolean) as string[])]
-      const progs = keys.length ? this.s.queries.programmes(keys, now - 6 * 3600_000, until) : {}
+      const progs = keys.length ? this.s.queries.programmes.programmes(keys, now - 6 * 3600_000, until) : {}
       let chunk = ''
       for (const c of batch) {
         const list: Programme[] = c.epgKey ? progs[c.epgKey] ?? [] : []

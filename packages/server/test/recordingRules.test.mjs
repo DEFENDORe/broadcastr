@@ -117,16 +117,19 @@ function rig (dir = join(root, 'r' + ++count)) {
   const of = (key) => guide.list.filter((p) => p.epgKey === key)
   const queries = {
     channel: (id) => channels[id],
-    withArchive: (c) => c,
-    current: (key, at) => of(key).find((p) => p.start <= at && p.stop > at),
-    between: of,
+    versions: { withArchive: (c) => c },
     channelsByEpgKeyCached: () => new Map(Object.values(channels).map((c) => [c.epgKey, [c]])),
-    // (looked for in a thread of its own: the answer comes later)
-    guidesFirst: async () => {},
-    async programmesCalled (asked) {
-      await sleep(5)
-      return asked.map(({ title, key }) => guide.list.filter((p) =>
-        p.stop > Date.now() && p.title.toLowerCase() === title.toLowerCase() && (key === undefined || p.epgKey === key)))
+    guides: { guidesFirst: async () => {} },
+    programmes: {
+      current: (key, at) => of(key).find((p) => p.start <= at && p.stop > at),
+      between: of,
+      // (looked for in a thread of its own: the answer comes later)
+      async called (asked) {
+        await sleep(5)
+        return asked.map(({ title, key }) => guide.list.filter((p) =>
+          p.stop > Date.now() && p.title.toLowerCase() === title.toLowerCase()
+            && (key === undefined || p.epgKey === key)))
+      },
     },
   }
   const recorder = new Recorder(app, tuners)

@@ -62,7 +62,7 @@ export function recordingRoutes ({ r, s, me, theirOwn, checkParental }: Api) {
     if (!ch) throw new HttpError(404, 'No such channel')
     checkParental(ctx, 'live', ch.id)
     const now = Date.now()
-    const cur = ch.epgKey ? s.queries.current(ch.epgKey, now) : undefined
+    const cur = ch.epgKey ? s.queries.programmes.current(ch.epgKey, now) : undefined
     // From what is on the screen, if that is behind
     const from = typeof b.from === 'number' && b.from > 0 && b.from <= now ? b.from : undefined
     if (cur && !minutes) {

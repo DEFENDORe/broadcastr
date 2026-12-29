@@ -1,4 +1,4 @@
-// Which guide a channel gets (src/data/queries.ts, core/src/lib/epgMatch.ts, freeGuides.ts) and the
+// Which guide a channel gets (src/data/guides.ts, core/src/lib/epgMatch.ts, freeGuides.ts) and the
 // guide event channels make from their own names (core/src/lib/eventName.ts).
 //   npm test   (npm run build first)
 

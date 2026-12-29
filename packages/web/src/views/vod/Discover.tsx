@@ -1,6 +1,6 @@
 // Movies and Series as a media centre: rows to wander along, not a list to look through. A row for what was left
 // unfinished, what is watched this week, what is new, what is watched most on each streaming service, your own
-// folders, and each genre, of the titles there are here (the server makes them: Queries.discover), under a picture
+// folders, and each genre, of the titles there are here (the server makes them: data/discover.ts), under a picture
 // of one of them. Each row is the beginning of a group: its heading, and the tile at its end, open the whole of it
 // as the list it is; the genres are a line of their own to pick from as well.
 //

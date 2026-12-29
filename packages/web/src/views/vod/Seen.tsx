@@ -1,4 +1,4 @@
-// Seen or not, said by hand: the tick at the end of an episode's line, and the button of a film or of a season.
+// Seen or not, said by hand: the eye at the end of an episode's line, and the button of a film or of a season.
 // For what was watched somewhere else, and for what only looks watched because somebody skipped to its end.
 
 import type { Progress } from '@broadcastr/core/types'
@@ -12,19 +12,19 @@ export async function markSeen (kind: Progress['kind'], ids: string[], seen: boo
   try { await backend.markWatched(kind, ids, seen) } catch (e) { toast(errMsg(e), 'error') }
 }
 
-/** The round tick at the end of an episode's line: a press says the other */
-export function SeenTick ({ seen, name, onToggle }: { seen: boolean, name: string, onToggle: () => void }) {
+/** The eye at the end of an episode's line, or of a recording's: lit once it was seen. A press says the other. */
+export function SeenEye ({ seen, name, onToggle }: { seen: boolean, name: string, onToggle: () => void }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={seen}
-      className="ep-tick"
+      className={'seen-eye' + (seen ? ' on' : '')}
       aria-label={`${name}: ${seen ? 'watched' : 'not watched'}`}
       title={seen ? 'Watched. Press to mark it as not watched.' : 'Mark as watched'}
       onClick={onToggle}
     >
-      <span className={'vers-check' + (seen ? ' on' : '')} aria-hidden><Icon name="check" size={14} /></span>
+      <Icon name="eye" size={22} />
     </button>
   )
 }
@@ -40,7 +40,7 @@ export function SeenButton ({ seen, what, onToggle }: { seen: boolean, what?: st
         ? 'Marked as watched. Press to mark it as not watched: where you stopped is forgotten too.'
         : 'Say that you have seen it, here or somewhere else'}
     >
-      <Icon name="check" size={16} />
+      <Icon name="eye" size={17} />
       {seen ? (what ? `Watched ${what}` : 'Watched') : `Mark ${what ? what + ' ' : ''}as watched`}
     </button>
   )

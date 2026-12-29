@@ -8,7 +8,8 @@ import { inOrder, isFinished } from '@broadcastr/core/lib/episodes'
 import { isRecordingSeen } from '@broadcastr/core/lib/recordings'
 import type { App } from '../app'
 import { fitFor } from './parental'
-import type { Queries, Viewer } from './queries'
+import type { Queries } from './queries'
+import type { Viewer } from './viewer'
 
 export class UserData {
   constructor (private app: App, private queries: Queries) {}

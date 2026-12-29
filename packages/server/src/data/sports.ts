@@ -20,7 +20,8 @@ import { HOUR } from '@broadcastr/core/lib/util'
 import { setImmediate as soon } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import type { App } from '../app'
-import type { Queries, Viewer } from './queries'
+import type { Queries } from './queries'
+import type { Viewer } from './viewer'
 import { getJson } from '../net/fetch'
 import { PROGRAMME_COLS, toProgramme } from '../db/rows'
 
@@ -119,7 +120,7 @@ export class Sports {
   }
 
   private async candidates (viewer: Viewer) {
-    await this.queries.guidesFirst()
+    await this.queries.guides.guidesFirst()
     const byEpgKey = this.queries.channelsByEpgKeyCached(viewer)
     const channels: Channel[] = []
     for (const list of byEpgKey.values()) for (const c of list) if (sportyChannel(c)) channels.push(c)

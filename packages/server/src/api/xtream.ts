@@ -4,7 +4,8 @@
 import { isCategoryKey, MY_GROUP } from '@broadcastr/core/prefs'
 import type { Channel, ItemKind, Movie, Series, User } from '@broadcastr/core/types'
 import type { App } from '../app'
-import type { Viewer } from '../data/queries'
+import type { Viewer } from '../data/viewer'
+import { channelsByIds } from '../db/rows'
 import type { Art } from '@broadcastr/core/lib/artInfo'
 import { HttpError, type Ctx } from '../http/router'
 import { loadXtreamEpisodes } from '../import/xtream'
@@ -375,10 +376,10 @@ export class XtreamApi {
     const id = this.out.idOf(Number(ctx.query.get('stream_id')))
     // (what may not be played isn't told about either)
     try { if (id) this.out.allowed(viewer, 'live', id) } catch { return ctx.json({ epg_listings: [] }) }
-    const ch = id ? this.s.queries.withGuide(this.s.queries.channelsByIds([id]))[0] : undefined
+    const ch = id ? this.s.queries.guides.withGuide(channelsByIds(this.app.db, [id]))[0] : undefined
     if (!ch?.epgKey) return ctx.json({ epg_listings: [] })
     const now = Date.now()
-    const list = this.s.queries.programmes(
+    const list = this.s.queries.programmes.programmes(
       [ch.epgKey],
       short ? now - 3600_000 : now - 86400_000,
       now + (short ? 12 : this.app.settings.guideDays * 24) * 3600_000

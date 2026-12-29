@@ -7,6 +7,7 @@
 import { positionNow, type RemoteCommand, type RemoteDevice, type RemoteItem } from '@broadcastr/core/remote'
 import { api, enc, get } from '../backend/http'
 import { createStore, useStore } from '../lib/store'
+import { withUnlock } from '../ui/PinPrompt'
 import { errMsg } from '@broadcastr/core/lib/util'
 import { player } from '../player/controller'
 import { itemTitle, playerStore, watching, type PlayItem } from '../player/state'
@@ -97,17 +98,21 @@ export function tell (command: RemoteCommand, id = remotesStore.get().driving): 
   if (!id) return Promise.resolve(false)
   used = Date.now()
   const sent = before.then(async () => {
-    // (AbortSignal.timeout is too new for some TV boxes)
-    const late = new AbortController()
-    const timer = setTimeout(() => late.abort(), 6000)
+    const send = async () => {
+      // (AbortSignal.timeout is too new for some TV boxes)
+      const late = new AbortController()
+      const timer = setTimeout(() => late.abort(), 6000)
+      try {
+        await api(`/api/remotes/${enc(id)}`, { method: 'POST', json: command, signal: late.signal })
+      } finally { clearTimeout(timer) }
+    }
     try {
-      await api(`/api/remotes/${enc(id)}`, { method: 'POST', json: command, signal: late.signal })
+      // (a Chromecast has nothing to type a PIN on: it is asked for here)
+      await withUnlock(send)
       return true
     } catch (e) {
       toast((e as Error).name === 'AbortError' ? "The server isn't answering." : errMsg(e), 'error')
       return false
-    } finally {
-      clearTimeout(timer)
     }
   })
   before = sent

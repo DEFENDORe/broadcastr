@@ -155,7 +155,7 @@ export class Scheduler {
     byTime?: boolean
   }): Schedule {
     const follows = kind === 'record' && !p.byTime
-    const guide = follows && ch.epgKey ? this.queries.current(ch.epgKey, p.start + MINUTE) : undefined
+    const guide = follows && ch.epgKey ? this.queries.programmes.current(ch.epgKey, p.start + MINUTE) : undefined
     const rule = follows ? this.rules.takeBack(id, p.title, [guide?.ep, guide?.sub, p.sub]) : undefined
     return {
       id,
@@ -250,7 +250,7 @@ export class Scheduler {
     const ch = this.queries.channel(s.channelId)
     const rec = ch && this.recorder.activeFor(ch.id).find((r) => r.scheduleId === s.id)
     if (!ch?.epgKey || !rec) return
-    const guide = this.queries.between(ch.epgKey, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN)
+    const guide = this.queries.programmes.between(ch.epgKey, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN)
     const title = normTitle(s.title)
     // (still where it was, though it may be over: not the next one of the same name, then)
     const there = guide.find((p) => p.start === s.start && normTitle(p.title) === title)
@@ -280,7 +280,8 @@ export class Scheduler {
         if (s.status === 'active') { this.followOn(s, now); continue }
         const key = this.queries.channel(s.channelId)?.epgKey
         if (!key) continue
-        const found = findAgain(s, this.queries.between(key, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN), now)
+        const near = this.queries.programmes.between(key, s.start - LOOK_WITHIN, s.start + LOOK_WITHIN)
+        const found = findAgain(s, near, now)
         // (not on any more: a rule looks for another showing; what somebody set by hand is left as it is)
         if (found === 'gone' && s.ruleId) this.cancel(s.id)
         if (!found || found === 'gone') continue
@@ -381,7 +382,7 @@ export class Scheduler {
     const attempt = {}
     this.attempts.set(s.id, attempt)
     const pad = this.pads(s)
-    const p = ch.epgKey && !s.byTime ? this.queries.current(ch.epgKey, s.start + 60_000) : undefined
+    const p = ch.epgKey && !s.byTime ? this.queries.programmes.current(ch.epgKey, s.start + 60_000) : undefined
     const rec = await this.recorder.start(ch, {
       title: s.title,
       sub: s.sub ?? p?.sub ?? p?.ep,

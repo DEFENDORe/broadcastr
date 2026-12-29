@@ -59,14 +59,14 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer, maySet, mayRea
   r.get('/api/manage/groups', async (ctx) => {
     const asked = ctx.query.get('kind')
     const kind = asked === 'movie' || asked === 'series' ? asked : 'live'
-    await s.queries.countFirst(viewer(ctx), kind)
+    await s.queries.counts.first(viewer(ctx), kind)
     return ctx.json(s.queries.groupsFor(viewer(ctx), kind, true, true))
   }, 'admin')
   // Settings → Channels: every channel, with what was chosen for it by hand, and choosing it there
   r.get('/api/manage/channels', async (ctx) => {
     const show = ctx.query.get('show')
     const limit = Math.min(500, Math.max(1, Number(ctx.query.get('limit')) || 100))
-    return ctx.json(await s.queries.manage(
+    return ctx.json(await s.queries.managed.find(
       viewer(ctx),
       (ctx.query.get('q') ?? '').slice(0, 100),
       FILTERS.find((f) => f === show) ?? 'all',
@@ -75,7 +75,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer, maySet, mayRea
   }, 'admin')
   // One of them, by any of its versions: what it is a row of changes as versions are chosen and channels joined
   r.get('/api/manage/channel', async (ctx) => {
-    const row = await s.queries.managedOf(viewer(ctx), ctx.query.get('id') ?? '')
+    const row = await s.queries.managed.of(viewer(ctx), ctx.query.get('id') ?? '')
     if (!row) throw new HttpError(404, 'That channel is no longer there.')
     return ctx.json(row)
   }, 'admin')
@@ -105,7 +105,7 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer, maySet, mayRea
   }, 'admin')
   // Pictures it could have: those of channels called the same, anywhere
   r.get('/api/manage/pictures', async (ctx) => {
-    const row = await s.queries.managedOf(viewer(ctx), ctx.query.get('id') ?? '')
+    const row = await s.queries.managed.of(viewer(ctx), ctx.query.get('id') ?? '')
     if (!row) throw new HttpError(404, 'That channel is no longer there.')
     const names = [row.name, row.given, ...(row.versions?.map((v) => v.name) ?? [])]
     return ctx.json(s.looks.pictures(names.filter((n): n is string => !!n), row.logo))
@@ -131,10 +131,10 @@ export function userDataRoutes ({ r, app, s, me, isAdmin, viewer, maySet, mayRea
     if (what === 'look') {
       s.looks.clear()
     } else if (what === 'guide') {
-      const ids = [...s.queries.pins().keys()]
+      const ids = [...s.queries.guides.pins().keys()]
       // (and every channel whose guide was moved in time is on time again)
       s.shifts.clear()
-      s.queries.clearPins()
+      s.queries.guides.clearPins()
       await s.scheduler.rules.guideChanged(ids)
     } else if (what === 'joined') {
       s.joins.clear()

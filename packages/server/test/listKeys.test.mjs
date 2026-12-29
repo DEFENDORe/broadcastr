@@ -161,7 +161,7 @@ test('all channels follow the order of the groups at once', async () => {
 })
 
 test('what is on TV is found for each as their lists are, and only the last search counts', async () => {
-  const on = async (v, said) => [...new Set((await q.searchProgrammes(v, said)).flatMap((h) => h.channels)
+  const on = async (v, said) => [...new Set((await q.programmes.search(v, said)).flatMap((h) => h.channels)
     .map((c) => c.name))].sort().join(', ')
   const grown = 'Late One, Late Two, News One HD, News One SD, News Two'
   for (const said of ['hockey', 'café', 'ニュース', 'the end']) {
@@ -170,24 +170,24 @@ test('what is on TV is found for each as their lists are, and only the last sear
     assert.equal(await on(all[2], said), 'News One HD, News One SD, News Two', said)
     assert.equal(await on(everything, said), grown, said)
   }
-  assert.deepEqual(await q.searchProgrammes(everything, 'nothing like it'), [])
+  assert.deepEqual(await q.programmes.search(everything, 'nothing like it'), [])
   for (const v of [all[1], all[2]]) {
     const channels = [...q.channelsByEpgKeyCached(v).values()].flat().concat(q.sportyWithoutGuide(v))
     assert.ok(channels.length && channels.every((c) => c.group !== 'XXX Adult'))
   }
   assert.ok([...q.channelsByEpgKeyCached(everything).values()].flat().some((c) => c.group === 'XXX Adult'))
   // Typing on: the ones before are given up, somebody else's isn't
-  const typed = ['hoc', 'hock', 'hockey'].map((said) => q.searchProgrammes(everything, said, 50, 'tv'))
-  const other = q.searchProgrammes(everything, 'hockey', 50, 'phone')
+  const typed = ['hoc', 'hock', 'hockey'].map((said) => q.programmes.search(everything, said, 50, 'tv'))
+  const other = q.programmes.search(everything, 'hockey', 50, 'phone')
   const went = await Promise.allSettled([...typed, other])
   assert.deepEqual(went.map((r) => r.status), ['rejected', 'rejected', 'fulfilled', 'fulfilled'])
   assert.deepEqual(went.slice(0, 2).map((r) => r.reason.status), [409, 409])
   // The page is gone
   const gone = new AbortController()
-  const left = q.searchProgrammes(everything, 'hockey', 50, 'tv', gone.signal)
+  const left = q.programmes.search(everything, 'hockey', 50, 'tv', gone.signal)
   gone.abort()
   await assert.rejects(left)
-  assert.ok((await q.searchProgrammes(everything, 'hockey', 50, 'tv')).length)
+  assert.ok((await q.programmes.search(everything, 'hockey', 50, 'tv')).length)
 })
 
 test('why a guide could not be read is told to admins only', async () => {

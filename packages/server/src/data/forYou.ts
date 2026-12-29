@@ -8,7 +8,8 @@ import { cleanTitle, normTitle } from '@broadcastr/core/lib/tmdb'
 import type { Movie, Series } from '@broadcastr/core/types'
 import type { App } from '../app'
 import type { Meta } from './meta'
-import type { Queries, Viewer } from './queries'
+import type { Queries } from './queries'
+import type { Viewer } from './viewer'
 
 type Kind = 'movie' | 'series'
 export interface ForYouRow { key: string, name: string, kind: Kind, items: (Movie | Series)[] }

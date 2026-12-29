@@ -10,6 +10,7 @@
 import { readCommand, readState, type RemoteDevice, type RemoteState } from '@broadcastr/core/remote'
 import { overtaken, readBeat, type Beat } from '@broadcastr/core/together'
 import type { App } from '../app'
+import type { Casts } from '../cast/casts'
 import type { EventClient } from '../http/events'
 import { HttpError } from '../http/router'
 import type { Devices } from './devices'
@@ -31,7 +32,8 @@ export class Remotes {
 
   private sweep = setInterval(() => this.forgetSilent(), 15_000)
 
-  constructor (private app: App, private devices: Devices) {
+  constructor (private app: App, private devices: Devices, private casts?: Casts) {
+    if (casts) casts.changed = () => this.renamed()
     this.sweep.unref?.()
     app.events.onClients = (c, open) => {
       // (one that leads may have missed the last word on that while its connection was broken)
@@ -236,15 +238,19 @@ export class Remotes {
     return this.there(userId).filter((c) => c.device === device).sort((a, b) => worth(b) - worth(a) || b.id - a.id)[0]
   }
 
-  /** Which of somebody's devices can be driven, other than the one that asks. Screens to watch on come first. */
-  list (userId: string, asking: string | undefined): RemoteDevice[] {
+  /**
+   * Which of somebody's devices can be driven, other than the one that asks. Screens to watch on come first. The home's
+   * TVs with Google Cast are everybody's, but only for whoever is at home (`outside`: who asks isn't).
+   */
+  list (userId: string, asking: string | undefined, outside = false): RemoteDevice[] {
     const ids = [...new Set(this.there(userId).map((c) => c.device))].filter((id) => id !== asking)
     const order = ['tv', 'console', 'desktop', 'tablet', 'phone', 'app']
-    return ids.flatMap((id) => {
+    const own = ids.flatMap((id) => {
       const known = this.devices.brief(id)
       const said = this.states.get(this.pageOf(userId, id)!.id)
       return known ? [{ id, ...known, state: said?.state ?? null, age: said ? Date.now() - said.at : 0 }] : []
     }).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name))
+    return outside ? own : [...own, ...this.casts?.list(userId) ?? []]
   }
 
   /** A page says what it is doing. `client`: the number it was given with its event connection */
@@ -283,11 +289,11 @@ export class Remotes {
       this.waiting.delete(userId)
       const pages = this.pages(userId)
       // (one device is the usual thing: nobody to tell)
-      const several = new Set(pages.map((c) => c.device)).size > 1
+      const several = new Set(pages.map((c) => c.device)).size > 1 || !!this.casts?.list(userId).length
       if (!several && !this.told.has(userId)) return
       if (several) this.told.add(userId)
       else this.told.delete(userId)
-      for (const c of pages) this.app.events.to(c, { type: 'remotes', devices: this.list(userId, c.device) })
+      for (const c of pages) this.app.events.to(c, { type: 'remotes', devices: this.list(userId, c.device, c.outside) })
     }, TOGETHER))
   }
 

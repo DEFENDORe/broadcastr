@@ -306,7 +306,10 @@ export class HlsSessions {
    * playlist above it (VIDEO-RANGE=PQ), but an iPhone given that never even fetched the stream, and
    * without VIDEO-RANGE it stopped at the first segment; handed this one, it plays HDR at once.
    */
-  async servePlaylist (ctx: Ctx, s: HlsSession, token: string) {
+  async servePlaylist (
+    ctx: Ctx, s: HlsSession, token: string,
+    link = (id: string, file: string) => `/api/hls/${id}/${file}?st=${encodeURIComponent(token)}`
+  ) {
     s.lastSeen = passed()
     const file = join(s.dir, 'index.m3u8')
     let deadline = passed() + 30_000
@@ -346,7 +349,6 @@ export class HlsSessions {
     // ffmpeg gave up in the middle of it. Told that this is the end, the player plays what there is and then asks
     // for the rest; without that it would wait for more for ever.
     if (s.error && !s.live && !/#EXT-X-ENDLIST/.test(text)) text = text.trimEnd() + '\n#EXT-X-ENDLIST\n'
-    const q = `?st=${encodeURIComponent(token)}`
     let lines = text.split('\n')
     // A file: from the beginning. A playlist that is still growing is otherwise played from near
     // its newest segment, and ffmpeg copying a picture is minutes ahead within seconds
@@ -375,9 +377,9 @@ export class HlsSessions {
       })
     }
     const out = lines.map((line) => {
-      if (line && !line.startsWith('#')) return `/api/hls/${s.id}/${line.trim()}${q}`
+      if (line && !line.startsWith('#')) return link(s.id, line.trim())
       // fMP4 init segment
-      return line.replace(/URI="([^"]+)"/, (_m, f: string) => `URI="/api/hls/${s.id}/${f}${q}"`)
+      return line.replace(/URI="([^"]+)"/, (_m, f: string) => `URI="${link(s.id, f)}"`)
     }).join('\n')
     ctx.res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' })
     ctx.res.end(out)
@@ -448,6 +450,8 @@ export function hlsOutput (dir: string, opts: {
   /** The picture is converted, not copied; and how many of them there are in a second, if known */
   converted?: boolean
   fps?: number
+  /** Cut on keyframes only, also a copied film: for a player that takes long segments, but none that begin elsewhere */
+  whole?: boolean
 }): string[] {
   const fmp4 = !!opts.hevc // Apple plays HEVC from fMP4 segments, not from MPEG-TS
   // A copied HEVC picture may carry Dolby Vision (profile 8: HDR10 with extra data). Apple's players
@@ -460,7 +464,7 @@ export function hlsOutput (dir: string, opts: {
   // 2 s at once). So a copied film is cut every 2 s, between keyframes where need be; such a
   // segment needs the one before it, and the playlist no longer says each stands alone.
   // A converted film gets a keyframe as often as that instead.
-  const short = !opts.converted && !opts.live
+  const short = !opts.converted && !opts.live && !opts.whole
   return [
     ...strip,
     ...(opts.converted && !opts.live ? ['-g', String(Math.round(2 * (opts.fps || 24)))] : []),

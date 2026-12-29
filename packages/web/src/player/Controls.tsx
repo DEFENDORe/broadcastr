@@ -26,6 +26,7 @@ import { rewoundTo, Behind, PlayClock } from './position'
 import { useFullscreen, toggleFull } from './fullscreen'
 import { Timeline } from './Timeline'
 import { isPhone, FillButton } from './fill'
+import { AirplayButton } from './airplay'
 import { PipButton } from './pip'
 import { PlayerPanel } from './PlayerPanel'
 import { Working } from './Working'
@@ -263,6 +264,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
           </div>
         )}
         <div className="pc-top-actions">
+          {!held && !couch && <AirplayButton className="pbtn" />}
           {!held && !couch && <RemoteButton className="pbtn" />}
           {variant === 'full' && !held && !couch && (
             <button

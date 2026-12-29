@@ -127,7 +127,7 @@ export class SeriesRules {
   allowed: (ch: Channel, userId?: string) => boolean = () => true
 
   /** What the guide has to come under this title, on any channel */
-  async showings (title: string): Promise<Programme[]> { return (await this.queries.programmesCalled([{ title }]))[0] }
+  async showings (title: string): Promise<Programme[]> { return (await this.queries.programmes.called([{ title }]))[0] }
 
   /** The guide a rule for one channel looks in ('': that channel has none); undefined: in all of them */
   private guideOf (rule: Pick<SeriesRule, 'channelId'>) {
@@ -136,7 +136,7 @@ export class SeriesRules {
 
   /** Upcoming airings for a rule (shown in the rule editor) */
   async upcoming (rule: Wanted, limit = 30) {
-    const [rows] = await this.queries.programmesCalled([{ title: rule.title, key: this.guideOf(rule) }])
+    const [rows] = await this.queries.programmes.called([{ title: rule.title, key: this.guideOf(rule) }])
     return this.among(rule, rows, limit)
   }
 
@@ -233,8 +233,8 @@ export class SeriesRules {
     const asked = this.list().filter((r) => r.enabled)
     if (!asked.length) return
     // (looked for in a thread of its own: in a big guide this held up every stream for a second and more)
-    const found = await this.queries.programmesCalled(asked.map((r) => ({ title: r.title, key: this.guideOf(r) })))
-    await this.queries.guidesFirst()
+    const found = await this.queries.programmes.called(asked.map((r) => ({ title: r.title, key: this.guideOf(r) })))
+    await this.queries.guides.guidesFirst()
     if (this.closed) return
     // (one that was changed, turned off or taken away meanwhile: whoever did that has it looked up again)
     const still = (was: SeriesRule) => {
@@ -327,7 +327,7 @@ export class SeriesRules {
     for (const s of this.scheduler.list()) {
       if (!s.ruleId || s.status !== 'pending' || s.archive || !ids.has(s.channelId)) continue
       const key = this.queries.channel(s.channelId)?.epgKey
-      const p = key ? this.queries.current(key, s.start) : undefined
+      const p = key ? this.queries.programmes.current(key, s.start) : undefined
       if (p?.start !== s.start || normTitle(p.title) !== normTitle(s.title)) this.scheduler.cancel(s.id)
     }
     return this.apply()

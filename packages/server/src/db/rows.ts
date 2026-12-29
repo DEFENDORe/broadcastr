@@ -3,7 +3,7 @@
 import type { Channel, Movie, Series, Episode, Group, Programme } from '@broadcastr/core/types'
 import { versionKey } from '@broadcastr/core/lib/variants'
 import { tidyName } from '@broadcastr/core/lib/tidyName'
-import { j, pj, type Row } from './sqlite'
+import { j, pj, type Db, type Row } from './sqlite'
 
 /** What an admin calls a channel and the picture it has (data/looks.ts keeps them, and hands them over here) */
 export interface Look { name?: string, logo?: string }
@@ -227,3 +227,10 @@ export function toProgramme (r: Row): Programme {
   return p
 }
 
+/** These channels, in this order, without those that are gone */
+export function channelsByIds (db: Db, ids: string[]): Channel[] {
+  const out: Channel[] = []
+  const st = db.stmt(`SELECT ${CHANNEL_COLS} FROM channels WHERE id = ?`)
+  for (const id of ids) { const r = st.get(id); if (r) out.push(toChannel(r as Record<string, unknown>)) }
+  return out
+}

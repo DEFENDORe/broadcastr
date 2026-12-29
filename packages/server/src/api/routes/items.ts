@@ -2,7 +2,7 @@
 
 import type { Channel, Recording } from '@broadcastr/core/types'
 import { HttpError, type Ctx } from '../../http/router'
-import type { VodItem } from '../../stream/vod'
+import type { VodItem } from '../../stream/vodItem'
 import type { Api, Services } from './context'
 
 /** A recording, and a programme from a provider's archive, as what they are to the converter: files */

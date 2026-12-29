@@ -25,24 +25,9 @@ const WRITE = 30_000
 const ONLINE = 90_000
 
 /** What a device says about itself, and what is remembered of it (the `data` column) */
-interface About {
-  kind: DeviceKind
-  /** "Xbox app", "Chrome", "VLC" */
-  app: string
-  /** "Mac", "Windows", "iPhone"… */
-  os?: string
-  version?: string
-  /** "Xbox Series S" */
-  model?: string
-  screen?: string
-  /** What it can show and play beyond what every browser can: "HEVC", "Dolby" */
-  can?: string[]
-  ip?: string
-  /** It last asked from outside the home, and when it last did */
-  outside?: boolean
-  outsideAt?: number
-  /** …though its address was one of the home's (http/whoAsks.ts) */
-  homeIp?: boolean
+interface About extends Pick<
+  Device, 'kind' | 'app' | 'os' | 'version' | 'model' | 'screen' | 'can' | 'ip' | 'outside' | 'outsideAt' | 'homeIp'
+> {
   /** Its browser and that one's version: an Android TV app's is as old as the TV's system */
   browser?: string
   cores?: number

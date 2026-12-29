@@ -2,7 +2,7 @@
 // which formats the chip in this computer gets right. Each is tried out before it is relied on.
 
 import type { MediaProbe } from '@broadcastr/core/types'
-import type { ServerSettings } from '../config'
+import type { ServerSettings } from '@broadcastr/core/serverSettings'
 import { ff } from './ffmpeg'
 import { HW_ENCODER, hwPossible, tryFfmpeg, type HwKind } from './hardware'
 import { normVideo } from './vodInfo'
