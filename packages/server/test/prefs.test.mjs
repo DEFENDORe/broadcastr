@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), 'broadcastr-prefs-'))
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
 const entry = join(dir, 'all.ts')
 writeFileSync(entry, [
-  ['UserData', 'data/userdata'], ['Catalog', 'data/catalog'], ['Meta', 'data/meta'], ['XtreamApi', 'api/xtream'],
+  ['UserData', 'data/userdata'], ['Catalog', 'data/catalog'], ['TitlesHere', 'data/titlesHere'], ['XtreamApi', 'api/xtream'],
 ].map(([name, file]) => `export { ${name} } from ${JSON.stringify(join(src, file))}`).join('\n')
   + "\nexport { DEFAULT_PREFS, PREF_KEYS, listChange } from '@broadcastr/core/prefs'")
 const out = join(dir, 'all.mjs')
@@ -22,7 +22,7 @@ buildSync({
   absWorkingDir: src, nodePaths: [join(src, '../../../node_modules')], define: { __TMDB_KEY__: '""' },
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 })
-const { UserData, Catalog, Meta, XtreamApi, DEFAULT_PREFS, PREF_KEYS, listChange } = await import(pathToFileURL(out).href)
+const { UserData, Catalog, TitlesHere, XtreamApi, DEFAULT_PREFS, PREF_KEYS, listChange } = await import(pathToFileURL(out).href)
 
 /** One profile, with this stored */
 function profile (stored) {
@@ -113,10 +113,10 @@ test('a kids profile is offered no title as "in your library" that its lists lea
   ])
   const it = {
     titles: () => titles,
-    queries: { movie: (id) => ({ id }), kidsOk: (viewer, x) => !viewer.kids || x.id === 'fine' },
+    meta: { queries: { movie: (id) => ({ id }), kidsOk: (viewer, x) => !viewer.kids || x.id === 'fine' } },
   }
   const recs = [{ tmdbId: 1, kind: 'movie', title: 'One' }, { tmdbId: 2, kind: 'movie', title: 'Two' }]
-  const ask = (viewer) => Meta.prototype.inLibrary.call(it, recs, new Set(), viewer)
+  const ask = (viewer) => TitlesHere.prototype.inLibrary.call(it, recs, new Set(), viewer)
   assert.deepEqual(ask({ kids: true }), { 2: 'fine' })
   assert.deepEqual(ask({ kids: false }), { 1: 'adult', 2: 'adult' })
 })

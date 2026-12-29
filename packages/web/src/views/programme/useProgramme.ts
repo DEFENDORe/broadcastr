@@ -95,7 +95,7 @@ export function useProgramme ({ ch, block, lineup, onDone }: {
         const r = await post<{ until: number }>('/api/recordings/start', { channelId: ch.id, fromProgrammeStart: true })
         bump(['recordings'])
         toast(`Recording ${p.title} on the server until ${fmtTime(r.until)}`)
-      } else await player.startRecording({ fromProgrammeStart: true })
+      } else await player.recorder.start({ fromProgrammeStart: true })
     } catch (e) { toast('Could not record: ' + errMsg(e), 'error') }
   }
   /** To where it can be stopped, or made longer (going there closes a dialog by itself) */

@@ -16,7 +16,7 @@ export function libraryRoutes ({ r, app, s, me, isAdmin, unlockKey, pinTries, fr
     ctx.json(s.library.list().map((l) => ({
       ...l,
       scanning: s.library.scanning.get(l.id),
-      watching: s.library.isWatching(l.id),
+      watching: s.library.watching.isWatching(l.id),
     }))), 'admin')
   r.post('/api/libraries', async (ctx) => {
     fromHome(ctx, 'Choosing which folders of the server are a library')

@@ -268,7 +268,7 @@ export function castRoutes (api: Api) {
       const own = /^\/api\/(libimg|srvimg)\?(.*)$/.exec(image)
       const q = new URLSearchParams(own?.[2])
       const at = (k: string) => q.get(k) ?? ''
-      if (own?.[1] === 'libimg') return s.images.sendLocal(ctx, s.library.resolveImage(at('p'), at('s')))
+      if (own?.[1] === 'libimg') return s.images.sendLocal(ctx, s.library.beside.resolveImage(at('p'), at('s')))
       if (own) {
         s.servers.checkImage(at('i'), at('p'), at('s'))
         return s.images.sendFrom(ctx, `${at('i')}|${at('p')}`, () => s.servers.openImage(at('i'), at('p'), at('s')))

@@ -45,7 +45,7 @@ export class ProgrammesOnTv {
         if (hit && typeof hit.id === 'number') {
           found.kind = hit.media_type === 'movie' ? 'movie' : 'series'
           found.tmdbId = hit.id
-          found.poster = typeof hit.poster_path === 'string' ? this.meta.img(hit.poster_path, 'w342') : undefined
+          found.poster = typeof hit.poster_path === 'string' ? this.meta.tmdb.img(hit.poster_path, 'w342') : undefined
           const date = hit.release_date ?? hit.first_air_date
           found.year = typeof date === 'string' && /^\d{4}/.test(date) ? date.slice(0, 4) : undefined
         }
@@ -69,7 +69,7 @@ export class ProgrammesOnTv {
     const d = await this.meta.byTmdb(which.kind, which.tmdbId, region)
     const name = d?.title || bareTitle(title)
     const asked = [{ tmdbId: which.tmdbId, kind: which.kind, title: name }]
-    const here = this.meta.inLibrary(asked, enabled, viewer)[which.tmdbId]
+    const here = this.meta.here.inLibrary(asked, enabled, viewer)[which.tmdbId]
     return {
       tmdbId: which.tmdbId,
       kind: which.kind,

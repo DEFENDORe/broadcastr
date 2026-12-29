@@ -29,7 +29,7 @@ export function archiveLoader (mpegts: typeof MpegtsLib, video: HTMLVideoElement
       let received = 0
       try {
         // The browser was full after all. What it has plays to its end, and the player goes on from there by the
-        // clock (archiveEnded in controller.ts).
+        // clock (archiveEnded in recovery.ts).
         if (range?.from > 0) { await sleep(0); this.over(received); return }
         const res = await fetch(source.url, { signal, credentials: 'same-origin', cache: 'no-store' })
         if (!res.ok || !res.body) {

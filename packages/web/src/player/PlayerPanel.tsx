@@ -272,13 +272,13 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           <p className="sp-note">
             When the words come before or after they are spoken. Now: <b>{delayName(delay).toLowerCase()}</b>.
           </p>
-          <button className="sp-opt" data-nav-default onClick={() => player.setSubDelay(delay + SUB_STEP)}>
+          <button className="sp-opt" data-nav-default onClick={() => player.subs.setSubDelay(delay + SUB_STEP)}>
             <Icon name="plus" size={16} />Later, by a quarter of a second
           </button>
-          <button className="sp-opt" onClick={() => player.setSubDelay(delay - SUB_STEP)}>
+          <button className="sp-opt" onClick={() => player.subs.setSubDelay(delay - SUB_STEP)}>
             <Icon name="minus" size={16} />Earlier, by a quarter of a second
           </button>
-          <button className={'sp-opt' + (delay ? '' : ' on')} onClick={() => player.setSubDelay(0)}>
+          <button className={'sp-opt' + (delay ? '' : ' on')} onClick={() => player.subs.setSubDelay(0)}>
             <Icon name="check" size={16} className="sp-check" />As in the file
           </button>
         </>
@@ -366,7 +366,7 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           <button
             title="Record from this moment until the programme ends"
             className="sp-opt"
-            onClick={() => { close(); void player.startRecording({}) }}
+            onClick={() => { close(); void player.recorder.start({}) }}
           >
             <Icon name="record" size={16} />
             <span className="grow">This programme, from now</span>
@@ -374,17 +374,17 @@ export function PlayerPanel ({ panel, setPanel, programmeDesc }: {
           <button
             title="Include the part already shown, as far back as the channel has been open on the server"
             className="sp-opt"
-            onClick={() => { close(); void player.startRecording({ fromProgrammeStart: true }) }}
+            onClick={() => { close(); void player.recorder.start({ fromProgrammeStart: true }) }}
           >
             <Icon name="catchup" size={16} />
             <span className="grow">This programme, from the start</span>
             <span className="sp-hint">if it's in the rewind buffer</span>
           </button>
-          <button className="sp-opt" onClick={() => { close(); void player.startRecording({ minutes: 30 }) }}>
+          <button className="sp-opt" onClick={() => { close(); void player.recorder.start({ minutes: 30 }) }}>
             <Icon name="clock" size={16} />
             <span className="grow">The next 30 minutes</span>
           </button>
-          <button className="sp-opt" onClick={() => { close(); void player.startRecording({ minutes: 120 }) }}>
+          <button className="sp-opt" onClick={() => { close(); void player.recorder.start({ minutes: 120 }) }}>
             <Icon name="clock" size={16} />
             <span className="grow">The next 2 hours</span>
           </button>

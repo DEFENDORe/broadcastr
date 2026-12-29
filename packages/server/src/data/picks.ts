@@ -44,7 +44,9 @@ export class Picks {
       const recs: Rec[] = []
       const seen = new Set<number>()
       for (let page = 1; page <= (name.startsWith('genre:') ? GENRE_PAGES : PAGES); page++) {
-        const r = await this.meta.tmdb<{ results?: Record<string, unknown>[] }>(path, { ...params, page: String(page) })
+        const r = await this.meta.tmdb.get<{ results?: Record<string, unknown>[] }>(
+          path, { ...params, page: String(page) }
+        )
         for (const x of r.results ?? []) {
           const id = Number(x?.id)
           const title = String(x?.title ?? x?.name ?? '')
@@ -102,7 +104,7 @@ export class Picks {
     const lists = this.lists(kind)
     const recs = list ? lists[list] ?? [] : RECOMMENDED.flatMap((name) => lists[name] ?? [])
     if (!recs.length) return []
-    const titles = this.meta.titles(enabled)
+    const titles = this.meta.here.titles(enabled)
     const out: string[][] = []
     const had = new Set<number>()
     for (const r of recs) {

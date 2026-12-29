@@ -1,7 +1,7 @@
 // Can this device keep up with the picture? A cheap box or an old phone takes a 1080p channel at 60 pictures a
 // second and shows half of them. The browser counts what it leaves out; when that goes on for a good while, the
 // player asks for the same thing in 720p, and the server converts it. Plain sums, tested
-// (packages/web/test/keepsUp.test.mjs); controller.ts looks, and does it. What needed it here is remembered.
+// (packages/web/test/keepsUp.test.mjs); easing.ts looks, and does it. What needed it here is remembered.
 
 import { rememberedIds } from '../lib/remembered'
 

@@ -29,13 +29,12 @@ import { FILLER_STEP, buildBlocks, blockAt, type Block } from './blocks'
 import { ChannelCell, ProgrammeCell, NowButton } from './cells'
 import { fitTexts } from './inSight'
 import { HScrollBar } from './HScrollBar'
+import { useDrag, useHold } from './drag'
+import { timeLabels } from './ticks'
 
 const TIMEBAR_H = 40
 const PAST_HOURS = 12
 const FUTURE_HOURS = 72
-/** How long a finger rests on something before that is a hold and no tap */
-const HOLD_MS = 450
-
 /** The programmes of a channel without a guide */
 const NOTHING: Programme[] = []
 
@@ -166,7 +165,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   // ---- Free scrolling: the guide stops wherever it's let go (jumps like Home / "now" still land exactly)
   const programmaticUntil = useRef(0)
   const lastLeft = useRef(0)
-  const dragging = useRef(false)
+  const drag = useDrag(sp, scroller)
   const markProgrammatic = (ms = 700) => { programmaticUntil.current = performance.now() + ms }
 
   /** The left edge the texts were last fitted to: where the guide is heading, so a step is fitted once */
@@ -394,7 +393,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     const half = halfOf(now)
     clock.current = { half, now }
     const across = hscroller.current
-    if (!across || dragging.current || following.current) return
+    if (!across || drag.dragging.current || following.current) return
     const left = headingTo(across).left
     const stood = Math.abs(left - Math.max(0, xOf(was.half))) < 3
     if (half !== was.half && stood) {
@@ -692,121 +691,48 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     return () => bar.removeEventListener('wheel', onWheel)
   }, [channels.length > 0])
 
-  // ---- Mouse drag to pan (touch scrolls natively; on the time bar a finger drags through time)
-  const drag = useRef<{
-    x: number
-    y: number
-    left: number
-    top: number
-    moved: boolean
-    timeOnly: boolean
-    nx?: number
-    ny?: number
-    raf?: number
-  }
-    | null>(null)
-  // ---- A finger held still on a channel or a programme opens what can be done with it, as "i" does: a tap
-  // plays, and an iPhone has no right click (it sends no `contextmenu` for a long press). Scrolling is the
-  // browser's own and ends it (`pointercancel`), so the two scrollers are as they were.
-  const hold = useRef<{ timer?: ReturnType<typeof setTimeout>, x: number, y: number, fired: number }>(
-    { x: 0, y: 0, fired: 0 }
-  )
-  const endHold = () => { clearTimeout(hold.current.timer); hold.current.timer = undefined }
-  useEffect(() => endHold, [])
-  const startHold = (x: number, y: number) => {
-    endHold()
-    hold.current.x = x
-    hold.current.y = y
-    hold.current.timer = setTimeout(() => {
-      hold.current.timer = undefined
-      const c = latest.current
-      const grid = gridRef.current?.getBoundingClientRect()
-      const box = scroller.current?.getBoundingClientRect()
-      if (!grid || !box || !c.onOpen || y < box.top + TIMEBAR_H) return
-      const row = Math.floor((y - grid.top) / rowHeight)
-      const ch = c.channels[row]
-      if (!ch) return
-      // (on the channel itself: what is on now)
-      const t = x < box.left + headerW ? Date.now() : tOf(x - grid.left)
-      const blocks = blocksFor(ch)
-      hold.current.fired = Date.now()
-      setFocus({ row, t })
-      c.onOpen(ch, blocks.length ? blocks[blockAt(blocks, t)] : null, row)
-    }, HOLD_MS)
-  }
-  /** The click that ends a hold is not for whatever opened under the finger */
-  const afterHold = () => {
-    if (Date.now() - hold.current.fired > 60_000) return
-    const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
-    window.addEventListener('click', stop, { capture: true, once: true })
-    setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 400)
+  // ---- A mouse that drags the guide about, a finger that rests on something (drag.ts)
+  const hold = useHold()
+  /** What a finger rests on is opened. False: there is nothing there */
+  const openAt = (x: number, y: number) => {
+    const c = latest.current
+    const grid = gridRef.current?.getBoundingClientRect()
+    const box = scroller.current?.getBoundingClientRect()
+    if (!grid || !box || !c.onOpen || y < box.top + TIMEBAR_H) return false
+    const row = Math.floor((y - grid.top) / rowHeight)
+    const ch = c.channels[row]
+    if (!ch) return false
+    // (on the channel itself: what is on now)
+    const t = x < box.left + headerW ? Date.now() : tOf(x - grid.left)
+    const blocks = blocksFor(ch)
+    setFocus({ row, t })
+    c.onOpen(ch, blocks.length ? blocks[blockAt(blocks, t)] : null, row)
+    return true
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' || e.pointerType === 'touch') setKbd(false)
-    hold.current.fired = 0
+    hold.forget()
     if (e.pointerType === 'touch' && !(e.target as HTMLElement).closest('.g-timebar, .g-hbar, button')) {
-      startHold(e.clientX, e.clientY)
+      const { clientX: x, clientY: y } = e
+      hold.start(x, y, () => openAt(x, y))
     }
     // Dragging on the time bar only moves through time (vertical position stays locked); a finger
     // can do that too, since the time bar isn't inside the time scroller
     const timeOnly = !!(e.target as HTMLElement).closest('.g-timebar')
     if (!((e.pointerType === 'mouse' && e.button === 0) || (e.pointerType !== 'mouse' && timeOnly))) return
-    const el = sp
-    drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false, timeOnly }
+    drag.start(e, timeOnly)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     // Back on the mouse: drop the keyboard highlight. (With a controller it takes more than a nudge of the mouse
     // to be back on it, which input/mode.ts decides.)
     if (e.pointerType === 'mouse' && kbd && !padMode()) setKbd(false)
-    const h = hold.current
-    if (h.timer && Math.abs(e.clientX - h.x) + Math.abs(e.clientY - h.y) > 10) endHold()
-    const d = drag.current
-    if (!d) return
-    const dx = e.clientX - d.x, dy = e.clientY - d.y
-    if (!d.moved && (d.timeOnly ? Math.abs(dx) : Math.abs(dx) + Math.abs(dy)) < 6) return
-    following.current = false
-    if (!d.moved) {
-      d.moved = true
-      dragging.current = true
-      scroller.current!.setPointerCapture(e.pointerId)
-      scroller.current!.classList.add('dragging')
-    }
-    // Mice report far more often than the screen redraws: move once per frame, to the latest position
-    d.nx = d.left - dx
-    d.ny = d.timeOnly ? undefined : d.top - dy
-    if (!d.raf) {
-      d.raf = requestAnimationFrame(() => {
-        d.raf = 0
-        if (d.nx !== undefined) sp.scrollLeft = d.nx
-        if (d.ny !== undefined) sp.scrollTop = d.ny
-      })
-    }
+    hold.moved(e.clientX, e.clientY)
+    if (drag.move(e)) following.current = false
   }
   const endDrag = (e: React.PointerEvent) => {
-    if (hold.current.timer) endHold()
-    else if (e.type === 'pointerup' && e.pointerType === 'touch' && hold.current.fired) {
-      afterHold()
-      hold.current.fired = 0
-    }
-    const d = drag.current
-    if (d?.moved) {
-      dragging.current = false
-      // Land exactly where the mouse let go
-      if (d.raf) {
-        cancelAnimationFrame(d.raf)
-        d.raf = 0
-        if (d.nx !== undefined) sp.scrollLeft = d.nx
-        if (d.ny !== undefined) sp.scrollTop = d.ny
-      }
-      scroller.current!.classList.remove('dragging')
-      scroller.current!.releasePointerCapture?.(e.pointerId)
-      // Swallow the click that follows a drag
-      const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
-      window.addEventListener('click', stop, { capture: true, once: true })
-      setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 0)
-    }
-    drag.current = null
+    hold.ended(e)
+    drag.end(e)
   }
 
   // ---- Clicks on cells. The cells are memoised, so what they call must stay the same function from
@@ -903,29 +829,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     )
   }
 
-  // Timeline labels every 30 minutes
-  const labels = []
-  /** Midnights on screen: a day chip in the time bar and a faint line down the guide */
-  const dayLines = []
-  const step = 30 * MINUTE
-  // (by the clock on the wall, which in some countries is half an hour or a quarter off everybody else's)
-  const zone = new Date(now).getTimezoneOffset() * MINUTE
-  const firstTick = Math.floor((Math.max(rangeStart, t0) - zone) / step) * step + zone
-  for (let t = firstTick; t < Math.min(rangeEnd, t1); t += step) {
-    const d = new Date(t)
-    const midnight = d.getHours() === 0 && d.getMinutes() === 0
-    labels.push(
-      <div
-        key={t}
-        className={'g-tick' + (d.getMinutes() === 0 ? ' hour' : '') + (midnight ? ' midnight' : '')}
-        style={{ left: xOf(t) }}
-      >
-        {midnight && <span className="g-day-chip">{d.toLocaleDateString([], { weekday: 'short' })} {d.getDate()}</span>}
-        {fmtTime(t)}
-      </div>,
-    )
-    if (midnight) dayLines.push(<div key={'d' + t} className="g-day-line" style={{ left: xOf(t) }} />)
-  }
+  const { labels, dayLines } = timeLabels(Math.max(rangeStart, t0), Math.min(rangeEnd, t1), now, xOf)
   const nowX = xOf(now)
 
   return (
@@ -937,8 +841,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
       onWheel={() => { if (kbd) setKbd(false) }}
       onContextMenuCapture={(e) => {
         // (an Android phone sends a right click for the same hold: it has been answered)
-        if (hold.current.timer) endHold()
-        if (hold.current.fired) { e.preventDefault(); e.stopPropagation(); return }
+        if (hold.answered()) { e.preventDefault(); e.stopPropagation(); return }
         // On the channel itself: what can be done with it, as with a programme
         const ch = channels[Math.floor((e.clientY - gridRef.current!.getBoundingClientRect().top) / rowHeight)]
         if (!ch || !onOpen || !(e.target as HTMLElement).closest('.g-ch')) return

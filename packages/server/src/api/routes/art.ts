@@ -36,7 +36,7 @@ export function artRoutes ({ r, app, s, me, viewer, found }: Api) {
   r.get('/api/tmdb/person/:id', async (ctx) => ctx.json(await s.meta.person(Number(ctx.params.id))))
   r.post('/api/tmdb/inlibrary', async (ctx) => {
     const { recs } = await ctx.body<{ recs?: any[] }>()
-    return ctx.json(s.meta.inLibrary(recs ?? [], new Set(s.catalog.enabledIds()), viewer(ctx)))
+    return ctx.json(s.meta.here.inLibrary(recs ?? [], new Set(s.catalog.enabledIds()), viewer(ctx)))
   })
   r.get('/api/tmdb/status', (ctx) => ctx.json({ on: s.meta.on, ...s.meta.stats }))
   // Fixing the TMDB match of a title from your own folders (Plex, Jellyfin and Emby keep their own)
@@ -92,7 +92,7 @@ export function artRoutes ({ r, app, s, me, viewer, found }: Api) {
     return s.images.sendFrom(ctx, `${i}|${p}`, () => s.servers.openImage(i, p, sig))
   })
   r.get('/api/libimg', (ctx) =>
-    s.images.sendLocal(ctx, s.library.resolveImage(ctx.query.get('p') ?? '', ctx.query.get('s') ?? '')))
+    s.images.sendLocal(ctx, s.library.beside.resolveImage(ctx.query.get('p') ?? '', ctx.query.get('s') ?? '')))
 
   r.get('/api/sports', async (ctx) => {
     const p = s.userdata.prefs(me(ctx).id)

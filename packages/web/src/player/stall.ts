@@ -2,7 +2,7 @@
 // was given waits at its edge for ever, though what comes after the hole is right there. So the time on
 // screen is looked at twice a second, and when it should be moving and isn't, the gentlest thing that
 // can help is tried first. Plain sums with no player to touch, so they can be tested
-// (packages/web/test/stall.test.mjs); controller.ts looks, and does what comes out.
+// (packages/web/test/stall.test.mjs); recovery.ts looks, and does what comes out.
 
 export interface Look {
   /** Any clock, in ms */

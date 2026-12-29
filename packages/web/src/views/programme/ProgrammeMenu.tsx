@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import type { Channel } from '@broadcastr/core/types'
 import { createStore, useStore } from '../../lib/store'
 import type { Block } from '../../guide/blocks'
-import { isTopScope } from '../../input/spatial'
+import { isTopScope } from '../../input/onPage'
 import { ProgrammeCard, usePlace } from './ProgrammeCard'
 import { openProgramme } from './store'
 

@@ -71,7 +71,7 @@ export interface PlayerState {
   serverRecordings: { id: string, title: string, started: number, until: number }[]
   /** Where pictures for looking around in it come from (stills.ts); empty: there are none */
   stills: string
-  /** …and only of the parts that have played here: a provider's film (player.seen says which) */
+  /** …and only of the parts that have played here: a provider's film (player.recovery.seen says which) */
   stillsOfSeen: boolean
   /** Every stream of the channel that plays, as the server last said (streams.ts: ask `streamsOf`) */
   streams: Channel[]

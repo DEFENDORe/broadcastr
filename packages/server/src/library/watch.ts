@@ -3,7 +3,7 @@
 // macOS and Windows watch a folder with everything below it. Linux watches one folder at a time,
 // so there each gets a watcher of its own, kept in step with the folders there are (`sync`, after
 // every look through them). Network drives often say nothing at all: the library also looks for
-// itself now and then (library.ts), so nothing here has to be relied on.
+// itself now and then (watching.ts), so nothing here has to be relied on.
 
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, extname, join } from 'node:path'

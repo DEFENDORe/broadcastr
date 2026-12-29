@@ -46,169 +46,12 @@ import { isCouch } from './couch'
 import { glide, headingTo, remaining } from './glide'
 import { bump } from './highlight'
 import { shift } from './feel'
+import {
+  FOCUSABLE, rectOf, shown, visible, inView, reachable, standalone, scope, within, stops, groupOf, sectionOf, isMenu,
+  inMenu,
+} from './onPage'
+import { sections, trail, remember, find, chosenIn, entry } from './whereYouWere'
 import { distance, readFirst, type Dir, type Rect } from './nearest'
-
-const FOCUSABLE =
-  '[data-nav], button:not([disabled]):not([tabindex="-1"]), a[href], summary, input:not([type=hidden]):not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
-
-/**
- * Under a <details> that is closed (its <summary> is not: that is what opens it). Newer browsers keep its
- * place for it, so it has a size all the same, but it can't be seen and won't take the focus.
- */
-function folded (el: HTMLElement) {
-  const box = el.closest('details, summary')
-  return box instanceof HTMLDetailsElement && !box.open
-}
-
-/** Where a control is on screen. A switch is a hidden checkbox inside its label: the label stands in for it. */
-function rectOf (el: HTMLElement): DOMRect {
-  const r = el.getBoundingClientRect()
-  if ((r.width < 2 || r.height < 2) && el instanceof HTMLInputElement) {
-    const l = el.closest('label')
-    if (l) return l.getBoundingClientRect()
-  }
-  return r
-}
-
-/** On the page, and able to have the focus: a button that has gone dead can't, and takes it nowhere */
-function shown (el: HTMLElement) {
-  return !el.matches(':disabled') && visible(el)
-}
-
-function visible (el: HTMLElement) {
-  const r = rectOf(el)
-  if (r.width === 0 || r.height === 0) return false
-  return getComputedStyle(el).visibility !== 'hidden' && !folded(el)
-}
-
-const inView = (r: DOMRect) => r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
-
-function scrollerOf (el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
-    const cs = getComputedStyle(p)
-    if (
-      /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
-      && (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1)
-    ) {
-      return p
-    }
-  }
-  return null
-}
-
-/**
- * On screen, or merely scrolled out of view in a list that is on screen (so a long list can be walked to its end).
- * The list may be a row that is itself further down a page, as on Home.
- */
-function reachable (el: HTMLElement): boolean {
-  if (inView(rectOf(el))) return true
-  const s = scrollerOf(el)
-  return !!s && reachable(s)
-}
-
-/** Not buried inside a control that counts as one stop */
-const standalone = (el: HTMLElement) => !el.parentElement?.closest('[data-nav-atomic]')
-
-/** Restrict navigation to the topmost open dialog (or the full-screen player), if any. */
-function scope (): HTMLElement | Document {
-  const scopes = document.querySelectorAll<HTMLElement>('[data-nav-scope]')
-  return scopes.length ? scopes[scopes.length - 1] : document
-}
-/** For a dialog that listens to the whole page's keys: are they its own, or is something open over it? */
-export function isTopScope (el: Element | null) {
-  const top = scope()
-  return !!el && top instanceof Element && (top === el || el.contains(top) || top.contains(el))
-}
-const within = (sc: HTMLElement | Document, el: Element) => sc === document || (sc as HTMLElement).contains(el)
-
-const stops = (root: ParentNode) =>
-  [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => shown(el) && standalone(el))
-
-const groupOf = (el: Element | null) => el?.closest<HTMLElement>('[data-nav-group]') ?? null
-const sectionOf = (el: Element | null) => el?.closest<HTMLElement>('[data-nav-section]') ?? null
-const MENUS = ['rail', 'groups']
-const isMenu = (section: HTMLElement | null) => MENUS.includes(section?.dataset.navSection ?? '')
-/** In the side menu or the groups, rather than on the page itself */
-const inMenu = (el: Element | null) => isMenu(sectionOf(el))
-
-// ---- Where you were: the last item focused in each group, and a short trail of recent stops
-
-interface Stop {
-  el: HTMLElement
-  group?: string
-  id?: string
-  /** it was in a dialog (or the full-screen player) */
-  scoped?: boolean
-  /** it was in the side menu or the groups */
-  menu?: boolean
-}
-const memory = new Map<string, Stop>()
-const sections = new Map<string, Stop>()
-const trail: Stop[] = []
-
-function remember (el: HTMLElement) {
-  const g = groupOf(el)
-  const stop: Stop = {
-    el,
-    group: g?.dataset.navGroup,
-    id: el.dataset.navId,
-    scoped: !!el.closest('[data-nav-scope]'),
-    menu: inMenu(el),
-  }
-  lostAt = 0
-  if (stop.group) memory.set(stop.group, stop)
-  const sec = sectionOf(el)?.dataset.navSection
-  if (sec) sections.set(sec, stop)
-  // (nobody goes back to a key of the on-screen keyboard, and a PIN typed there was a dozen of them)
-  if (trail[trail.length - 1]?.el === el || el.closest('.osk')) return
-  trail.push(stop)
-  if (trail.length <= 16) return
-  // One that was in a dialog goes before one on the page. A long stay in a dialog (a list of teams, or typing on
-  // the on-screen keyboard, where every key is a stop) pushed out the place Back returns to, and closing it put
-  // the highlight at the top of the page.
-  // (the last place in each dialog that is still open stays: a folder was picked over a form, and closing that put the
-  // highlight on the form's first box)
-  const boxOf = (s: Stop) => s.el.closest('[data-nav-scope]')
-  const inDialog = trail.findIndex((s, i) => s.scoped && i < trail.length - 1
-    && (!s.el.isConnected || trail.some((x, j) => j > i && boxOf(x) === boxOf(s))))
-  trail.splice(Math.max(0, inDialog), 1)
-}
-
-function find (stop: Stop, sc: HTMLElement | Document): HTMLElement | null {
-  if (stop.el.isConnected && within(sc, stop.el) && shown(stop.el) && standalone(stop.el)) return stop.el
-  if (!stop.group || !stop.id) return null
-  for (const g of sc.querySelectorAll<HTMLElement>(`[data-nav-group="${CSS.escape(stop.group)}"]`)) {
-    const el = g.querySelector<HTMLElement>(`[data-nav-id="${CSS.escape(stop.id)}"]`)
-    if (el && shown(el)) return el
-  }
-  return null
-}
-
-/** The id of the item last focused in a group (for a list that wants to scroll back to it) */
-export const lastInGroup = (group: string) => memory.get(group)?.id
-
-/** A group's chosen item: the group you are in, the page you are on */
-function chosenIn (g: HTMLElement): HTMLElement | null {
-  // (data-nav-chosen: an item that says it comes first, such as the menu's Now playing with a remote)
-  const el = g.querySelector<HTMLElement>('[data-nav-chosen]')
-    ?? g.querySelector<HTMLElement>('.active, .playing, [aria-current="page"], [aria-selected="true"]')
-  return el && el.matches(FOCUSABLE) && shown(el) ? el : null
-}
-
-/** Where coming into a group lands: where you last were in it, else its chosen item (or that first, if it says so) */
-function entry (g: HTMLElement): HTMLElement | null {
-  const first = g.dataset.navEntry ? chosenIn(g) : null
-  if (first) return first
-  const m = memory.get(g.dataset.navGroup ?? '')
-  if (m) {
-    if (m.el.isConnected && g.contains(m.el) && shown(m.el)) return m.el
-    if (m.id) {
-      const el = g.querySelector<HTMLElement>(`[data-nav-id="${CSS.escape(m.id)}"]`)
-      if (el && shown(el)) return el
-    }
-  }
-  return chosenIn(g)
-}
 
 /**
  * Slides everything around an item so it sits comfortably on screen: not just in view but with a
@@ -751,6 +594,7 @@ export function installSpatialNav (onBack: () => boolean, closeVideo: () => bool
   }
   document.addEventListener('focusin', (e) => {
     if (!(e.target instanceof HTMLElement) || e.target === document.body) return
+    lostAt = 0
     remember(e.target)
     // (and a box that got the focus some other way: a tap, the browser's own doing)
     noSystemKeyboard(e.target)

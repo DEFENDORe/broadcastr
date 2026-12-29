@@ -1,6 +1,6 @@
 // A finger held still on a line of a list, or a right click on it: what can be done with it opens. A tap still does
 // what it did, and scrolling is the browser's own: it ends the hold (`pointercancel`), as does moving the finger.
-// The guide has this by itself (`startHold` in guide/Guide.tsx), as there the place says what is held.
+// The guide has this by itself (`useHold` in guide/drag.ts), as there the place says what is held.
 
 import { useEffect, useRef } from 'react'
 

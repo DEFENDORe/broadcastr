@@ -2,8 +2,9 @@
 // play and where to show it.
 //
 // What it is doing is in state.ts, which everything that shows it reads. Top to bottom: asking the server for
-// something to play, playing the answer (MPEG-TS, HLS or a plain file), the controls, recording, letting go of
-// what played, errors, the end, and how it helps itself when a picture stands still or a file won't play.
+// something to play, playing the answer (MPEG-TS, HLS or a plain file), the controls, letting go of what played,
+// errors, and the end. Its parts are in files of their own: how it helps itself when a picture stands still or a file
+// won't play (recovery.ts), subtitles (subtitleTracks.ts), skipping, easing, pictureCheck and recordingNow.
 
 import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
 import { isCouch } from '../input/couch'
@@ -13,58 +14,50 @@ import type Hls from 'hls.js'
 import type mpegts from 'mpegts.js'
 import { loadHls, loadMpegts } from './libs'
 import type { Channel, Recording } from '@broadcastr/core/types'
-import { appStore, settingsStore, toast, bump } from '../app/state'
+import { appStore, toast, bump } from '../app/state'
 import { backend } from '../backend'
-import { post, api } from '../backend/http'
+import { api } from '../backend/http'
 import type { PlayPlan, TunerStatus, AudioTrackInfo, SubtitleInfo } from '@broadcastr/core/play'
 import { RemoteTunerSource, RemoteFileSource } from './remoteSources'
 import { fromMpegts, type MediaDetails, type AudioFixInfo } from './mediaInfo'
 import { keyframeBefore, type ByteSource } from './source'
 import { SLOWER, mayBegin, stillFilling } from './cushion'
-import { inHand, NOT_SUPPORTED, TsPlayback } from './TsPlayback'
-import { SeenParts } from './seenParts'
-import { StallWatch, type Cure } from './stall'
-import { KeepsUp, tooMuch } from './keepsUp'
-import { isLight, modest } from '../lib/light'
+import { NOT_SUPPORTED, TsPlayback } from './TsPlayback'
+import { tooMuch } from './keepsUp'
+import { isLight } from '../lib/light'
 import { BehindLive } from './behindLive'
 import { canAirplay, hasMse, nativeHlsOnly } from './engines'
 import { convertFirst, rememberConvertFirst } from './convertFirst'
 import { archiveJump, NEARLY_NOW } from './reach'
-import { askAfter, Breaks, ENOUGH, filmFrom, programmeFrom } from './carryOn'
+import { programmeFrom } from './carryOn'
 import { archiveLoader } from './archiveLoader'
 import { refusedInWords } from './refused'
 import { keepPicture, forgetPicture } from './lastPicture'
 import { canResume, nextRecording } from '@broadcastr/core/lib/recordings'
 import { laterStart } from '@broadcastr/core/lib/catchup'
 import { STREAM_EPOCH, worthAsking } from '@broadcastr/core/together'
-import { errMsg, fmtDuration, fmtTime } from '@broadcastr/core/lib/util'
+import { errMsg, fmtDuration } from '@broadcastr/core/lib/util'
 import { leaveScreen } from './pictureScreen'
 import {
   playerStore, itemId, isTv, sameThing, watching, itemTitle, type PlayItem, type PlayerMode, type PlayerState,
 } from './state'
 import { clientCaps } from './caps'
 import { whenNoPicture } from './noPicture'
-import { osd, fmtSkip } from './note'
+import { osd } from './note'
 import { streamsOf } from './streams'
 import { sameChannel } from './trail'
-import { cueKey, parseVtt } from './vtt'
-import { keepSubDelay, moveLines, subDelayOf } from './subTiming'
-import { LiveCaptions } from './liveCaptions'
+import { SubtitleTracks } from './subtitleTracks'
+import { Skipping } from './skipping'
+import { EASED, Easing } from './easing'
+import { PictureCheck } from './pictureCheck'
+import { RecordingNow } from './recordingNow'
+import { FULL_WAITS, Recovery } from './recovery'
 
-/** Channel steps closer together than this are one run (ms) */
 /** A live channel's captions, as the player's list of subtitles has them, and where the choice is kept */
 const CAPTIONS: SubtitleInfo = { index: 0, label: 'Closed captions', url: '', live: true }
 const CAPTIONS_KEY = 'broadcastr.captions'
 const captionsOn = () => { try { return localStorage.getItem(CAPTIONS_KEY) === '1' } catch { return false } }
-/** A provider's film: its subtitles are asked for this often (ms), from this long before where it plays (s) */
-const SUBS_EVERY = 8000
-const SUBS_BEFORE = 6
-/** The stretch of subtitles asked for last: from where, how far it goes if that was said, and whether it is here */
-interface SubsAsked { track: TextTrack, from: number, to: number, times: number, asking?: AbortController }
-/** An answer still on its way is waited for while the picture is within so much of where it begins */
-const SUBS_ONE = 40
-/** With less than this left of a stretch that is here, the next one is asked for */
-const SUBS_SOON = 15
+/** Channel steps closer together than this are one run (ms) */
 const STEP_RUN = 1200
 /** …and this long after the last of them it is the one that is meant */
 const STEP_SETTLE = 400
@@ -113,31 +106,35 @@ const fetchable = (u: string) => (canAirplay() ? withToken(u) : u)
 const set = playerStore.set
 const get = playerStore.get
 
-/** A provider that says it is full for a film that was playing is asked again so often, this far apart (ms) */
-const FULL_WAITS = 10
-const FULL_WAIT_MS = 30_000
-/** What a picture that is too much for this device is converted to */
-const EASED = '720p'
-/** After the server couldn't make that smaller picture, it isn't asked for again for this long (ms) */
-const CANT_EASE_FOR = 15 * 60_000
-
-/** What somebody did to what plays: pause or play, a skip (seconds), a place on the bar (as it counts), live */
 /** Three segments of an iPhone's channel, which is where its player begins by itself */
 export const SPARE = 6
 
+/** What somebody did to what plays: pause or play, a skip (seconds), a place on the bar (as it counts), live */
 export type PersonDid =
   | { what: 'play' | 'pause' | 'live' }
   | { what: 'skip', by: number }
   | { what: 'seek', to: number }
   | { what: 'episode' | 'channel', by: 1 | -1 }
 
-class PlayerController {
+export class PlayerController {
+  /** The subtitles' lines, and when they are due */
+  readonly subs = new SubtitleTracks(this)
+  /** Back and forward by some seconds */
+  readonly skipping = new Skipping(this)
+  /** A smaller picture, for a device that is too slow for this one */
+  readonly easing = new Easing(this)
+  /** Whether a file that plays has a picture and sound here */
+  readonly check = new PictureCheck(this)
+  /** Recording the channel that is on */
+  readonly recorder = new RecordingNow(this)
+  /** What is done when the picture stops or never comes */
+  readonly recovery = new Recovery(this)
   readonly video: HTMLVideoElement
-  private source: ByteSource | null = null
-  private ts: TsPlayback | null = null
+  source: ByteSource | null = null
+  ts: TsPlayback | null = null
   private hls: Hls | null = null
   private mp: mpegts.Player | null = null
-  private token = 0
+  token = 0
   private lastSave = 0
   private tsSeq = 0
   private recoveries: number[] = []
@@ -153,29 +150,29 @@ class PlayerController {
     v.addEventListener('playing', () => {
       clearTimeout(this.loadTimer)
       this.held = this.ours = false
-      this.wentOn()
+      this.recovery.wentOn()
       set({ status: 'playing', error: null, waiting: false })
     })
     v.addEventListener('pause', () => {
       // (holding still to fill up is our own doing, not a pause)
-      if (this.filling) return
+      if (this.recovery.filling) return
       // (played again since: this comes a moment late)
       if (!v.paused) return
       // (a video that has run to its end pauses too)
-      if (!v.ended && !this.ours) { this.held = true; this.pausedAt = Date.now() }
+      if (!v.ended && !this.ours) { this.held = true; this.recovery.pausedAt = Date.now() }
       this.ours = false
       if (get().status !== 'error' && get().item) set({ status: 'paused' })
       this.saveProgress(true)
     })
     v.addEventListener('waiting', () => {
-      this.saidWaiting = Date.now()
+      this.recovery.saidWaiting = Date.now()
       // (also when play was pressed and nothing is in hand, as after a long pause: "paused" would look like it did
       // nothing, until the picture moves)
       if (get().status === 'playing' || (get().status === 'paused' && !v.paused)) set({ status: 'buffering' })
-      this.ranDry()
+      this.recovery.ranDry()
     })
-    v.addEventListener('seeked', () => this.landed())
-    v.addEventListener('seeked', () => void this.feedSubs())
+    v.addEventListener('seeked', () => this.recovery.landed())
+    v.addEventListener('seeked', () => void this.subs.feedSubs())
     v.addEventListener('loadedmetadata', () =>
       set({
         width: v.videoWidth,
@@ -203,7 +200,7 @@ class PlayerController {
     v.addEventListener('ended', () => {
       this.held = false
       this.saveProgress(true)
-      if (!get().live && !this.goesOn()) this.onEnded()
+      if (!get().live && !this.recovery.goesOn()) this.onEnded()
     })
     v.addEventListener('error', () => this.onVideoError())
     setInterval(() => this.update(), 500)
@@ -240,9 +237,9 @@ class PlayerController {
 
   async play (item: PlayItem, opts: PlayOptions = {}) {
     if (!opts.auto && !opts.here && this.elsewhere(item, opts)) return
-    if (item.kind === 'catchup' && this.keepsLess.has(item.channel.sourceId)) {
+    if (item.kind === 'catchup' && this.recovery.keepsLess.has(item.channel.sourceId)) {
       const from = laterStart(item.channel, item.from)
-      if (from && from < item.programme.stop - 5 * 60_000) this.begunLater = item = { ...item, from }
+      if (from && from < item.programme.stop - 5 * 60_000) this.recovery.begunLater = item = { ...item, from }
     }
     const token = ++this.token
     const prev = get().item
@@ -251,46 +248,46 @@ class PlayerController {
     this.trackKnown = opts.audio !== undefined || (same && this.trackKnown)
     if (!same) this.begun = true
     if (!same) this.burning = null
-    if (!same) this.seen.clear()
+    if (!same) this.recovery.seen.clear()
     const replaces = this.remote ? { tuner: this.remote.id, viewer: this.remote.viewer } : undefined
     // Something the person asked for, not the player helping itself: every way of playing it is open again
     if (!opts.auto) {
-      this.tried.clear()
-      this.forced = opts.force === 'direct' ? undefined : opts.force
-      this.retries = 0
-      this.fullWaits = 0
-      this.away = false
-      this.resumed = 0
-      this.breaks.reset()
-      this.reported.clear()
+      this.recovery.tried.clear()
+      this.recovery.forced = opts.force === 'direct' ? undefined : opts.force
+      this.recovery.retries = 0
+      this.recovery.fullWaits = 0
+      this.recovery.away = false
+      this.recovery.resumed = 0
+      this.recovery.breaks.reset()
+      this.recovery.reported.clear()
       this.recoveries = []
       this.variantTried.clear()
       this.held = false
-      this.reserve = 1.5
+      this.recovery.reserve = 1.5
       // A film this device has shown no picture of when repackaged: converted straight away
       if (!opts.force && (item.kind === 'movie' || item.kind === 'episode') && convertFirst(itemId(item))) {
         opts = { ...opts, force: 'transcode' }
-        this.tried.add('direct')
-        this.tried.add('remux')
-        this.forced = 'transcode'
+        this.recovery.tried.add('direct')
+        this.recovery.tried.add('remux')
+        this.recovery.forced = 'transcode'
       }
     }
     // What this device couldn't keep up with before starts in 720p, unless somebody chose a quality
     if (!same) {
-      this.chosen = false
-      this.keeps.reset()
-      this.eased = !opts.quality && this.mayEase() && tooMuch.has(itemId(item))
-      if (this.eased) opts = { ...opts, quality: EASED }
+      this.easing.chosen = false
+      this.easing.keeps.reset()
+      this.easing.eased = !opts.quality && this.easing.mayEase() && tooMuch.has(itemId(item))
+      if (this.easing.eased) opts = { ...opts, quality: EASED }
     }
     // (catch-up is asked for anew with every skip: what was found out about its picture is remembered)
-    if (item.kind === 'catchup' && !opts.force && this.unshown.has(item.channel.id)) {
+    if (item.kind === 'catchup' && !opts.force && this.recovery.unshown.has(item.channel.id)) {
       opts = { ...opts, force: 'transcode' }
-      this.tried.add('transcode')
-      this.forced = 'transcode'
+      this.recovery.tried.add('transcode')
+      this.recovery.forced = 'transcode'
     }
-    clearTimeout(this.retryTimer)
-    this.retryTimer = undefined
-    this.forgetSkips()
+    clearTimeout(this.recovery.retryTimer)
+    this.recovery.retryTimer = undefined
+    this.skipping.forgetSkips()
     this.saveProgress(true)
     this.over = null
     if (prev) keepPicture(this.video)
@@ -299,9 +296,9 @@ class PlayerController {
     this.startAt = opts.at
     if (item.kind === 'catchup') {
       this.catchupBase = Math.max(0, (item.from - item.programme.start) / 1000)
-      if (prev?.kind === 'live' && prev.channel.id === item.channel.id) this.cameFrom = prev
+      if (prev?.kind === 'live' && prev.channel.id === item.channel.id) this.recovery.cameFrom = prev
       // (asked for again from another place, it still came from there)
-      else if (prev?.kind !== 'catchup' || !sameThing(prev, item)) this.cameFrom = null
+      else if (prev?.kind !== 'catchup' || !sameThing(prev, item)) this.recovery.cameFrom = null
     }
     set({
       item,
@@ -358,7 +355,7 @@ class PlayerController {
       // Provider full: no point trying other versions of the channel; offer what's already playing
       if (err.code === 'connection_limit') {
         // (it may still be counting the very stream that broke off)
-        if (this.playedLately() && this.again()) return
+        if (this.recovery.playedLately() && this.recovery.again()) return
         set({
           status: 'error',
           error: errMsg(e),
@@ -369,7 +366,7 @@ class PlayerController {
       // Locked, and the PIN wasn't entered: that is an answer, not a version that doesn't work
       if (err.code === 'locked') { set({ status: 'error', error: errMsg(e), busy: [] }); return }
       // (the server not answering passes; that something is gone or not allowed doesn't)
-      this.fail(errMsg(e), errMsg(e), !err.status || err.status >= 500, err.code === 'offline')
+      this.recovery.fail(errMsg(e), errMsg(e), !err.status || err.status >= 500, err.code === 'offline')
     }
   }
 
@@ -388,7 +385,7 @@ class PlayerController {
         // (an archive that sends nothing isn't helped by it; only an iPhone doesn't say what is wrong)
         && this.plan.type !== 'ts'
         && this.video.readyState < 2
-        && this.instead(this.currentSeconds(), `nothing played within ${ms / 1000} seconds`)
+        && this.recovery.instead(this.currentSeconds(), `nothing played within ${ms / 1000} seconds`)
       ) {
         return
       }
@@ -396,19 +393,19 @@ class PlayerController {
         ? `The channel didn't start within ${ms / 1000} seconds. The provider may be slow or the channel offline.`
         : `Nothing has arrived from the server for ${ms / 1000} seconds. The file may be unavailable at the provider, or the server may need ffmpeg to convert it (see Settings → Streaming & recording).`
       // (while nothing answers, this is only the first to have had enough of waiting)
-      this.fail(why, why, true, this.away)
+      this.recovery.fail(why, why, true, this.recovery.away)
     }, ms)
   }
 
   // ---------------------------------------------------------------- Playing: the server decides how
 
-  private plan: PlayPlan | null = null
-  private loadTimer: ReturnType<typeof setTimeout> | undefined
+  plan: PlayPlan | null = null
+  loadTimer: ReturnType<typeof setTimeout> | undefined
   /** 'stream' plans: seconds into the file where the current ffmpeg output starts */
   private streamBase = 0
   /** This player, to the server: a new HLS or catch-up stream for it replaces its last one */
   private readonly lane = Math.random().toString(36).slice(2, 10)
-  private remote: RemoteTunerSource | null = null
+  remote: RemoteTunerSource | null = null
 
   /** The question to the server that is still open; a newer one drops it, and the server gives up on it too */
   private asking: AbortController | null = null
@@ -472,7 +469,7 @@ class PlayerController {
       stillsOfSeen: 'stillsOfSeen' in plan && !!plan.stillsOfSeen,
     })
     // (what was played of it before, here or elsewhere, the server still has pictures of)
-    if ('stillsOf' in plan && plan.stillsOf) for (const [from, to] of plan.stillsOf) this.seen.add(from, to)
+    if ('stillsOf' in plan && plan.stillsOf) for (const [from, to] of plan.stillsOf) this.recovery.seen.add(from, to)
     const resumeAt = this.seekLater ?? opts.at ?? ('resume' in plan ? plan.resume ?? 0 : 0)
     this.seekLater = undefined
     this.startAt = resumeAt
@@ -484,7 +481,7 @@ class PlayerController {
         // Closed captions, where the channel has some: on or off as they were left, on every channel
         if (item.kind === 'live') {
           set({ subtitles: [CAPTIONS], subtitle: captionsOn() ? 0 : -1 })
-          if (captionsOn()) this.captions.start()
+          if (captionsOn()) this.subs.captions.start()
         }
         src.on('reconnecting', (n: number) => { if (this.remote === src) set({ reconnecting: n }) })
         src.on('connected', () => { if (this.remote === src) set({ reconnecting: 0 }) })
@@ -492,10 +489,11 @@ class PlayerController {
           if (this.remote !== src) return
           if (code !== 'connection_limit') {
             // (back after an outage, the provider may go on counting the stream that broke off)
-            this.fail(msg, msg, true, code === 'unreachable' || (this.away && code === 'provider_full'))
+            const away = code === 'unreachable' || (this.recovery.away && code === 'provider_full')
+            this.recovery.fail(msg, msg, true, away)
             return
           }
-          if (this.playedLately() && this.again()) return
+          if (this.recovery.playedLately() && this.recovery.again()) return
           // Provider full: show what's already playing (joining one needs no extra connection)
           clearTimeout(this.loadTimer)
           set({ status: 'error', error: msg, busy: [], waiting: false })
@@ -592,7 +590,7 @@ class PlayerController {
           duration: plan.duration ?? 0,
         })
         this.video.src = fetchable(`${plan.url}?lane=${this.lane}`)
-        this.addSubtitleTracks(plan.subtitles ?? [], 0)
+        this.subs.addSubtitleTracks(plan.subtitles ?? [], 0)
         this.placed = false
         // (if something else was started before this one loaded, the jump is not for it)
         const onMeta = () => {
@@ -628,7 +626,7 @@ class PlayerController {
         this.placed = true
         if (item.kind !== 'catchup') set({ position: at })
         this.video.src = fetchable(this.streamUrlAt(at))
-        this.addSubtitleTracks(plan.subtitles ?? [], at)
+        this.subs.addSubtitleTracks(plan.subtitles ?? [], at)
         if (resumeAt && !opts.at) toast(`Resumed at ${fmtDuration(resumeAt)}`)
         await this.safePlay()
         return
@@ -650,7 +648,7 @@ class PlayerController {
         const fs = new RemoteFileSource(plan.url, plan.size, Math.max(1000, plan.duration * 1000), plan.inProgress)
         this.source = fs
         fs.on('gone', () => {
-          if (this.source === fs) this.fail('This recording is no longer there.', undefined, false)
+          if (this.source === fs) this.recovery.fail('This recording is no longer there.', undefined, false)
         })
         // Still being made: the bar grows along with it
         fs.on('grow', () => {
@@ -687,7 +685,7 @@ class PlayerController {
         if (err.status === 410 && err.code !== 'tuner_gone') {
           clearTimeout(this.loadTimer)
           if (err.code === 'stopped') this.stoppedByAdmin(errMsg(e))
-          else this.fail(errMsg(e), errMsg(e), true, err.code === 'unreachable')
+          else this.recovery.fail(errMsg(e), errMsg(e), true, err.code === 'unreachable')
           return
         }
       }
@@ -707,8 +705,8 @@ class PlayerController {
       if (token !== this.token || this.plan !== plan || v.readyState >= 2 || get().status !== 'loading') return
       rememberConvertFirst(itemId(item))
       clearTimeout(this.loadTimer)
-      if (!this.instead(this.currentSeconds(), 'the picture never came')) {
-        this.fail('This device could not show the picture, even converted.')
+      if (!this.recovery.instead(this.currentSeconds(), 'the picture never came')) {
+        this.recovery.fail('This device could not show the picture, even converted.')
       }
     })
   }
@@ -757,130 +755,6 @@ class PlayerController {
     this.begun = false
   }
 
-  /** Text subtitles from the server (WebVTT), offset to where a 'stream' plan starts */
-  private addSubtitleTracks (subs: SubtitleInfo[], base: number) {
-    for (const t of Array.from(this.video.querySelectorAll('track'))) t.remove()
-    const want = get().subtitle
-    // (those that are pictures come last in the list, and are no track here: the server draws them in)
-    subs.filter((sub) => !sub.burn).forEach((sub, i) => {
-      const t = document.createElement('track')
-      t.kind = 'subtitles'
-      t.label = sub.label
-      if (sub.lang) t.srclang = sub.lang.slice(0, 2)
-      // (a provider's film has its lines put on the track a stretch at a time: see feedSubs)
-      t.addEventListener('load', () => this.timeSubtitles())
-      if (!sub.kept) t.src = base ? `${sub.url}?t=${Math.round(base * 1000) / 1000}` : sub.url
-      t.default = i === want
-      this.video.appendChild(t)
-    })
-    this.subBase = base
-    this.subFed.clear()
-    clearInterval(this.subTimer)
-    if (subs.some((sub) => sub.kept)) this.subTimer = setInterval(() => void this.feedSubs(), SUBS_EVERY)
-    setTimeout(() => this.applySubtitle(), 50)
-  }
-
-  private applySubtitle () {
-    const want = get().subtitle
-    const tracks = this.video.textTracks
-    // (`hidden`: the track keeps its lines and says which are due; the app draws them itself, see Subtitles.tsx)
-    for (let i = 0; i < tracks.length; i++) tracks[i].mode = i === want ? 'hidden' : 'disabled'
-    this.timeSubtitles()
-    void this.feedSubs()
-  }
-
-  /** Moves the lines that are here by what was set for this title. (Those on their way are when they are here.) */
-  private timeSubtitles () {
-    const { item } = get()
-    if (!item || get().subtitles[0]?.live) return
-    const delay = subDelayOf(itemId(item))
-    for (const el of Array.from(this.video.querySelectorAll('track'))) {
-      if (!el.src || el.readyState === HTMLTrackElement.LOADED) moveLines(el.track, delay)
-    }
-  }
-
-  /** Subtitles later than the file has them (s; less than nothing: earlier), for this title from now on */
-  setSubDelay (delay: number) {
-    const { item } = get()
-    if (!item) return
-    keepSubDelay(itemId(item), delay)
-    this.timeSubtitles()
-    this.subAsked = undefined
-    void this.feedSubs()
-  }
-
-  /** A live channel's closed captions, asked for where the picture is, and timed by the stream's own clock */
-  private captionsOf: LiveCaptions | null = null
-  private get captions () {
-    return this.captionsOf ??= new LiveCaptions(this.video, () => {
-      const base = this.remote ? this.sharedBase() : undefined
-      if (!this.remote || base === undefined) return undefined
-      const at = Math.round(this.placeNow())
-      return { url: `/api/tuners/${this.remote.id}/captions?v=${this.remote.viewer}&at=${at}`, base }
-    })
-  }
-
-  /** Where the video's own clock begins in the film (s): a converted film's begins where it was asked for from */
-  private subBase = 0
-  private subFed = new Set<string>()
-  private subTimer: ReturnType<typeof setInterval> | undefined
-  private subAsked: SubsAsked | undefined
-
-  /**
-   * The subtitles of the stretch that plays, where they come one at a time: a provider's film, from what the server
-   * has read of it so far (it never asks the provider for them), or a big file of one's own. Asked again every few
-   * seconds and after a skip, unless the last answer said that it goes further than that; a line that comes again
-   * is put on the track once.
-   */
-  private async feedSubs () {
-    const s = get()
-    const sub = s.subtitles[s.subtitle]
-    if (!sub?.kept || !s.item) return
-    const track = this.video.querySelectorAll('track')[s.subtitle]?.track
-    const place = this.currentSeconds()
-    if (!track || place === undefined) return
-    // (the lines that are due here are others when they were moved)
-    const delay = subDelayOf(itemId(s.item))
-    const at = Math.max(0, place - delay)
-    // (from a little before: a line that began just now is on the screen still)
-    // (to the tenth of a second, as it is asked for: the same line then has the same times whenever it comes)
-    const from = Math.round(Math.max(0, at - SUBS_BEFORE) * 10) / 10
-    const token = this.token
-    const last = this.subAsked?.track === track ? this.subAsked : undefined
-    if (last && at >= last.from) {
-      // (what is on its way is for here as well. One that takes long would otherwise have the next on its heels.)
-      if (last.asking && at < last.from + SUBS_ONE) return
-      if (at < last.to - SUBS_SOON) return
-    }
-    // (paused, it stands still: there is nothing new after a few times, and the server may let go of the film)
-    const times = last?.from === from ? last.times + 1 : 1
-    if (times > 3) return
-    this.subAsked?.asking?.abort()
-    const asking = new AbortController()
-    const mine: SubsAsked = { track, from, to: 0, times, asking }
-    this.subAsked = mine
-    let text = ''
-    try {
-      const r = await fetch(`${sub.url}?kept=1&t=${from}`, { signal: asking.signal })
-      if (r.ok) {
-        text = await r.text()
-        mine.to = Number(r.headers.get('x-subs-to')) || 0
-      }
-    } catch { /* asked for elsewhere since, or the server is away: the next time */ }
-    mine.asking = undefined
-    if (token !== this.token || get().subtitle !== s.subtitle) return
-    if (subDelayOf(itemId(s.item)) !== delay) return
-    moveLines(track, delay)
-    // (they come with the film's own times: the picture's clock begins at `subBase` of those)
-    for (const c of parseVtt(text, -this.subBase)) {
-      const key = `${s.subtitle}|${cueKey(c)}`
-      if (this.subFed.has(key)) continue
-      this.subFed.add(key)
-      // (one the browser won't take is left out)
-      try { track.addCue(new VTTCue(c.start + delay, c.end + delay, c.text)) } catch { /* as it says */ }
-    }
-  }
-
   /** Subtitles that are pictures are part of the picture while they show: which of the list, if any */
   private burning: number | null = null
 
@@ -896,15 +770,15 @@ class PlayerController {
         if (i >= 0) localStorage.setItem(CAPTIONS_KEY, '1'); else localStorage.removeItem(CAPTIONS_KEY)
       } catch { /* storage off or full */ }
       set({ subtitle: i })
-      if (i >= 0) this.captions.start(); else this.captions.stop()
+      if (i >= 0) this.subs.captions.start(); else this.subs.captions.stop()
       return
     }
     const was = this.burning
     this.begun = false
     this.burning = s.subtitles[i]?.burn ? i : null
     set({ subtitle: i })
-    if (this.burning === was || !s.item) { this.applySubtitle(); return }
-    const force = this.burning === null && this.forced === 'transcode' ? this.forced : undefined
+    if (this.burning === was || !s.item) { this.subs.applySubtitle(); return }
+    const force = this.burning === null && this.recovery.forced === 'transcode' ? this.recovery.forced : undefined
     void this.play(s.item, { audio: s.audioTrack, at: this.currentSeconds(), force, here: true })
   }
 
@@ -913,7 +787,7 @@ class PlayerController {
     const s = get()
     if (!s.item) return
     // (the server repackages it for that by itself, or goes on converting what has to be)
-    const force = this.forced === 'transcode' ? this.forced : undefined
+    const force = this.recovery.forced === 'transcode' ? this.recovery.forced : undefined
     void this.play(s.item, { audio: i, at: this.currentSeconds(), force, here: true })
   }
 
@@ -922,8 +796,8 @@ class PlayerController {
     const s = get()
     if (!s.item) return
     // (their choice goes before anything found out here)
-    this.eased = false
-    this.chosen = true
+    this.easing.eased = false
+    this.easing.chosen = true
     tooMuch.drop(itemId(s.item))
     const at = s.item.kind === 'live' ? undefined : this.currentSeconds()
     void this.play(s.item, { quality: q, at, here: true })
@@ -938,16 +812,16 @@ class PlayerController {
   }
 
   /** The video is where it was meant to start */
-  private placed = false
+  placed = false
   /** Where that is (seconds); undefined: where the server says it was left */
-  private startAt: number | undefined
+  startAt: number | undefined
 
   /**
    * How far into it we are (seconds). Until the video is where it was meant to start its own clock says nothing
    * (0:00, for a film that was to go on at an hour), so then it is that place. Undefined: the server is still being
    * asked, and only it knows.
    */
-  private currentSeconds (): number | undefined {
+  currentSeconds (): number | undefined {
     const t = this.video.currentTime
     if (get().item?.kind === 'catchup') return this.catchupBase + t
     if (this.source) return this.ts ? this.ts.playheadTime / 1000 : this.startAt
@@ -958,14 +832,14 @@ class PlayerController {
   // ---------------------------------------------------------------- MPEG-TS, HLS, a plain file
 
   /** Start TS playback at `offset`, snapped back to the previous keyframe for a clean picture. */
-  private async startTs (offset: number) {
+  async startTs (offset: number) {
     const source = this.source!
     const token = this.token
     try {
       this.mpegtsLib ??= await loadMpegts()
     } catch (e) {
       if (token === this.token) {
-        this.fail("Part of the player didn't load. Check the connection, and try again.", errMsg(e))
+        this.recovery.fail("Part of the player didn't load. Check the connection, and try again.", errMsg(e))
       }
       return
     }
@@ -985,20 +859,20 @@ class PlayerController {
       onMedia: (m) => this.setMedia(m, token),
       onError: (msg, format) => {
         if (token !== this.token) return
-        if (format && this.instead(this.currentSeconds(), msg)) return
+        if (format && this.recovery.instead(this.currentSeconds(), msg)) return
         // Live streams glitch (bad packets, timestamp jumps): restart from where we are a few times before giving up
         const now = Date.now()
         this.recoveries = this.recoveries.filter((t) => now - t < 60_000)
         if (this.recoveries.length < 5) {
           this.recoveries.push(now)
-          this.report('started again after an error', msg)
+          this.recovery.report('started again after an error', msg)
           // (a little further on each time: what it choked on is right here)
           const at = this.ts
             ? source.offsetAt(this.ts.playheadTime + (source.live ? 1000 : 2000) * (this.recoveries.length - 1))
             : offset
           this.resetMedia()
           void this.startTs(at)
-        } else this.fail(msg)
+        } else this.recovery.fail(msg)
       },
       onRestart: (at) => { if (token === this.token) { this.resetMedia(); this.startTsAt(at) } },
       onEnded: () => { if (token === this.token) this.onEnded() },
@@ -1063,10 +937,12 @@ class PlayerController {
       mp.on(mpegts.Events.ERROR, (type: string, detail: string, info?: { code?: number, msg?: string }) => {
         if (token !== this.token) return
         const format = type === mpegts.ErrorTypes.MEDIA_ERROR && info?.code === NOT_SUPPORTED
-        if (format && this.instead(this.currentSeconds(), info?.msg || detail)) return
+        if (format && this.recovery.instead(this.currentSeconds(), info?.msg || detail)) return
         const code = info && info.code! > 0 ? info.code : undefined
         if (type === mpegts.ErrorTypes.NETWORK_ERROR) this.refused(code, `${detail}${code ? ' ' + code : ''}`)
-        else if (!this.again(this.breaks.count(this.currentSeconds() ?? 0))) this.fail('Stream error: ' + detail)
+        else if (!this.recovery.again(this.recovery.breaks.count(this.currentSeconds() ?? 0))) {
+          this.recovery.fail('Stream error: ' + detail)
+        }
       })
       mp.on(mpegts.Events.MEDIA_INFO, (mi: unknown) => this.setMedia(fromMpegts(mi), token))
       mp.attachMediaElement(this.video)
@@ -1095,7 +971,7 @@ class PlayerController {
         }
         else {
           if (data.response?.code) this.refused(data.response.code, `HTTP ${data.response.code}`)
-          else this.fail(`Playback error (${data.details})`)
+          else this.recovery.fail(`Playback error (${data.details})`)
         }
       })
       hls.on(Hls.Events.FRAG_LOADED, () => { if (get().reconnecting) set({ reconnecting: 0 }) })
@@ -1150,51 +1026,8 @@ class PlayerController {
     await this.safePlay()
   }
 
-  /** Health check state for files played directly by the browser */
-  private health: { checked: boolean, startCt: number } = { checked: false, startCt: -1 }
-
-  /**
-   * Server, direct play: a few seconds in, is there a picture and sound? If not, the browser can't
-   * decode something it said it could, so ask the server to convert it from where we are.
-   */
-  private checkServerHealth () {
-    const h = this.health
-    const v = this.video as HTMLVideoElement & {
-      webkitAudioDecodedByteCount?: number
-      webkitVideoDecodedByteCount?: number
-      mozHasAudio?: boolean
-    }
-    if (h.checked || v.paused || v.readyState < 2) return
-    if (h.startCt < 0) { h.startCt = v.currentTime; return }
-    if (v.currentTime - h.startCt < 3) return
-    h.checked = true
-    const item = get().item
-    if (!item) return
-    const audioBytes = v.webkitAudioDecodedByteCount
-    // Unknown contents: assume there's a picture to show
-    const direct = this.plan?.type === 'direct'
-    const media = this.plan && 'media' in this.plan ? this.plan.media : undefined
-    const hasVideo = media ? !!media.video : direct || this.plan?.type === 'ts'
-    const noPicture = hasVideo && v.videoWidth === 0
-    const silent = direct && (audioBytes !== undefined
-      ? audioBytes === 0 && (v.webkitVideoDecodedByteCount ?? 1) > 0
-      : v.mozHasAudio === false)
-    if (noPicture) {
-      toast("This device can't show this picture. Converting it on the server…")
-      // (found out once is enough: it takes seconds each time)
-      if (item.kind === 'movie' || item.kind === 'episode') rememberConvertFirst(itemId(item))
-      this.tried.add('remux')
-      this.instead(this.currentSeconds(), 'there was no picture')
-    }
-    else if (silent && (get().audioTracks.length || !media)) {
-      toast('No sound from this file here. Converting the audio on the server…')
-      this.forced = 'remux'
-      void this.play(item, { force: 'remux', at: v.currentTime, auto: true })
-    }
-  }
-
   /** Seconds into the programme at which the current catch-up URL starts */
-  private catchupBase = 0
+  catchupBase = 0
 
   /** Paused by whoever is watching. What the player starts again by itself then stays paused. */
   private held = false
@@ -1220,7 +1053,7 @@ class PlayerController {
     this.video.muted = false
   }
 
-  private async safePlay () {
+  async safePlay () {
     const token = this.token
     const stays = () => { clearTimeout(this.loadTimer); set({ status: 'paused', waiting: false }) }
     if (this.held) { stays(); return }
@@ -1291,15 +1124,15 @@ class PlayerController {
     if (get().status === 'error') { if (on) this.tryAgain(); return }
     this.person({ what: on ? 'play' : 'pause' })
     if (on) {
-      if (this.held) this.resumed = Date.now()
+      if (this.held) this.recovery.resumed = Date.now()
       this.held = false
-      if (!this.video.paused || this.filling) return
+      if (!this.video.paused || this.recovery.filling) return
       if (!this.video.ended || !this.fromTheTop()) void this.safePlay()
       return
     }
     this.held = true
-    if (this.filling) {
-      this.filling = false
+    if (this.recovery.filling) {
+      this.recovery.filling = false
       set({ status: 'paused' })
     } else if (!this.video.paused) this.video.pause()
     // (it is being asked for again: it stays paused when it comes)
@@ -1326,8 +1159,8 @@ class PlayerController {
     this.over = null
     if (s.item && (s.item.kind === 'movie' || s.item.kind === 'episode')) {
       // It had stopped, and was about to be asked for again: then right there
-      if (this.retryTimer !== undefined) {
-        void this.play(s.item, { at: Math.max(0, to), auto: true, force: this.forced })
+      if (this.recovery.retryTimer !== undefined) {
+        void this.play(s.item, { at: Math.max(0, to), auto: true, force: this.recovery.forced })
         return
       }
       // The server is still deciding how to play it, or it hasn't got to its place yet: it starts there instead
@@ -1384,11 +1217,11 @@ class PlayerController {
       return
     }
     if (Number.isFinite(this.video.duration)) {
-      this.wanted = Math.max(0, Math.min(to, this.video.duration - 0.5))
-      this.video.currentTime = this.wanted
+      this.recovery.wanted = Math.max(0, Math.min(to, this.video.duration - 0.5))
+      this.video.currentTime = this.recovery.wanted
     } else if (this.plan?.type === 'direct' && s.item) {
       // The browser can't tell how long it is, so it can't jump in it: the server can
-      this.instead(to, 'the file has no index')
+      this.recovery.instead(to, 'the file has no index')
     }
   }
 
@@ -1426,7 +1259,7 @@ class PlayerController {
       this.streamBase = at
       set({ position: at })
       this.video.src = fetchable(this.streamUrlAt(at))
-      this.addSubtitleTracks(get().subtitles, at)
+      this.subs.addSubtitleTracks(get().subtitles, at)
       if (!still) void this.safePlay()
     })
   }
@@ -1441,70 +1274,14 @@ class PlayerController {
     const at = this.currentSeconds()
     if (at === undefined || at > (p.duration ?? Infinity) - 3) return
     const { item } = get()
-    if (item?.kind === 'catchup') { this.goOn(item, at, 0); return }
+    if (item?.kind === 'catchup') { this.recovery.goOn(item, at, 0); return }
     this.streamFrom(at, get().status === 'paused')
   }
 
   private seekLater: number | undefined
-  private skipSum = 0
-  private skipShown = 0
-  /** How far back and forward there was to skip when the first press came (seconds) */
-  private skipFrom: [number, number] = [-Infinity, Infinity]
-  private skipTimer: ReturnType<typeof setTimeout> | undefined
-  /**
-   * Back or forward by some seconds. The first press jumps at once; presses that follow quickly
-   * (a held key, a controller trigger) are added up and done as one jump, so a converted stream
-   * isn't restarted for every press. The total so far shows on screen.
-   */
-  skip (seconds: number) {
-    const s = get()
-    // (still being asked for, and only the server knows from where on: from there no step leads anywhere)
-    if (!s.item || (s.live && !this.ts) || (!s.live && this.currentSeconds() === undefined)) return
-    if (this.person({ what: 'skip', by: seconds })) return
-    const running = this.skipTimer !== undefined
-    if (!running) this.skipFrom = this.skipRoom()
-    // (no further than there is: held to the end of a five-minute film it said "+14:30", and each press too many
-    // had to be taken back before it went the other way)
-    const [least, most] = this.skipFrom
-    const shown = Math.round(Math.max(least, Math.min(most, this.skipShown + seconds)))
-    seconds = shown - this.skipShown
-    clearTimeout(this.skipTimer)
-    if (running) this.skipSum += seconds; else this.skipNow(seconds)
-    // (a jump that has to ask for the stream again begins a new play, which forgets the skips of the last)
-    this.skipShown = shown
-    const total = shown === 0 ? '0 s' : `${shown > 0 ? '+' : '−'}${fmtSkip(Math.abs(shown))}`
-    osd(total, shown < 0 ? 'back' : 'forward', undefined, running ? this.skipPlace() : undefined)
-    this.skipTimer = setTimeout(() => {
-      this.skipTimer = undefined
-      const n = this.skipSum
-      this.skipSum = 0
-      this.skipShown = 0
-      if (n) this.skipNow(n)
-    }, 450)
-  }
 
-  /** Something else plays now: what was pressed for the last thing isn't for this one */
-  private forgetSkips () {
-    clearTimeout(this.skipTimer)
-    this.skipTimer = undefined
-    this.skipSum = this.skipShown = 0
-  }
-
-  private skipRoom (): [number, number] {
-    const s = get()
-    if (s.timeshift) {
-      return [Math.min(0, (s.bufferStart - s.position) / 1000), Math.max(0, (s.liveEdge - s.position) / 1000)]
-    }
-    const at = this.currentSeconds() ?? s.position
-    return [-at, s.duration > 0 ? Math.max(0, s.duration - at) : Infinity]
-  }
-
-  /** Where the presses so far will land, within what there is */
-  private skipPlace () {
-    const s = get()
-    const [from, to, unit] = s.timeshift ? [s.bufferStart, s.liveEdge, 1000] : [0, s.duration || Infinity, 1]
-    return Math.max(from, Math.min(to, s.position + this.skipSum * unit))
-  }
+  /** Back or forward by some seconds (skipping.ts) */
+  skip (seconds: number) { this.skipping.skip(seconds) }
 
   /**
    * To a place in what the server keeps. In a channel never nearer to live than it plays well: at its very end there
@@ -1518,7 +1295,7 @@ class PlayerController {
     this.behind.reset()
   }
 
-  private skipNow (seconds: number) {
+  skipNow (seconds: number) {
     const s = get()
     if (this.ts) this.seekLive(s.position + seconds * 1000)
     else if (!s.live) this.seek((this.currentSeconds() ?? s.position) + seconds)
@@ -1628,7 +1405,7 @@ class PlayerController {
 
   goLive () { if (!this.person({ what: 'live' })) this.toLive() }
 
-  private toLive () {
+  toLive () {
     this.held = false
     const src = this.remote
     const it = get().item
@@ -1704,7 +1481,7 @@ class PlayerController {
     if (this.plan) this.endStream()
     clearTimeout(this.loadTimer)
     this.watch.end()
-    this.forgetSkips()
+    this.skipping.forgetSkips()
     const saved = this.saveProgress(true)
     this.token++
     this.teardown()
@@ -1723,42 +1500,6 @@ class PlayerController {
     return saved
   }
 
-  // ---------------------------------------------------------------- Recording
-
-  /** Recorded by the server from the channel's tuner (keeps going with this app closed) */
-  async startRecording (opts: { fromProgrammeStart?: boolean, minutes?: number } = {}) {
-    const s = get()
-    if (s.item?.kind !== 'live') { toast('Recording works on live channels.', 'error'); return }
-    try {
-      // (from what is on screen, if that is noticeably behind: also when it counts as live)
-      const from = this.ts && s.liveEdge - s.position > 8000 ? Math.round(this.ts.playheadTime) : undefined
-      const r = await post<Recording & { until: number }>('/api/recordings/start', {
-        channelId: s.item.channel.id,
-        fromProgrammeStart: opts.fromProgrammeStart,
-        minutes: opts.minutes,
-        from: opts.fromProgrammeStart ? undefined : from,
-      })
-      set({ recording: { id: r.id, channelId: r.channelId, started: r.started, until: r.until, title: r.title } })
-      bump(['recordings'])
-      toast(`Recording on the server until ${new Date(r.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. It continues if you close the app.`)
-    } catch (e) { toast('Could not start recording: ' + errMsg(e), 'error') }
-  }
-
-  async stopRecording () {
-    const r = get().recording
-    if (!r) return
-    set({ recording: null })
-    try {
-      await post(`/api/recordings/${r.id}/stop`)
-    } catch (e) {
-      toast('Could not stop the recording: ' + errMsg(e), 'error')
-      bump(['recordings'])
-      return
-    }
-    bump(['recordings'])
-    toast('Recording saved. Find it under Recordings.')
-  }
-
   // ---------------------------------------------------------------- Letting go of what played
 
   private dropTs () {
@@ -1768,7 +1509,7 @@ class PlayerController {
   }
 
   /** Clears a media element that hit an error so a new player can attach. */
-  private resetMedia () {
+  resetMedia () {
     if (this.ts) this.dropTs()
     if (this.video.error) { this.video.removeAttribute('src'); this.video.load() }
   }
@@ -1806,14 +1547,14 @@ class PlayerController {
     this.streamBase = 0
     this.placed = false
     this.startAt = undefined
-    this.stall.reset()
-    this.filling = false
-    this.wanted = -1
+    this.recovery.stall.reset()
+    this.recovery.filling = false
+    this.recovery.wanted = -1
     this.seekLater = undefined
     for (const t of Array.from(this.video.querySelectorAll('track'))) t.remove()
-    clearInterval(this.subTimer)
-    this.captions.stop()
-    this.health = { checked: false, startCt: -1 }
+    clearInterval(this.subs.subTimer)
+    this.subs.captions.stop()
+    this.check.health = { checked: false, startCt: -1 }
     if (this.hls) { try { this.hls.destroy() } catch { /* ignore */ } this.hls = null }
     if (this.mp) {
       try {
@@ -1831,7 +1572,7 @@ class PlayerController {
   }
 
   /** Lets go of what plays, but not of where it was: "Try again" goes on from there */
-  private teardownHere () {
+  teardownHere () {
     const { item } = get()
     const at = item?.kind === 'live' ? undefined : this.currentSeconds()
     this.teardown()
@@ -1843,7 +1584,7 @@ class PlayerController {
   // ---------------------------------------------------------------- Another version, stopped by an admin, errors
 
   /** Versions of the current channel that failed (for automatic fallback to the next quality) */
-  private variantTried = new Set<string>()
+  variantTried = new Set<string>()
   private variantGroup = ''
 
   /** Play another quality version of the current channel (keeps the list of versions). `auto`: this one doesn't work */
@@ -1882,8 +1623,8 @@ class PlayerController {
   private stopWith (error: string) {
     clearTimeout(this.loadTimer)
     // (it may just have been about to be asked for again)
-    clearTimeout(this.retryTimer)
-    this.retryTimer = undefined
+    clearTimeout(this.recovery.retryTimer)
+    this.recovery.retryTimer = undefined
     this.token++
     this.saveProgress(true)
     this.teardownHere()
@@ -1917,149 +1658,16 @@ class PlayerController {
 
   /** The stream wasn't to be had: said in words here, and as it came in the server's log */
   private refused (status: number | undefined, detail: string) {
-    if (status === 404 && this.withoutBeginning(detail)) return
+    if (status === 404 && this.recovery.withoutBeginning(detail)) return
     // The server has waited for a full archive for as long as a browser lets it: once more, as one provider was seen
     // to go on counting a stream for five minutes after it ended
     const it = get().item
-    if (status === 458 && it?.kind === 'catchup' && get().waiting && this.fullWaits++ < 1) {
+    if (status === 458 && it?.kind === 'catchup' && get().waiting && this.recovery.fullWaits++ < 1) {
       void this.play(it, { auto: true })
       return
     }
     const passing = status === undefined || status >= 500 || [409, 429, 458].includes(status)
-    this.fail(refusedInWords(status, get().item?.kind === 'catchup'), detail, passing)
-  }
-
-  /** Sources whose archive goes back less far than they say, as was found out: not asked for what has gone again */
-  private keepsLess = new Set<string>()
-  /** A programme begun later than asked, as its beginning has left the archive: said once it plays */
-  private begunLater: PlayItem | null = null
-  /** The archive hasn't got this from its beginning on, but perhaps the rest of it: true, and that is tried */
-  private withoutBeginning (detail: string): boolean {
-    const it = get().item
-    if (it?.kind !== 'catchup' || this.lastGood.item === it) return false
-    const from = laterStart(it.channel, it.from)
-    if (!from || from > it.programme.stop - 5 * 60_000) return false
-    this.report('could not start at its beginning, trying a little later', detail)
-    this.begunLater = { ...it, from }
-    void this.play(this.begunLater, { here: true })
-    return true
-  }
-
-  /** The channel that was on when an earlier part of it was asked for from the archive */
-  private cameFrom: PlayItem | null = null
-
-  /** What is on was playing a moment ago (or paused since), from the beginning or after an earlier mishap */
-  private playedLately () {
-    // (nor is the time held against it that it waited for a provider who was full)
-    return sameThing(this.lastGood.item, get().item)
-      && (this.fullWaits > 0 || askAfter(0, Date.now() - this.lastGood.at, false) !== undefined)
-  }
-
-  /** Nothing answered the last time a channel was asked for: not the channel's fault (askAfter) */
-  private away = false
-  /** A channel that was on is asked for until the network is back, unless another provider may have it */
-  private waitsForNetwork (it: PlayItem | null): boolean {
-    const last = this.lastGood.item
-    if (!this.away || it?.kind !== 'live' || last?.kind !== 'live') return false
-    const streams = last.channel.variants ?? []
-    if (!sameThing(last, it) && !streams.some((v) => v.id === it.channel.id)) return false
-    if (streams.some((v) => v.sourceId !== it.channel.sourceId && !this.variantTried.has(v.id))) return false
-    return askAfter(this.retries, Date.now() - this.lastGood.at, true) !== undefined
-  }
-
-  /**
-   * What stopped by itself goes on by itself, from where it was: after a moment, and after a longer wait each time
-   * that didn't help. `n`: it broke right there, as it did this often before (Breaks), so on a little after it.
-   * False: it has had its goes.
-   */
-  private again (n?: number): boolean {
-    const it = get().item
-    const after = askAfter(this.retries, 0, this.waitsForNetwork(it))
-    if (!it || after === undefined || (n ?? 0) > ENOUGH) return false
-    const at = this.currentSeconds()
-    this.wasAt = at === undefined ? undefined : { at, when: Date.now() }
-    const wait = n === undefined ? after : 300
-    this.retries++
-    const broken = !!this.video.error
-    this.resetMedia()
-    // (the video has been let go of and says 0:00: that was shown, and remembered as the place to go on from)
-    if (broken && at !== undefined) {
-      if (it.kind === 'catchup') this.catchupBase = at
-      else { this.placed = false; this.startAt = at }
-    }
-    clearTimeout(this.loadTimer)
-    clearTimeout(this.retryTimer)
-    set({ status: 'buffering', reconnecting: this.retries, error: null, waiting: false })
-    const token = this.token
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined
-      if (token !== this.token || get().item !== it) return
-      // (what was in hand has gone on playing meanwhile)
-      const now = this.currentSeconds()
-      this.goOn(it, at === undefined || now === undefined ? at : Math.max(at, now), n ?? 0)
-    }, wait)
-    return true
-  }
-
-  private goOn (it: PlayItem, at: number | undefined, n: number) {
-    if (it.kind === 'live' || at === undefined) void this.play(it, { auto: true, force: this.forced })
-    else if (it.kind !== 'catchup') void this.play(it, { at: filmFrom(at, n), auto: true, force: this.forced })
-    else {
-      const { programme } = it
-      const from = programmeFrom(programme, programme.start + at * 1000, n)
-      if (programme.stop > Date.now() && from > Date.now() - NEARLY_NOW) this.toLive()
-      else if (from >= programme.stop) {
-        // (it was "getting it going again": over, it says so, not that for ever)
-        set({ status: 'paused', reconnecting: 0 })
-        this.onEnded()
-      } else void this.play({ ...it, from }, { auto: true })
-    }
-  }
-
-  /**
-   * `passing`: it may be over in a moment, so something that was playing is worth asking for again. `away`: nothing
-   * answered at all.
-   */
-  private fail (message: string, detail = message, passing = true, away = false) {
-    const it = get().item
-    this.away = away
-    // The smaller picture was our idea, and the server can't make it now: the full one, jerky or not. For a
-    // while, not for good: a TV app's page lives for days, and what failed may have been the channel. And not
-    // when nothing answered at all, which says nothing of what the server can make.
-    if (it && this.eased && !away) {
-      this.report('no smaller picture', detail)
-      this.eased = false
-      this.cantEase = Date.now() + CANT_EASE_FOR
-      tooMuch.drop(itemId(it))
-      const at = it.kind === 'live' ? undefined : this.currentSeconds()
-      void this.play(it, { quality: '', auto: true, at, here: true })
-      return
-    }
-    const played = this.playedLately()
-    this.report('failed', detail)
-    // Going back in a channel that plays must not end with nothing playing
-    if (it?.kind === 'catchup' && this.cameFrom && !played) {
-      toast(`${message} Back to live.`, 'error')
-      void this.play(this.cameFrom, { here: true })
-      return
-    }
-    // What was playing a moment ago is worth another go, and another after a longer wait: a provider that
-    // hung up, or a network that went, is usually back within a minute. Nobody should have to press anything.
-    if (passing && (played || this.waitsForNetwork(it)) && this.again()) return
-    if (it?.kind === 'live' && (it.channel.variants?.length ?? 0) > 1) {
-      this.variantTried.add(it.channel.id)
-      const next = it.channel.variants!.find((v) => !this.variantTried.has(v.id))
-      if (next) {
-        toast(`${it.channel.quality && it.channel.quality !== 'Default' ? it.channel.quality : 'This stream'} isn't working, trying ${next.quality && next.quality !== 'Default' ? next.quality : 'another stream'}…`)
-        this.retries = 0
-        this.playVariant(next, true)
-        return
-      }
-    }
-    clearTimeout(this.loadTimer)
-    // (nobody watches an error: the provider's stream is let go of)
-    void this.remote?.close()
-    set({ status: 'error', error: message, waiting: false })
+    this.recovery.fail(refusedInWords(status, get().item?.kind === 'catchup'), detail, passing)
   }
 
   private onVideoError () {
@@ -2067,15 +1675,15 @@ class PlayerController {
     if (!s.item || this.ts || this.hls || this.mp) return // libraries report their own errors
     const err = this.video.error
     if (!err) return
-    if (this.anotherWay(err.code, err.message)) return
+    if (this.recovery.anotherWay(err.code, err.message)) return
     // An iPhone gives up on a programme from the archive sooner than the server does, too
     if (s.waiting && s.item.kind === 'catchup') {
-      if (this.fullWaits++ < FULL_WAITS) { void this.play(s.item, { auto: true }); return }
-      this.fail(refusedInWords(458, true), 'the provider stayed full', false)
+      if (this.recovery.fullWaits++ < FULL_WAITS) { void this.play(s.item, { auto: true }); return }
+      this.recovery.fail(refusedInWords(458, true), 'the provider stayed full', false)
       return
     }
     // (an iPhone's own player doesn't say what was answered)
-    if (this.withoutBeginning(err.message || `error ${err.code}`)) return
+    if (this.recovery.withoutBeginning(err.message || `error ${err.code}`)) return
     // An iPhone gives up on a channel sooner than the server does, which is still asking the provider for it
     if (s.waiting && s.item.kind === 'live') { void this.play(s.item, { auto: true }); return }
     const msgs: Record<number, string> = {
@@ -2086,7 +1694,7 @@ class PlayerController {
     }
     // (a film has been asked for again, and in every other way, by the time it gets here)
     const tried = this.plan?.type === 'direct' || this.plan?.type === 'stream'
-    this.fail(msgs[err.code] || err.message || 'Playback failed.', err.message || `error ${err.code}`, !tried)
+    this.recovery.fail(msgs[err.code] || err.message || 'Playback failed.', err.message || `error ${err.code}`, !tried)
   }
 
   // ---------------------------------------------------------------- The end, and what comes after it
@@ -2108,7 +1716,7 @@ class PlayerController {
   get now () { return get() }
 
   /** `asked`: somebody said that this was the end, and so what comes next is wanted */
-  private onEnded (asked = false) {
+  onEnded (asked = false) {
     const s = get()
     if (this.whenOver() || this.led) return
     // TV layout: the picture in the corner goes when it is over, not stay there on its last frame
@@ -2171,451 +1779,20 @@ class PlayerController {
    * match other devices. "Go live" brings it back here. (Five seconds: enough to sit out a provider
    * hanging up and being called again.)
    */
-  private startLive (src: RemoteTunerSource) {
+  startLive (src: RemoteTunerSource) {
     this.behind.reset()
     void this.startTs(Math.max(src.start, src.offsetAt(src.timeAt(src.total) - LIVE_BACK)))
   }
 
   /** Whether it still counts as live, or somebody has gone back in it */
   private behind = new BehindLive()
-
-  // ---------------------------------------------------------------- Helping itself: a picture that stands still
-
-  // Keeping it going. Whatever goes wrong, the player tries the next thing by itself; the person only
-  // hears about it when there is nothing left to try. What happened goes into the server's log.
-  private stall = new StallWatch()
-  /** What was last seen playing properly, when, and which way (playMode) */
-  private lastGood: { item: PlayItem | null, at: number, since: number, how: string } = {
-    item: null, at: 0, since: 0, how: '',
-  }
-  /** Goes at something that stopped, since it last played well */
-  private retries = 0
-  /** Where it stopped before */
-  private breaks = new Breaks()
-  /** Set while it waits to be asked for again */
-  private retryTimer: ReturnType<typeof setTimeout> | undefined
-  /** When this was last looked at: a computer or a phone that slept didn't look */
-  private looked = Date.now()
-
-  /** Is the picture moving when it should be? If not: what can be done about it, gentlest first */
-  private keepGoing () {
-    const s = get()
-    const v = this.video
-    const now = performance.now()
-    // Time it was paused or asleep isn't held against it: it was playing until then
-    const slept = Date.now() - this.looked
-    this.looked = Date.now()
-    if (slept > 5000) this.lastGood.at += slept
-    if (s.status === 'paused' && this.lastGood.item === s.item) {
-      this.lastGood.at = this.lastGood.since = Date.now()
-    }
-    if (!v.paused && v.readyState >= 3 && s.status === 'playing') {
-      const going = this.lastGood.item === s.item && Date.now() - this.lastGood.at < 2000
-      if (this.begunLater) {
-        if (this.begunLater === s.item && s.item.kind === 'catchup') {
-          this.keepsLess.add(s.item.channel.sourceId)
-          toast(`Your provider no longer has the beginning. Playing from ${fmtTime(s.item.from)}.`)
-        }
-        this.begunLater = null
-      }
-      this.lastGood = {
-        item: s.item, at: Date.now(), since: going ? this.lastGood.since : Date.now(), how: s.playMode,
-      }
-      // Twenty seconds without a hitch: whatever it was is over, and the next thing gets all its goes
-      if (Date.now() - this.lastGood.since > 20_000) {
-        this.retries = 0
-        this.fullWaits = 0
-        this.eased = false
-        this.variantTried.clear()
-      }
-    }
-    const ranges: [number, number][] = []
-    for (let i = 0; i < v.buffered.length; i++) ranges.push([v.buffered.start(i), v.buffered.end(i)])
-    if (s.stillsOfSeen && s.status === 'playing') {
-      const at = this.currentSeconds()
-      if (at !== undefined) this.seen.add(at - 1, at + Math.max(1, inHand(v)))
-    }
-    if (v.currentTime !== this.moved.time) this.moved = { time: v.currentTime, at: Date.now(), ...this.decoded() }
-    const started = s.status !== 'error' && (this.lastGood.item === s.item || ranges.length > 0)
-    // (stuck, as against busy: it says it has nothing to show, and has decoded nothing since it stopped. Only
-    // where the browser counts what it decodes at all.)
-    const done = this.decoded()
-    const dead = v.readyState < 3 && this.moved.pictures > 0
-      && done.pictures === this.moved.pictures && done.sound === this.moved.sound
-    const cure = this.stall.look({
-      now,
-      time: v.currentTime,
-      running: started && !v.paused && !v.seeking && !v.ended && !this.filling,
-      ranges,
-      more: this.moreToHave(),
-      dead,
-    })
-    if (cure) this.apply(cure)
-    else this.easeIfNeeded(now)
-  }
-
-  private moreToHave () {
-    if (this.ts && this.source) {
-      const rate = this.remote?.bitrate || 500_000
-      // The server has gone on for a good while since what is on screen, so it isn't the provider
-      return this.source.total - this.source.offsetAt(this.ts.playheadTime) > rate * 4
-    }
-    // A file is there to be had, but a disk that has to wake up, or a conversion getting going, takes its time
-    return !get().live && this.stall.still(performance.now()) > 18_000
-  }
-
-  /** When it was last paused, and when play was pressed after that: how long it took to go on is worth knowing */
-  private pausedAt = 0
-  private resumed = 0
-  private wentOn () {
-    const took = Date.now() - this.resumed
-    if (this.resumed && this.pausedAt && took > 4000 && took < 600_000) {
-      const pause = Math.round((this.resumed - this.pausedAt) / 1000)
-      this.report('was slow to go on', `${(took / 1000).toFixed(1)} s, after a pause of ${pause} s`)
-    }
-    this.resumed = 0
-  }
-
-  /** The parts of a provider's film that have been read here: of those there are pictures (seenParts.ts) */
-  readonly seen = new SeenParts()
-
-  /** When the browser last said it was waiting; and what it had decoded when the picture last moved */
-  private saidWaiting = 0
-  private moved = { time: -1, at: 0, pictures: 0, sound: 0 }
-  private decoded () {
-    const v = this.video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }
-    // (asked twice a second on every kind of device: none of it may be taken for granted)
-    return { pictures: v.getVideoPlaybackQuality?.()?.totalVideoFrames ?? 0, sound: v.webkitAudioDecodedByteCount ?? 0 }
-  }
-
-  /**
-   * What the browser was doing while the picture stood still, for the log: a picture that stands still with
-   * seconds in hand is the browser's own doing, and which of the two it has stopped decoding says where it is stuck.
-   */
-  private standing () {
-    const v = this.video
-    const now = this.decoded()
-    const said = this.saidWaiting > this.moved.at
-      ? `, it said it was waiting ${((Date.now() - this.saidWaiting) / 1000).toFixed(1)} s ago`
-      : ''
-    // (what it has, the first few stretches of it; and whether this has played at all yet)
-    const has: string[] = []
-    for (let i = 0; i < Math.min(3, v.buffered.length); i++) {
-      has.push(`${v.buffered.start(i).toFixed(2)}-${v.buffered.end(i).toFixed(2)}`)
-    }
-    const begun = this.lastGood.item === get().item ? '' : ', not played yet'
-    return `${inHand(v).toFixed(1)} s in hand of ${has.join(' ') || 'nothing'}, ready ${v.readyState}${said}${begun}, `
-      + `decoded since it stopped: ${now.pictures - this.moved.pictures} pictures, `
-      + `${Math.round((now.sound - this.moved.sound) / 1000)} kB of sound`
-  }
-
-  private apply (cure: Cure) {
-    const v = this.video
-    const s = get()
-    if (cure.do === 'jump') {
-      const how = `at ${v.currentTime.toFixed(1)}, went on at ${cure.to.toFixed(1)}`
-      this.report('stood still', `${how} (${this.standing()})`)
-      v.currentTime = cure.to
-      return
-    }
-    const at = this.currentSeconds() ?? 0
-    const n = s.live ? 0 : this.breaks.count(at)
-    this.report('stood still', `started again (${this.ts || s.live ? cure.tries : n + 1})`)
-    if (this.ts && this.source) {
-      // Live, or nearly: back to live. Someone further back stays there, a little further on.
-      const src = this.remote
-      const near = src && s.liveEdge - s.position < 30_000
-      const on = this.source.offsetAt(this.ts.playheadTime + 1000 * (2 * cure.tries - 1))
-      if (cure.tries > 3 && src && s.item) { void this.play(s.item, { auto: true }); return }
-      this.resetMedia()
-      if (near) this.startLive(src); else void this.startTs(on)
-    } else if (n > 0 && this.plan?.type === 'direct') this.instead(at, 'the player got stuck in it')
-    else if (!this.again(s.live ? undefined : n)) {
-      this.fail('It stops here every time, and going on a little further did not help.', 'stuck for good', false)
-    }
-  }
-
-  // A picture this device can't keep up with: the same in 720p (keepsUp.ts)
-  private keeps = new KeepsUp()
-  /** 720p was asked for because this device couldn't keep up, and hasn't played for long yet: it may be refused */
-  private eased = false
-  /** Somebody chose a quality for what plays: it stays that */
-  private chosen = false
-  /** The server couldn't make a smaller picture: not asked again until the page starts again */
-  private cantEase = 0
   /** Another device keeps in step with this one (app/together.ts): two qualities have two clocks */
   leads = false
-  private mayEase () {
-    return modest() && Date.now() > this.cantEase && !nativeHlsOnly() && !this.led && !this.leads
-      && /^(original|1080p)$/.test(settingsStore.get().streamQuality)
-  }
-
-  private easeIfNeeded (now: number) {
-    const s = get()
-    const v = this.video
-    const q = v.getVideoPlaybackQuality?.()
-    const steady = s.status === 'playing' && !v.paused && !v.seeking && v.playbackRate === 1
-      && document.visibilityState === 'visible'
-    // (asked all the same while it may not help, or the count would begin in the middle of something)
-    const behind = !!q && this.keeps.look({ now, total: q.totalVideoFrames, lost: q.droppedVideoFrames, steady })
-    if (!behind || !s.item || this.chosen || s.quality === EASED || s.height <= 720 || !this.mayEase()) return
-    // (a programme from the archive and a recording come as they are: asked for in 720p, they only began again)
-    if (!/^(live|movie|episode)$/.test(s.item.kind)) return
-    this.keeps.reset()
-    this.report('too much for this device', `${s.width} × ${s.height}: ${q.droppedVideoFrames} of ${q.totalVideoFrames} pictures not shown`)
-    tooMuch.add(itemId(s.item))
-    this.eased = true
-    toast("This device can't keep up with the picture, so it plays in 720p here. You can change that under Quality.")
-    const at = s.item.kind === 'live' ? undefined : this.currentSeconds()
-    void this.play(s.item, { quality: EASED, auto: true, at, here: true })
-  }
-
-  // Live: filling up. A stream that arrives exactly as fast as it plays never gets a second in
-  // hand again once it has run dry: it stutters at every breath the network takes. So then it holds
-  // still for a moment, once, and goes on with something to spare.
-  private filling = false
-  private reserve = 1.5
-  /** When filling up last came to nothing: then it isn't a breath of the network, and StallWatch has to look */
-  private unfilled = -Infinity
-  private ranDry () {
-    const ts = this.ts
-    if (
-      !ts
-      || Date.now() - this.unfilled < 20_000
-      || !this.source?.live
-      || this.filling
-      || this.video.seeking
-      || this.lastGood.item !== get().item
-      || ts.bufferedAhead() > 0.5
-    ) {
-      return
-    }
-    const token = this.token
-    const until = Date.now() + 12_000
-    this.filling = true
-    this.video.pause()
-    set({ status: 'buffering' })
-    const look = () => {
-      if (token !== this.token || !this.filling) return
-      const restarted = this.ts !== ts
-      if (restarted || ts.bufferedAhead() >= this.reserve || Date.now() > until) {
-        this.filling = false
-        if (!restarted && ts.bufferedAhead() < this.reserve) this.unfilled = Date.now()
-        // (a stream that keeps running dry gets more in hand each time)
-        this.reserve = Math.min(5, this.reserve + 0.75)
-        if (!restarted) void this.safePlay()
-        return
-      }
-      setTimeout(look, 100)
-    }
-    look()
-  }
-
-  // ---------------------------------------------------------------- Helping itself: another way of playing a file
-
-  /** Ways of playing the current file that did not work */
-  private tried = new Set<string>()
-  private forced: 'remux' | 'transcode' | undefined
-  /** Channels whose catch-up has a picture this device can't show: converted straight away from then on */
-  private unshown = new Set<string>()
-
-  /** The browser gave up on a file. True when there is another way, and it is being tried. */
-  private anotherWay (code: number, detail: string): boolean {
-    const s = get()
-    const p = this.plan
-    if (!s.item || s.live) return false
-    // (catch-up as it is: the player library says what is wrong with it. An iPhone only says it can't decode it.)
-    if (p?.type !== 'direct' && p?.type !== 'stream' && !(s.item.kind === 'catchup' && code === 3)) return false
-    // The connection broke (it is the network, or it was playing this very way): the same again, from here
-    if (code === 2 || (code === 4 && this.playedLately() && this.lastGood.how === s.playMode)) {
-      this.report('lost the connection', detail)
-      if (this.again()) return true
-    }
-    return this.instead(this.currentSeconds(), detail || `error ${code}`)
-  }
-
-  /**
-   * Plays the same file another way: repackaged by the server, and if that won't do, converted. False when all
-   * have been tried.
-   */
-  private instead (at: number | undefined, why: string): boolean {
-    const s = get()
-    const p = this.plan
-    if (!s.item || s.live) return false
-    const now = p?.type === 'stream' ? p.mode : 'direct'
-    this.tried.add(now)
-    // (what was asked for isn't always what the server found possible)
-    if (this.forced) this.tried.add(this.forced)
-    // (a recording or catch-up is repackaged already, as far as that is any help)
-    const ways = s.item.kind === 'movie' || s.item.kind === 'episode'
-      ? ['remux', 'transcode'] as const : ['transcode'] as const
-    const next = ways.find((m) => !this.tried.has(m))
-    this.report(
-      `could not play it ${now === 'direct' ? 'as it is' : now === 'remux' ? 'repackaged' : 'converted'}`,
-      why
-    )
-    if (!next) return false
-    this.forced = next
-    if (s.item.kind === 'catchup') {
-      this.unshown.add(s.item.channel.id)
-      this.goOn(s.item, at, 0)
-    } else void this.play(s.item, { at, auto: true, force: next, audio: s.audioTrack })
-    return true
-  }
-
-  /** Where a jump in a file was meant to go */
-  private wanted = -1
-  /** A jump has been made. A file without an index can only be played from where it is: then the server does it. */
-  private landed () {
-    const to = this.wanted
-    this.wanted = -1
-    if (to < 0 || this.plan?.type !== 'direct' || Math.abs(this.video.currentTime - to) < 15) return
-    this.instead(to, 'it cannot be jumped in')
-  }
-
-  /**
-   * A conversion that breaks off looks like the end of the film. When there should be a good deal more,
-   * it goes on from there: true. When it breaks off again and again there is no more to be had, and that is said:
-   * it isn't over, and what comes after it isn't to begin.
-   */
-  private brokeOff (): boolean {
-    const s = get()
-    if (!s.item || s.live || s.item.kind === 'catchup') return false
-    if (this.plan?.type !== 'stream' && this.plan?.type !== 'direct') return false
-    const at = this.currentSeconds()
-    if (at === undefined) return false
-    // A recording still being made has more to it by now: on from there, once there is a little
-    if (this.plan.type === 'stream' && this.plan.inProgress) {
-      const item = s.item
-      const token = this.token
-      set({ status: 'buffering' })
-      this.retryTimer = setTimeout(() => {
-        if (token === this.token) void this.play(item, { at, auto: true, force: this.forced })
-      }, 6000)
-      return true
-    }
-    const whole = 'duration' in this.plan ? this.plan.duration ?? 0 : 0
-    if (whole < 60 || at > whole - Math.max(20, whole * 0.02)) return false
-    const n = this.breaks.count(at)
-    if (n > 2) {
-      const it = s.item.kind === 'recording' ? 'recording' : 'film'
-      this.fail(`This ${it} stops here, before its end. Trying again later may help.`, 'it breaks off here', false)
-      return true
-    }
-    this.report('broke off', `at ${Math.round(at)} of ${Math.round(whole)} s`)
-    return this.again(n)
-  }
-
-  /**
-   * What the archive sends of a programme that is still on ends where it was when it was asked for. There is more
-   * of it by now: on from there, or live once that is where it has got to. The same when a provider hangs up in
-   * the middle of a programme. True: it goes on.
-   */
-  private archiveEnded (): boolean {
-    const it = get().item
-    if (it?.kind !== 'catchup') return false
-    const { start, stop } = it.programme
-    const at = start + (this.catchupBase + this.video.currentTime) * 1000
-    const now = Date.now()
-    if (at > stop - 90_000) return false
-    // (hardly anything came: asking again brings no more)
-    const little = at - it.from < 90_000
-    if (stop > now && (little || at > now - 2 * NEARLY_NOW)) { this.toLive(); return true }
-    this.report('broke off', `at ${Math.round((at - start) / 1000)} of ${Math.round((stop - start) / 1000)} s`)
-    return this.again(this.breaks.count((at - start) / 1000))
-  }
-
-  /** Something stopped by itself: is it over, or does it go on? */
-  private goesOn () { return this.brokeOff() || this.archiveEnded() }
-
-  // ---------------------------------------------------------------- Keeping track: the log, the position
-
-  private reported = new Map<string, number>()
-  /**
-   * Tells the server what went wrong here, for its log: it is the only way to find out why a TV stuttered last
-   * night
-   */
-  private report (what: string, detail: string) {
-    const s = get()
-    if (!s.item) return
-    const now = Date.now()
-    if (now - (this.reported.get(what) ?? 0) < 10_000) return
-    this.reported.set(what, now)
-    const token = this.token
-    console.warn('Playback:', what, detail)
-    const body = {
-      what,
-      detail: detail.slice(0, 300),
-      kind: s.item.kind,
-      id: itemId(s.item),
-      at: Math.round(s.live ? (s.position - s.liveEdge) / 1000 : s.position),
-      how: s.playMode,
-    }
-    void api<{ why?: string, full?: boolean, final?: boolean, counting?: boolean }>('/api/play/problem', {
-      method: 'POST',
-      body: JSON.stringify(body),
-      headers: { 'content-type': 'application/json' },
-      quiet: true,
-    }).then((r) => {
-      if (!r?.why || get().item !== s.item) return
-      // No other way of playing it will do better (the file is gone, its media server is off): whatever is being
-      // tried by now is given up, and the reason shown. Left to itself it went through every way first.
-      if (r.final && get().status !== 'error') {
-        this.token++
-        clearTimeout(this.loadTimer)
-        clearTimeout(this.retryTimer)
-        this.teardownHere()
-        set({ status: 'error', error: r.why, busy: [], reconnecting: 0, waiting: false })
-        return
-      }
-      if (token !== this.token) return
-      // The provider still counts a stream that ended: a film that was only just picked waits for that as well
-      if (r.counting && get().status === 'error' && s.item && this.waitsForRoom(s.item, true)) return
-      // Given up: the server may know better why than the browser does
-      if (get().status === 'error') set({ error: r.why })
-      // About to be asked for again, and the provider is full: asking on and on would only make that last
-      // (unless it plays again by now, or somebody paused it: the answer comes late)
-      else if (r.full && get().status !== 'playing' && get().status !== 'paused') {
-        clearTimeout(this.retryTimer)
-        if (!s.item || !this.waitsForRoom(s.item, r.counting)) this.fail(r.why, r.why, false)
-      }
-    }).catch(() => undefined)
-  }
-
-  /** How often the provider was full for the film that plays, since it last played well */
-  private fullWaits = 0
-  /** Where it was when it was last about to be asked for again: once the video is let go of, it no longer says */
-  private wasAt: { at: number, when: number } | undefined
-  /**
-   * A film that was playing, and its provider says it is full: it still counts the stream that ended when the
-   * film was paused or skipped in, and lets go of it within minutes. It is asked again every half minute, without
-   * anybody pressing anything, and the player says that it waits. One that never played only where the provider
-   * still `counts` a stream that is over: somebody here may have it for hours. False: the reason is shown.
-   */
-  private waitsForRoom (it: PlayItem, counts = false): boolean {
-    const film = it.kind === 'movie' || it.kind === 'episode'
-    if (!film || this.fullWaits >= FULL_WAITS || (!counts && this.lastGood.item !== it)) return false
-    this.fullWaits++
-    // (one that never played was refused in every way there is of playing it, which says nothing about them)
-    if (this.lastGood.item !== it && !convertFirst(itemId(it))) {
-      this.tried.clear()
-      this.forced = undefined
-    }
-    const at = this.wasAt && Date.now() - this.wasAt.when < 60_000 ? this.wasAt.at : this.currentSeconds()
-    const token = this.token
-    clearTimeout(this.loadTimer)
-    set({ status: 'buffering', waiting: true, error: null, reconnecting: 0 })
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined
-      if (token === this.token && get().item === it) this.goOn(it, at, 0)
-    }, FULL_WAIT_MS)
-    return true
-  }
 
   private update () {
     const s = get()
     if (!s.item) return
-    this.keepGoing()
+    this.recovery.keepGoing()
     this.watch.tick(!this.video.paused && !this.video.ended && this.video.readyState >= 3)
     if (this.ts && this.source) {
       const live = this.source.live
@@ -2638,10 +1815,10 @@ class PlayerController {
         position: this.catchupBase + this.video.currentTime,
         duration: (s.item.programme.stop - s.item.programme.start) / 1000,
       })
-      if (this.plan?.type === 'ts') this.checkServerHealth()
+      if (this.plan?.type === 'ts') this.check.checkServerHealth()
     } else if (this.plan?.type === 'stream') {
       set({ position: this.currentSeconds() ?? s.position, duration: this.plan.duration ?? 0 })
-      if (this.plan.mode === 'remux') this.checkServerHealth()
+      if (this.plan.mode === 'remux') this.check.checkServerHealth()
       this.saveProgress()
       // (a recording counts in ms: let go of, it stays where it was)
     } else if (!s.live && !this.source && !s.timeshift) {
@@ -2652,7 +1829,7 @@ class PlayerController {
           : (this.plan && 'duration' in this.plan ? this.plan.duration ?? 0 : 0),
       })
       this.saveProgress()
-      if (this.plan?.type === 'direct') this.checkServerHealth()
+      if (this.plan?.type === 'direct') this.check.checkServerHealth()
     }
   }
 
@@ -2683,7 +1860,7 @@ class PlayerController {
       },
       force,
       // (a provider's film: which parts of it have played, for the pictures on the seek bar later on)
-      s.stillsOfSeen ? this.seen.all() : undefined
+      s.stillsOfSeen ? this.recovery.seen.all() : undefined
     )
       .then(() => { if (force) bump(['progress']) }).catch(() => undefined)
   }

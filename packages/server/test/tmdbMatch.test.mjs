@@ -46,7 +46,7 @@ const FILMS = [
   [194, 'Amélie', 2001, "Le Fabuleux Destin d'Amélie Poulain"], [5, 'The Stranger', 1946],
 ].map(([id, title, year, original]) => ({ id, title, release_date: `${year}-05-01`, original_title: original ?? title }))
 let down = false
-meta.tmdb = async (path, params = {}) => {
+meta.tmdb.get = async (path, params = {}) => {
   if (down) throw new Error('TMDB HTTP 503')
   if (!path.startsWith('/search/')) return FILMS.find((f) => path.endsWith('/' + f.id))
   const words = params.query.toLowerCase()
@@ -107,14 +107,14 @@ test('films that were given one of another year are looked up anew, once', () =>
 
 test('while the lists of the day are asked for, those of the day before stay', async () => {
   const picks = new Picks(app, meta)
-  const real = meta.tmdb
+  const real = meta.tmdb.get
   meta.cachePut('picks:movie', { at: 1, lists: { 'genre:28': [{ tmdbId: 1, kind: 'movie', title: 'x' }] } })
-  meta.tmdb = async (path) => {
+  meta.tmdb.get = async (path) => {
     if (path.startsWith('/discover/')) throw new Error('no more')
     return { results: [{ id: 2, title: 'y' }] }
   }
   await assert.rejects(picks.ask('movie'))
-  meta.tmdb = real
+  meta.tmdb.get = real
   assert.deepEqual(Object.keys(meta.cacheGet('picks:movie').lists).sort(), ['fresh', 'genre:28', 'popular', 'trending'])
 })
 

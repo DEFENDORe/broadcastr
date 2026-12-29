@@ -65,7 +65,7 @@ export function Timeline ({ programme }: { programme?: Programme }) {
   const looking = drag ?? hover?.v ?? null
   // (none of what the server kept before live, nor of the parts of a provider's film that haven't played here)
   const place = looking === null || looking < kept ? null : looking / (ms ? 1000 : 1)
-  const still = useStill(s.stills, place !== null && s.stillsOfSeen && !player.seen.has(place) ? null : place)
+  const still = useStill(s.stills, place !== null && s.stillsOfSeen && !player.recovery.seen.has(place) ? null : place)
   const onMove = (e: React.PointerEvent) => {
     const r = track.current?.getBoundingClientRect()
     if (!r || max <= min) return

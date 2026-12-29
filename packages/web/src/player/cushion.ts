@@ -1,7 +1,7 @@
 // A channel shows its first picture as soon as it is there, not once there is something in hand against a breath of
 // the network: a provider that sends no faster than it plays took most of a second over that, with the picture
 // decoded and waiting. What is in hand is made up while it plays instead, by playing a little slower than live.
-// Plain sums, tested (packages/web/test/cushion.test.mjs); controller.ts looks, and does it.
+// Plain sums, tested (packages/web/test/cushion.test.mjs); recovery.ts looks, and does it.
 
 /** So much in hand is enough to go on with (seconds) */
 const CUSHION = 1.5

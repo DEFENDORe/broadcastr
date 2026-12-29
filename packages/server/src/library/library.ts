@@ -2,7 +2,7 @@
 // reads file names, .nfo files and local artwork, and ffprobes new files. Items show up in Movies
 // and Series next to your IPTV content, under a virtual source per library.
 
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
@@ -20,17 +20,11 @@ import {
 } from '../db/rows'
 import { carryOver, renumbered, showIdOf, type Move } from './carry'
 import { isUnder, look, statsOf, unfinished, withoutPieces, type KnownFile } from './look'
-import { FolderWatch } from './watch'
-import {
-  IMAGE_EXT, READ_BY, discOf, idHints, movieNameOf, parseEpisodeName, parseMovieName, readNfo, seasonOf, showOf,
-} from './names'
+import { READ_BY, discOf, idHints, movieNameOf, parseEpisodeName, parseMovieName, seasonOf, showOf } from './names'
+import { Watching } from './watching'
+import { Beside, type Listings } from './beside'
 
 const ph = (cols: string) => cols.split(',').map(() => '?').join(', ')
-
-/** After a change: wait until nothing has happened for this long… (ms) */
-const QUIET = 3000
-/** …but no longer than this, for a folder in which something is always going on */
-const PATIENCE = 60_000
 /** One that was still being copied is looked at again after this */
 const AGAIN = 20_000
 /** How often watched folders are looked through anyway: network drives rarely say that something changed */
@@ -38,92 +32,28 @@ const LOOK_EVERY = 15 * 60_000
 /** Files looked into at a time: on a disk most of it is waiting for ffprobe to start */
 const PROBES = Math.min(4, Math.max(1, availableParallelism() >> 1))
 
-interface Watched {
-  watch: FolderWatch
-  /** posters and .nfo files that came or changed since the last scan */
-  touched: Set<string>
-  timer?: ReturnType<typeof setTimeout>
-  since?: number
-}
-
-/** A poster or .nfo: says something about the videos beside it */
-const isBeside = (path: string) => ['nfo', ...IMAGE_EXT].includes(extname(path).slice(1).toLowerCase())
-/** What is in each folder, in small letters → as it is written */
-type Listings = Map<string, Promise<Map<string, string>>>
-
 const showId = (sourceId: string, key: string) => `${sourceId}:s:${hash(key.toLowerCase())}`
 
 export class MediaLibrary {
+  /** The folders that are watched for changes */
+  readonly watching = new Watching(this)
+  /** The pictures and .nfo files beside the videos */
+  readonly beside = new Beside(this)
   /** Scan progress per library */
   readonly scanning = new Map<string, { phase: string, done: number, total: number }>()
   private timer: ReturnType<typeof setInterval>
 
-  constructor (private app: App, catalog: Catalog) {
+  constructor (readonly app: App, catalog: Catalog) {
     catalog.virtual = () => [...this.virtualSources(), ...this.extraVirtual()]
     app.reads(() => this.importsState())
-    this.timer = setInterval(() => this.scanStale(), 30 * 60_000)
+    this.timer = setInterval(() => this.watching.scanStale(), 30 * 60_000)
     this.timer.unref?.()
     // (after a moment: what was added while the server was off, and starts the watching)
-    for (const l of this.list()) this.rewatch(l.id, 10_000)
-    this.looking = setInterval(() => { for (const id of this.watched.keys()) this.soon(id, 0) }, LOOK_EVERY)
-    this.looking.unref?.()
-  }
-
-  // ---------------------------------------------------------------- watching the folders
-
-  private watched = new Map<string, Watched>()
-  private looking: ReturnType<typeof setInterval>
-
-  /** Is it told of changes as they happen? */
-  isWatching (id: string) { return !!this.watched.get(id)?.watch.working }
-
-  /** Starts or stops watching a library's folders, as it is set now */
-  private rewatch (id: string, wait = QUIET) {
-    this.unwatch(id)
-    const lib = this.get(id)
-    if (!lib?.enabled || lib.watch === false) return
-    const w: Watched = {
-      touched: new Set(),
-      watch: new FolderWatch(lib.paths,
-        (path) => { if (isBeside(path)) w.touched.add(path); this.soon(id) },
-        (message) => this.app.log('warn', `library ${lib.name}: ${message}`)),
-    }
-    this.watched.set(id, w)
-    // (the watching itself starts with a look through the folders)
-    this.soon(id, wait)
-  }
-
-  private unwatch (id: string) {
-    const w = this.watched.get(id)
-    if (!w) return
-    clearTimeout(w.timer)
-    w.watch.close()
-    this.watched.delete(id)
-  }
-
-  /** Every library is gone through as a whole now and then, also for metadata that couldn't be fetched before */
-  private scanStale () {
-    for (const l of this.list()) {
-      if (!l.enabled || (l.lastScan && Date.now() - l.lastScan < 6 * 3600_000)) continue
-      void this.scan(l.id, true, true).catch(() => undefined)
-    }
-  }
-
-  /** Looks through a library once things have been quiet for a moment */
-  private soon (id: string, wait = QUIET) {
-    const w = this.watched.get(id)
-    if (!w) return
-    const now = Date.now()
-    w.since ??= now
-    clearTimeout(w.timer)
-    w.timer = setTimeout(() => {
-      w.since = undefined
-      // (a scan is running: what changed meanwhile may have been behind it already)
-      if (this.scanning.has(id)) { this.soon(id); return }
-      void this.scan(id, true).catch((e) =>
-        this.app.log('warn', `library ${this.get(id)?.name}: ${(e as Error).message}`))
-    }, Math.max(0, Math.min(wait, w.since + Math.max(PATIENCE, wait) - now)))
-    w.timer.unref?.()
+    for (const l of this.list()) this.watching.rewatch(l.id, 10_000)
+    this.watching.looking = setInterval(() => {
+      for (const id of this.watching.watched.keys()) this.watching.soon(id, 0)
+    }, LOOK_EVERY)
+    this.watching.looking.unref?.()
   }
 
   /** Is something being watched or recorded? Then files are looked into one at a time (set by the server) */
@@ -132,7 +62,7 @@ export class MediaLibrary {
   /** Other modules (media servers) add their own virtual source */
   extraVirtual: () => Source[] = () => []
 
-  private get db () { return this.app.db }
+  get db () { return this.app.db }
   list (): Library[] { return this.db.docs<Library>('libraries').all() }
 
   /**
@@ -178,7 +108,7 @@ export class MediaLibrary {
       this.fileUnder(lib)
     })
     this.app.changed(['sources', 'libraries'])
-    this.rewatch(lib.id)
+    this.watching.rewatch(lib.id)
     void this.scan(lib.id).catch((e) => this.app.log('warn', 'scan: ' + e))
     return lib
   }
@@ -213,7 +143,7 @@ export class MediaLibrary {
   }
 
   remove (id: string) {
-    this.unwatch(id)
+    this.watching.unwatch(id)
     this.forget(id)
     this.app.changed(['sources', 'libraries', 'movies', 'series', 'groups', 'episodes'])
   }
@@ -278,7 +208,7 @@ export class MediaLibrary {
     }
     if (quiet) this.scanning.set(id, { phase: 'Looking for files', done: 0, total: 0 })
     else progress('Looking for files')
-    const w = this.watched.get(id)
+    const w = this.watching.watched.get(id)
     const touched = w?.touched ?? new Set<string>()
     if (w) w.touched = new Set()
     try {
@@ -291,10 +221,10 @@ export class MediaLibrary {
       for (const show of this.readAnew(lib, known)) fresh.add(show)
       const found = await look(lib, known, auto)
       // (something may have landed in a new folder before it was watched)
-      const watching = this.isWatching(id)
+      const watching = this.watching.isWatching(id)
       const more = w?.watch.sync(found.dirs)
-      if (more && watching) this.soon(id)
-      if (this.isWatching(id) !== watching) this.app.changed(['libraries'])
+      if (more && watching) this.watching.soon(id)
+      if (this.watching.isWatching(id) !== watching) this.app.changed(['libraries'])
       // A new poster.jpg or .nfo is about the film in its folder, one named after a video about that one
       const isTouched = (path: string) => {
         const folder = dirname(path), base = basename(path, extname(path))
@@ -323,7 +253,7 @@ export class MediaLibrary {
       const kept = missing.filter((r) => found.lost.some((dir) => isUnder(r.path, dir)))
       // (not watched: nobody would come back for them)
       const growing = w ? await unfinished(changed, stats) : new Set<string>()
-      if (growing.size) this.soon(id, AGAIN)
+      if (growing.size) this.watching.soon(id, AGAIN)
       if (quiet && changed.length === growing.size && missing.length === kept.length && !touched.size
         && !found.files.some((f) => isStale(f.path))) {
         if (lib.status !== found.problem) this.patch(id, { status: found.problem })
@@ -401,9 +331,9 @@ export class MediaLibrary {
           const folder = disc === undefined ? dirname(f.path) : join(f.root, disc)
           const base = disc === undefined ? basename(f.path, extname(f.path)) : basename(folder)
           const parsed = movieNameOf(folder === f.root ? '' : basename(folder), base, beside.get(dirname(f.path)))
-          const nfo = await this.nfo([join(folder, base + '.nfo'), join(folder, 'movie.nfo')])
+          const nfo = await this.beside.nfo([join(folder, base + '.nfo'), join(folder, 'movie.nfo')])
           const probed = isKnown ? was!.media : await media(f.path)
-          const art = await this.findImages(lists, folder, base, folder === f.root)
+          const art = await this.beside.findImages(lists, folder, base, folder === f.root)
           const hints = idHints(rel)
           const m: Movie & { path: string } = {
             id: itemId,
@@ -436,8 +366,8 @@ export class MediaLibrary {
           if (!seriesDone.has(seriesId)) {
             const showPath = join(f.root, ...rel.split(sep).slice(0, depth))
             const parsed = parseMovieName(showName)
-            const nfo = await this.nfo([join(showPath, 'tvshow.nfo')])
-            const art = await this.findImages(lists, showPath, '', true)
+            const nfo = await this.beside.nfo([join(showPath, 'tvshow.nfo')])
+            const art = await this.beside.findImages(lists, showPath, '', true)
             const s: Series & { extra?: Record<string, unknown> } = {
               id: seriesId, sourceId: sid, name: nfo?.title || parsed.title, group, year: nfo?.year || parsed.year,
               poster: art.poster, plot: nfo?.plot, rating: nfo?.rating, added: Math.round(st.mtimeMs),
@@ -468,9 +398,9 @@ export class MediaLibrary {
           const was = row && toEpisode(row)
           if (!isKnown) fresh.add(seriesId)
           const base = basename(f.path, extname(f.path))
-          const nfo = await this.nfo([join(dirname(f.path), base + '.nfo')])
+          const nfo = await this.beside.nfo([join(dirname(f.path), base + '.nfo')])
           const probed = isKnown ? was!.media : await media(f.path)
-          const thumb = await this.findImages(lists, dirname(f.path), base)
+          const thumb = await this.beside.findImages(lists, dirname(f.path), base)
           const first = nfo?.episode ?? ep?.episode ?? 0
           const sameSeason = nfo?.season === undefined || nfo.season === ep?.season
           const last = sameSeason && ep?.episodeEnd && ep.episodeEnd > first ? ep.episodeEnd : undefined
@@ -632,51 +562,6 @@ export class MediaLibrary {
     }
   }
 
-  private async nfo (paths: string[]) {
-    for (const p of paths) { try { return readNfo(await readFile(p, 'utf8')) } catch { /* next */ } }
-    return undefined
-  }
-
-  /** poster.jpg / folder.jpg / <name>-poster.jpg, fanart / backdrop, <name>-thumb.jpg */
-  private async findImages (lists: Listings, dir: string, base: string, folderLevel = false) {
-    // (each folder is listed once in a scan: a thousand films in one had it listed a thousand times)
-    let list = lists.get(dir)
-    if (!list) {
-      list = readdir(dir).then((names) => new Map(names.map((n) => [n.toLowerCase(), n])), () => new Map())
-      lists.set(dir, list)
-    }
-    const lower = await list
-    const find = (stems: string[]) => {
-      for (const s of stems) {
-        for (const ext of IMAGE_EXT) {
-          const hit = lower.get(`${s}.${ext}`.toLowerCase())
-          if (hit) return this.fileUrl(join(dir, hit))
-        }
-      }
-      return undefined
-    }
-    const b = base.toLowerCase()
-    return {
-      poster: find([
-        ...(b ? [`${b}-poster`, `${b}`] : []),
-        ...(folderLevel || b ? ['poster', 'folder', 'cover', 'default'] : []),
-      ]),
-      fanart: find([...(b ? [`${b}-fanart`, `${b}-backdrop`] : []), 'fanart', 'backdrop', 'background']),
-      thumb: b ? find([`${b}-thumb`, b]) : undefined,
-    }
-  }
-
-  /** Signed URL for a local image (clients can't read arbitrary server files) */
-  fileUrl (path: string) {
-    const p = Buffer.from(path).toString('base64url')
-    return `/api/libimg?p=${p}&s=${this.app.auth.sign('img:' + p)}`
-  }
-
-  resolveImage (p: string, s: string) {
-    if (!this.app.auth.verify('img:' + p, s)) throw new HttpError(403, 'Bad signature')
-    return Buffer.from(p, 'base64url').toString()
-  }
-
   /**
    * After its name was read: an id from an .nfo or the file name says which title it is, and what is called something
    * else now is looked up again. A match chosen by hand stays, whatever the file says. True: it is to be looked up.
@@ -696,7 +581,7 @@ export class MediaLibrary {
 
   close () {
     clearInterval(this.timer)
-    clearInterval(this.looking)
-    for (const id of [...this.watched.keys()]) this.unwatch(id)
+    clearInterval(this.watching.looking)
+    for (const id of [...this.watching.watched.keys()]) this.watching.unwatch(id)
   }
 }

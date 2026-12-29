@@ -32,4 +32,4 @@ The guide's programmes (`guide/epg.ts`, tested) are asked for four days ahead an
 
 ## A finger held on the guide
 
-A finger held on the guide (`startHold` in `guide/Guide.tsx`) opens what can be done with the channel or the programme under it, as `i` does: the only way there for a channel without a guide, and on an iPhone, which sends no `contextmenu`. Scrolling is the browser's own and ends it; an Android phone's own right click for the same hold is swallowed, and so is the click when the finger lifts. A line of any other list does the same with `useHold` (`input/hold.ts`).
+A finger held on the guide (`useHold` in `guide/drag.ts`) opens what can be done with the channel or the programme under it, as `i` does: the only way there for a channel without a guide, and on an iPhone, which sends no `contextmenu`. Scrolling is the browser's own and ends it; an Android phone's own right click for the same hold is swallowed, and so is the click when the finger lifts. A line of any other list does the same with `useHold` (`input/hold.ts`).

@@ -96,7 +96,7 @@ export function Controls ({ variant, sideways, panel, setPanel, onBar }: {
   // (one press too many ended it for good)
   const stopRecording = async () => {
     if (!await ask('Stop recording? What was recorded so far is kept.', 'Stop recording', 'danger')) return
-    void player.stopRecording()
+    void player.recorder.stop()
   }
   const logo = item.kind === 'live' ? item.channel.logo : undefined
   const [ink, inked] = useInk(logo)

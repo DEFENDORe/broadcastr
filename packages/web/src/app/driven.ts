@@ -195,7 +195,7 @@ function now (): RemoteState {
     typing: typing ? { label: typing.label, secret: typing.secret, digits: typing.digits } : undefined,
     stills: p.stills || undefined,
     // (a provider's film has pictures of the parts read here, and only this device knows which those are)
-    stillsOf: p.stills && p.stillsOfSeen ? player.seen.all() : undefined,
+    stillsOf: p.stills && p.stillsOfSeen ? player.recovery.seen.all() : undefined,
     // (a channel's line may begin in the archive, of which there are no pictures)
     stillsFrom: p.stills && p.timeshift && p.live ? p.bufferStart : undefined,
   }

@@ -165,7 +165,7 @@ export function installShortcuts () {
       case 'PageUp': if (full && !inList) player.channelStep(-1, e.repeat); else handled = false; break
       case 'PageDown': if (full && !inList) player.channelStep(1, e.repeat); else handled = false; break
       case 'r':
-        if (p.live) { if (p.recording) player.stopRecording(); else player.startRecording({}) } else handled = false
+        if (p.live) { if (p.recording) player.recorder.stop(); else player.recorder.start({}) } else handled = false
         break
       default:
         if (/^\d$/.test(e.key) && full && isTv(p.item)) typeDigit(e.key); else handled = false

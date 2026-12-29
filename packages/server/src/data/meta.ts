@@ -6,23 +6,18 @@ import { isOwnSource } from '@broadcastr/core/lib/util'
 import type { Movie, Series } from '@broadcastr/core/types'
 import { fromXtreamInfo, merge, type Art } from '@broadcastr/core/lib/artInfo'
 import {
-  titleQueries, cleanTitle, parseDetails, parsePerson, parseSeason, artFromTmdb, tmdbImg, normTitle,
-  type Details, type Person, type EpisodeInfo, type Rec, type ImgFn,
+  titleQueries, cleanTitle, parseDetails, parsePerson, parseSeason, artFromTmdb, normTitle, type Details,
+  type Person, type EpisodeInfo,
 } from '@broadcastr/core/lib/tmdb'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { App } from '../app'
 import type { Queries } from './queries'
-import { atOnce, paced } from './steps'
-import type { Viewer } from './viewer'
 import { xtreamFor } from '../import/xtream'
-import { upstream } from '../net/fetch'
-import { Pace } from '../net/pace'
-import { tmdbKey, tmdbOn } from './tmdbKey'
+import { tmdbOn } from './tmdbKey'
+import { AskTmdb, NotThere } from './askTmdb'
+import { TitlesHere } from './titlesHere'
 
 const DAY = 86400_000
-/** TMDB has nothing at that number */
-class NotThere extends Error {}
-const TMDB_PER_SECOND = 20
 /**
  * What came from TMDB may be kept for six months (its terms of use, 1.C). It goes after four, as what a title gets
  * may have been up to two months old by then (`tmdbLookup`).
@@ -30,6 +25,10 @@ const TMDB_PER_SECOND = 20
 const KEEP = 120 * DAY
 
 export class Meta {
+  /** Asking TMDB */
+  readonly tmdb = new AskTmdb(this)
+  /** Which of its titles there are here */
+  readonly here = new TitlesHere(this)
   readonly stats = {
     found: 0,
     missed: 0,
@@ -47,90 +46,12 @@ export class Meta {
       ...this.stats.recentMisses.filter((m) => m.name !== name),
     ].slice(0, 25)
   }
-  private active = 0
-  private waiting: (() => void)[] = []
   private inflight = new Map<string, Promise<unknown>>()
 
-  constructor (private app: App, private queries: Queries) {}
-  private get db () { return this.app.db }
+  constructor (readonly app: App, readonly queries: Queries) {}
+  get db () { return this.app.db }
 
   get on () { return tmdbOn(this.app.settings) }
-  private get api () { return (this.app.settings.tmdbApi.replace(/\/+$/, '') || 'https://api.themoviedb.org') + '/3' }
-  get img (): ImgFn {
-    return tmdbImg(this.app.settings.tmdbApi ? this.app.settings.tmdbApi.replace(/\/+$/, '') + '/t/p' : undefined)
-  }
-
-  /** A small queue so a screen full of missing posters doesn't fire 60 requests at once */
-  private async slot<T> (fn: () => Promise<T>, urgent = false): Promise<T> {
-    // A detail page someone is looking at jumps ahead of background poster lookups
-    if (this.active >= (urgent ? 6 : 4)) {
-      await new Promise<void>((r) => (urgent ? this.waiting.unshift(r) : this.waiting.push(r)))
-    }
-    this.active++
-    try { return await fn() } finally { this.active--; this.waiting.shift()?.() }
-  }
-
-  /**
-   * TMDB asks for no more than about 40 requests a second and to stop when it answers 429
-   * (developer.themoviedb.org/docs/rate-limiting). Half that, so other apps at the same address
-   * have room too; a list of a few hundred titles without posters still fills in seconds.
-   */
-  private pace = new Pace(TMDB_PER_SECOND)
-  /** A key TMDB refused: not tried again for a while (asking over and over with a bad key is what gets one blocked) */
-  private badKey: { key: string, until: number } | null = null
-  private get badKeySays () {
-    return this.app.settings.tmdbKey.trim()
-      ? 'TMDB rejected the API key'
-      : 'TMDB no longer accepts the key broadcastr came with. Add one of your own, or look for a newer version.'
-  }
-  private failures = 0
-
-  async tmdb<T> (path: string, params: Record<string, string> = {}): Promise<T> {
-    const key = tmdbKey(this.app.settings)
-    if (this.badKey && this.badKey.key === key && Date.now() < this.badKey.until) throw new Error(this.badKeySays)
-    const q = new URLSearchParams(params)
-    const headers: Record<string, string> = { accept: 'application/json' }
-    // v4 "API Read Access Token" (a long JWT) goes in a header; the short v3 key in the URL
-    if (key.length > 40) headers.authorization = 'Bearer ' + key
-    else q.set('api_key', key)
-    // (the address as it is now, with the key that is for it: by the time its turn comes, both may be others)
-    const url = `${this.api}${path}?${q}`
-    const ask = async () => {
-      await this.pace.turn()
-      this.stats.requests++
-      return upstream(url, { headers, userAgent: 'broadcastr' })
-    }
-    let res: Response
-    try {
-      res = await ask()
-      if (res.status === 429) {
-        // Too many requests: everyone waits as long as TMDB asks (longer each time in a row), then one retry
-        this.stats.refused++
-        this.pace.refused(Number(res.headers.get('retry-after')))
-        res.body?.cancel().catch(() => undefined)
-        res = await ask()
-        if (res.status === 429) { this.stats.refused++; this.pace.refused(Number(res.headers.get('retry-after'))) }
-      }
-    } catch (e) {
-      // TMDB can't be reached: after a few in a row, stop asking for a minute rather than keep knocking
-      if (++this.failures >= 5) { this.failures = 0; this.pace.pause(60_000) }
-      throw e
-    }
-    if (res.status === 401) {
-      res.body?.cancel().catch(() => undefined)
-      this.badKey = { key, until: Date.now() + 10 * 60_000 }
-      throw new Error(this.badKeySays)
-    }
-    if (!res.ok) {
-      res.body?.cancel().catch(() => undefined)
-      if (res.status >= 500 && ++this.failures >= 5) { this.failures = 0; this.pace.pause(60_000) }
-      const said = `TMDB HTTP ${res.status}`
-      throw res.status === 404 ? new NotThere(said) : new Error(said)
-    }
-    this.failures = 0
-    this.pace.ok()
-    return res.json() as Promise<T>
-  }
 
   private once<T> (key: string, fn: () => Promise<T>): Promise<T> {
     const running = this.inflight.get(key)
@@ -198,7 +119,7 @@ export class Meta {
     const type = kind === 'movie' ? 'movie' : 'tv'
     let hit: any = null
     if (knownId) {
-      try { hit = await this.tmdb<any>(`/${type}/${knownId}`) } catch (e) {
+      try { hit = await this.tmdb.get<any>(`/${type}/${knownId}`) } catch (e) {
         // (out of reach just now, it is asked again another time: its name may find another film)
         if (!(e instanceof NotThere)) throw e
         if (chosen) return null
@@ -212,7 +133,7 @@ export class Meta {
       const searchKey = `search2:${type}:${normTitle(queries[0] ?? name)}:${yr ?? ''}`
       const known = this.cacheGet<{ at: number, hit: any }>(searchKey)
       if (known && Date.now() - known.at < (known.hit ? 60 : 14) * DAY) {
-        return known.hit ? artFromTmdb(known.hit, this.img) : null
+        return known.hit ? artFromTmdb(known.hit, this.tmdb.img) : null
       }
       // Two devices looking at the same list, or two copies of a title on one screen, ask at the
       // same moment: they share one search instead of each making their own
@@ -239,7 +160,7 @@ export class Meta {
         return hit
       })
     }
-    return hit ? artFromTmdb(hit, this.img) : null
+    return hit ? artFromTmdb(hit, this.tmdb.img) : null
   }
 
   /**
@@ -256,7 +177,7 @@ export class Meta {
   ): Promise<any> {
     const type = kind === 'movie' ? 'movie' : 'tv'
     const ask = async (params: Record<string, string>) =>
-      (await this.tmdb<{ results?: any[] }>(`/search/${type}`, { include_adult: 'false', ...params })).results ?? []
+      (await this.tmdb.get<{ results?: any[] }>(`/search/${type}`, { include_adult: 'false', ...params })).results ?? []
     const called = (r: any, ...titles: string[]) => [r.title ?? r.name, r.original_title ?? r.original_name]
       .some((t) => t && titles.some((x) => normTitle(x) === normTitle(t)))
     const from = (r: any) => Number(String(r.release_date ?? r.first_air_date ?? '').slice(0, 4))
@@ -313,7 +234,7 @@ export class Meta {
     }
     if (!this.on) return cur
     try {
-      const found = await this.slot(() => this.tmdbLookup(
+      const found = await this.tmdb.slot(() => this.tmdbLookup(
         kind, item.name, item.year, cur.tmdbId, cur.manual !== undefined
       ), urgent)
       if (found) this.stats.found++; else this.stats.missed++
@@ -395,14 +316,14 @@ export class Meta {
     const append = kind === 'movie'
       ? 'credits,videos,reviews,release_dates,recommendations,images,external_ids'
       : 'aggregate_credits,videos,reviews,content_ratings,recommendations,images,external_ids'
-    const raw = await this.slot(
-      () => this.tmdb<any>(`/${type}/${tmdbId}`, { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const raw = await this.tmdb.slot(
+      () => this.tmdb.get<any>(`/${type}/${tmdbId}`, { // eslint-disable-line @typescript-eslint/no-explicit-any
         append_to_response: append,
         include_image_language: 'en,null',
       }),
       true
     )
-    const d = parseDetails(id, kind, raw, this.img, region)
+    const d = parseDetails(id, kind, raw, this.tmdb.img, region)
     this.cachePut(`details:${type}:${tmdbId}`, d)
     return d
   }
@@ -425,7 +346,7 @@ export class Meta {
 
   /** One search of TMDB for somebody who is looking at the answer: before the posters fetched in the background */
   ask<T> (path: string, params: Record<string, string>): Promise<T> {
-    return this.slot(() => this.tmdb<T>(path, params), true)
+    return this.tmdb.slot(() => this.tmdb.get<T>(path, params), true)
   }
 
   /** Library items that already have TMDB data, by normalised title (and year): reused for playlist copies */
@@ -520,8 +441,8 @@ export class Meta {
     if (!this.on) return cached?.eps ?? {}
     try {
       const eps = parseSeason(
-        await this.slot(() => this.tmdb<{ episodes?: any[] }>(`/tv/${tmdbId}/season/${season}`), true),
-        this.img
+        await this.tmdb.slot(() => this.tmdb.get<{ episodes?: any[] }>(`/tv/${tmdbId}/season/${season}`), true),
+        this.tmdb.img
       )
       this.cachePut(key, { at: Date.now(), eps })
       return eps
@@ -536,8 +457,10 @@ export class Meta {
     try {
       const p = parsePerson(
         id,
-        await this.slot(() => this.tmdb<any>(`/person/${id}`, { append_to_response: 'combined_credits,external_ids' })),
-        this.img
+        await this.tmdb.slot(
+          () => this.tmdb.get<any>(`/person/${id}`, { append_to_response: 'combined_credits,external_ids' })
+        ),
+        this.tmdb.img
       )
       this.cachePut(key, { ...p, at: Date.now() })
       return p
@@ -566,8 +489,8 @@ export class Meta {
     const type = kind === 'movie' ? 'movie' : 'tv'
     const params: Record<string, string> = { query: q, include_adult: 'false' }
     if (year) params[kind === 'movie' ? 'year' : 'first_air_date_year'] = year
-    const res = await this.slot(
-      () => this.tmdb<{ results?: any[] }>(`/search/${type}`, params),
+    const res = await this.tmdb.slot(
+      () => this.tmdb.get<{ results?: any[] }>(`/search/${type}`, params),
       true
     ) // eslint-disable-line @typescript-eslint/no-explicit-any
     return (res.results ?? []).slice(0, 20).map((r) => ({
@@ -575,7 +498,7 @@ export class Meta {
       title: (r.title ?? r.name ?? '') as string,
       original: (r.original_title ?? r.original_name ?? '') as string,
       year: ((r.release_date ?? r.first_air_date ?? '') as string).slice(0, 4),
-      poster: r.poster_path ? this.img(r.poster_path, 'w185') : undefined,
+      poster: r.poster_path ? this.tmdb.img(r.poster_path, 'w185') : undefined,
       overview: ((r.overview ?? '') as string).slice(0, 220),
     }))
   }
@@ -669,91 +592,5 @@ export class Meta {
     }
     this.stats.found = this.stats.missed = this.stats.errors = 0
     this.stats.lastError = ''
-  }
-
-  // ---------------------------------------------------------------- TMDB titles → your library
-
-  private lib: { v: string, map: Map<string, { id: string, kind: 'movie' | 'series', year?: string }[]> } | null = null
-  /** Every title there is here, by what TMDB calls it and by the match it has */
-  titles (enabled: Set<string>) {
-    const v = this.titlesKey(enabled)
-    if (!this.lib || this.lib.v !== v) atOnce(this.readTitles(enabled, v))
-    return this.lib!.map
-  }
-  private titlesKey = (enabled: Set<string>) => this.app.v('movies', 'series', 'matches') + '|' + [...enabled].join()
-  private reading?: { v: string, run: Promise<void> }
-  /** The same a little at a time: awaited before anything asks for them, as it is a second's work for a big library */
-  async titlesFirst (enabled: Set<string>): Promise<void> {
-    // (there may be more of them by the time they are read)
-    for (let i = 0; i < 5; i++) {
-      const v = this.titlesKey(enabled)
-      if (this.lib?.v === v) return
-      if (this.reading?.v !== v) {
-        const mine = { v, run: paced(this.readTitles(enabled, v)).finally(() => {
-          if (this.reading === mine) this.reading = undefined
-        }) }
-        this.reading = mine
-      }
-      await this.reading!.run
-    }
-  }
-  private * readTitles (enabled: Set<string>, v: string): Generator<undefined, void> {
-    {
-      const m = new Map<string, { id: string, kind: 'movie' | 'series', year?: string }[]>()
-      const known = new Map<string, 'movie' | 'series'>()
-      // (matched by hand, it is that film whatever it is called: its name finds it for no other)
-      const byHand = new Set(this.db.all<{ id: string }>(
-        "SELECT id FROM art WHERE json_type(data, '$.manual') = 'integer' OR json_extract(data, '$.alone')"
-      ).map((r) => r.id))
-      const add = (id: string, kind: 'movie' | 'series', name: string, year?: string) => {
-        known.set(id, kind)
-        if (byHand.has(id)) return
-        const { title, year: y } = cleanTitle(name)
-        const k = kind + ':' + normTitle(title)
-        const e = { id, kind, year: year || y }
-        const l = m.get(k); if (l) l.push(e); else m.set(k, [e])
-      }
-      for (const [table, kind] of [['movies', 'movie'], ['series', 'series']] as const) {
-        const st = this.db.stmt(`SELECT rowid AS at, id, name, year, source_id FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT 500`)
-        for (let last = 0; ;) {
-          const rows = st.all(last) as any[]
-          if (this.titlesKey(enabled) !== v) return
-          for (const r of rows) if (enabled.has(r.source_id)) add(r.id, kind, r.name, r.year ?? undefined)
-          yield
-          if (rows.length < 500) break
-          last = Number(rows[rows.length - 1].at)
-        }
-      }
-      // (a film and a show may have the same number there, and there may be several copies of either)
-      for (const a of this.db.stmt("SELECT id, json_extract(data, '$.tmdbId') tmdb FROM art").iterate() as Iterable<{
-        id: string, tmdb: number | null
-      }>) {
-        const kind = a.tmdb ? known.get(a.id) : undefined
-        if (!kind) continue
-        const k = `tmdb:${a.tmdb}`
-        const l = m.get(k); if (l) l.push({ id: a.id, kind }); else m.set(k, [{ id: a.id, kind }])
-      }
-      this.lib = { v, map: m }
-    }
-  }
-
-  /** `viewer`: who asks. What a kids profile isn't shown in a list isn't offered to it here either. */
-  inLibrary (recs: Rec[], enabled: Set<string>, viewer: Viewer): Record<number, string> {
-    const map = this.titles(enabled)
-    const out: Record<number, string> = {}
-    const theirs = (e: { id: string, kind: 'movie' | 'series' }) => {
-      if (!viewer.kids) return true
-      const x = e.kind === 'movie' ? this.queries.movie(e.id) : this.queries.series(e.id)
-      return !!x && this.queries.kidsOk(viewer, x)
-    }
-    for (const r of recs) {
-      const byId = map.get(`tmdb:${r.tmdbId}`)?.find((e) => e.kind === r.kind && theirs(e))
-      if (byId) { out[r.tmdbId] = byId.id; continue }
-      const list = map.get(r.kind + ':' + normTitle(r.title))
-      const hit = list?.find((e) =>
-        (!r.year || !e.year || Math.abs(Number(e.year) - Number(r.year)) <= 1) && theirs(e))
-      if (hit) out[r.tmdbId] = hit.id
-    }
-    return out
   }
 }

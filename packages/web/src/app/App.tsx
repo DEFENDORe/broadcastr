@@ -191,7 +191,7 @@ export function App () {
 /**
  * Over everything, the dialogs that are put on the body included (a person's page, the streams of a game): inside
  * the app they lay behind those, and "keep watching?" could be neither seen nor answered. Each by itself, so that
- * whatever comes last is the last on the page, which is what has the keys (`isTopScope` in input/spatial.ts).
+ * whatever comes last is the last on the page, which is what has the keys (`isTopScope` in input/onPage.ts).
  */
 const OnTop = ({ children }: { children: ReactNode }) => createPortal(children, document.body)
 

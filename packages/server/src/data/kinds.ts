@@ -121,7 +121,7 @@ export class Kinds {
           if (this.asked.length >= A_DAY) continue
           if (this.closed || !this.meta.on) return
           this.asked.push(Date.now())
-          const r = await this.meta.tmdb<{ results?: TmdbHit[] }>(
+          const r = await this.meta.tmdb.get<{ results?: TmdbHit[] }>(
             '/search/multi', { query: t.title.slice(0, 100), include_adult: 'false' }
           )
           if (this.closed) return

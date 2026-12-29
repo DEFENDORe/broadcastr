@@ -7,7 +7,7 @@ import { lastPicture } from './lastPicture'
 import { usePlayer } from './state'
 import { Working } from './Working'
 
-/** It fades away once the new picture is there (ms; the same in styles.css) */
+/** It fades away once the new picture is there (ms; the same in styles/player.css) */
 const FADE = 250
 
 export function ZapCard () {

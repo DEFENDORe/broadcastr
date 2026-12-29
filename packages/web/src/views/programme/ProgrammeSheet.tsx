@@ -106,7 +106,7 @@ export function ProgrammeSheet ({ ch, block, lineup, favIds, over }: {
 
   // Over the picture it comes first: what is on is being watched already, and keeping it is what is left to want
   const stopRecording = async () => {
-    if (await ask('Stop recording? What was recorded so far is kept.', 'Stop recording', 'danger')) player.stopRecording()
+    if (await ask('Stop recording? What was recorded so far is kept.', 'Stop recording', 'danger')) player.recorder.stop()
   }
   const recordIt = !p ? null
     : past ? archive && (

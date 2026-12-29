@@ -80,7 +80,7 @@ export function startServices (app: App, here: string) {
   const meta = new Meta(app, queries)
   const picks = new Picks(app, meta)
   queries.discover.here = (kind, list) => picks.here(kind, new Set(catalog.enabledIds()), list)
-  queries.titlesFirst = () => meta.titlesFirst(new Set(catalog.enabledIds()))
+  queries.titlesFirst = () => meta.here.titlesFirst(new Set(catalog.enabledIds()))
   queries.discover.lists = (kind) => picks.names(kind)
   const myGroups = new MyGroups(app)
   const kinds = new Kinds(app, meta)

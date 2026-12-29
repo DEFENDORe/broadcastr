@@ -14,7 +14,7 @@ import { Icon } from '../../ui/Icon'
 import { LinesSkeleton, PosterSkeleton, Skeleton } from '../../ui/Skeleton'
 import { LOCKED_TIP } from '../../ui/tips'
 import { fallbackPoster, isWeakPoster } from '../../data/art'
-import { lastInGroup } from '../../input/spatial'
+import { lastInGroup } from '../../input/whereYouWere'
 import { openDetail } from '../../app/nav'
 import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 

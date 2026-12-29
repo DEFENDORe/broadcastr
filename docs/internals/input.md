@@ -24,7 +24,7 @@ The phone layout is everything up to 900px wide (tabs along the bottom, the grou
 
 ## A finger is not a mouse
 
-At the end of `styles.css`: two quick taps are no zoom (`touch-action: manipulation` on the page; panning and pinching are as they were, and so are the guide's two scrollers), a tap has no browser's flash but a pressed look of ours, a long press neither selects the app's own labels nor offers to save a poster (what is there to be read still can be selected), and on iPhones and iPads a box or a list has text of 16px, as anything smaller makes them zoom the page in when it is tapped. A new kind of row or card that can be tapped joins the pressed look there; a new box needs nothing. On the big player a tap only brings the controls; a mouse click pauses.
+In the styles (`styles/base.css`, `styles/input.css`): two quick taps are no zoom (`touch-action: manipulation` on the page; panning and pinching are as they were, and so are the guide's two scrollers), a tap has no browser's flash but a pressed look of ours, a long press neither selects the app's own labels nor offers to save a poster (what is there to be read still can be selected), and on iPhones and iPads a box or a list has text of 16px, as anything smaller makes them zoom the page in when it is tapped. A new kind of row or card that can be tapped joins the pressed look there; a new box needs nothing. On the big player a tap only brings the controls; a mouse click pauses.
 
 ## What a console can't do
 
