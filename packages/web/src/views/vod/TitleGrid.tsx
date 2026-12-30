@@ -4,7 +4,7 @@
 // of thousands of titles costs the same as one of fifty.
 
 import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
-import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Movie, Series } from '@broadcastr/core/types'
 import { useElementSize } from '../../lib/hooks'
@@ -43,8 +43,10 @@ const POSTERS: Record<Exclude<Layout, 'list'>, { wide: number, phone: number, fe
   large: { wide: 210, phone: 160, fewest: 2 },
 }
 const GAP = 12
-/** The title and the year line under a poster, and the gap to the next row */
-const UNDER_POSTER = 68
+/** The year line under a poster and the gap to the next row; the title's lines come on top of it */
+const UNDER_POSTER = 56
+/** One line of a title (.card-title in styles/titles.css) */
+const NAME_LINE = 18
 const LIST_ROW = { wide: 88, phone: 76 }
 
 /** The switch in the toolbar: four buttons, or on a phone (no room for four) one that steps through them */
@@ -82,9 +84,13 @@ interface Props {
   listKey?: string
   /** The category shown (its copies are the ones a title's page opens on) */
   category?: string
+  /** What a search found: more room for each name (a series' films begin alike, and end in "Part 2") */
+  found?: boolean
 }
 
-export const TitleGrid = memo(function TitleGrid ({ items, kind, layout, empty, listKey, category, loading }: Props) {
+export const TitleGrid = memo(function TitleGrid ({
+  items, kind, layout, empty, listKey, category, loading, found,
+}: Props) {
   const parent = useRef<HTMLDivElement>(null)
   const { width, height } = useElementSize(parent)
   const phone = width < 600
@@ -95,7 +101,10 @@ export const TitleGrid = memo(function TitleGrid ({ items, kind, layout, empty, 
   const fewest = width < 360 ? 2 : size.fewest
   const per = list ? 1 : Math.max(fewest, Math.floor((width - 16) / (phone ? size.phone : size.wide)))
   const cardW = width ? (width - 16 - (per - 1) * GAP) / per : size.wide
-  const rowH = list ? (phone ? LIST_ROW.phone : LIST_ROW.wide) : Math.round(cardW * 1.5 + UNDER_POSTER)
+  // (two lines a name, three when searched for; a small poster fits a word or two on each)
+  const nameLines = (found ? 3 : 2) + (cardW < 130 ? (found ? 2 : 1) : 0)
+  const underPoster = UNDER_POSTER + nameLines * NAME_LINE
+  const rowH = list ? (phone ? LIST_ROW.phone : LIST_ROW.wide) : Math.round(cardW * 1.5 + underPoster)
   const rows = Math.ceil(items.length / per)
   const v = useVirtualizer({
     count: rows,
@@ -144,6 +153,7 @@ export const TitleGrid = memo(function TitleGrid ({ items, kind, layout, empty, 
     <div
       className={'poster-grid' + (list ? ' as-list' : '')}
       ref={parent}
+      style={{ '--name-lines': nameLines } as CSSProperties}
       onScroll={onScroll}
       data-nav-group={'posters-' + kind}
       data-nav-default

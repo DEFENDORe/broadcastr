@@ -44,6 +44,10 @@ Providers write names nobody would ("EN - Harry Potter 5 Harry Potter And The Or
 
 Which title a name is, `core/src/lib/sameTitle.ts` says (tested in `searchTmdb.test.mjs`, with real providers' ways of writing): all words of the title are in the name, the years agree, and what the name has besides is a number, a cut, or the series before it. In doubt it isn't the one. The same question decides whether an older match may give a title its name (`Copies.agree`): TMDB's nearest answer was always good enough for a missing picture, and may be another film. A provider's title keeps its own `name`, which its language and quality are read from; what people see is `titleOf(x)`, never `displayTitle(x.name)`. As names can now be wrong, "Fix match" is there for a provider's titles too; only Plex, Jellyfin and Emby keep their own.
 
+## A name is shown whole where it was searched for
+
+The films of a series begin with the same words and end in "Part 2", so one line of a name says nothing. Under a poster it has two lines, three where it was searched for, and more under a small poster (`nameLines` in `views/vod/TitleGrid.tsx`, which works out the height of a row from it).
+
 ## An open page keeps up
 
 What is on the screen changes by itself when an import, a folder's scan or a match brings something new. Lists ask again when the tables they are made of move (`useDataVersion`). A title's page (`views/vod/hooks.ts`, `SeriesDetail.tsx`) does it with `useFollowed`: the same answer is the same object as before, so nothing that hangs on it is asked for or drawn again, and somebody's season, highlight and place on the page stay. A server that doesn't answer for a moment takes nothing off a page; only a title that is gone does. A search that is looked at keeps its order, with new results behind the old ones (`refreshed` in `searchInPlace.ts`).

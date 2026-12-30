@@ -34,6 +34,10 @@
   width: 130px; flex: none; text-align: left; display: flex; flex-direction: column; gap: 4px; font-size: 12px;
 }
 .shelf-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (the name under a poster: two lines, as in the grids of Movies and Series) */
+.shelf-item > span:not(.poster) {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: 1.25;
+}
 
 .card-section {
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin: 18px 0;

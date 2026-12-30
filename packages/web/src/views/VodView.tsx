@@ -217,6 +217,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
                     category={page}
                     kind={kind}
                     loading={looking && !hits.length}
+                    found
                     empty={looking ? '' : `No ${page.toLowerCase()} called “${asked}”.`}
                   />
                 )}
@@ -239,6 +240,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
               items={shown}
               listKey={`${activeKey}|${sort}|${deferredFilter}`}
               category={groupName}
+              found={!!deferredFilter.trim()}
               kind={kind}
               loading={coming}
               empty={coming ? ''
