@@ -1,7 +1,7 @@
 // What the player is doing, for everything that shows it. Only the controller changes it.
 
 import { numberOf } from '@broadcastr/core/lib/episodeNumbers'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import type { Channel, Movie, Episode, Series, Recording, Programme } from '@broadcastr/core/types'
 import type { AudioTrackInfo, SubtitleInfo } from '@broadcastr/core/play'
 import { createStore, useStore } from '../lib/store'
@@ -146,9 +146,9 @@ export function watching (s: PlayerState): PlayItem | null {
 
 export function itemTitle (item: PlayItem) {
   if (item.kind === 'live') return item.channel.name
-  if (item.kind === 'movie') return displayTitle(item.movie.name)
+  if (item.kind === 'movie') return titleOf(item.movie)
   if (item.kind === 'episode') {
-    return `${displayTitle(item.series.name)} · S${item.episode.season}E${numberOf(item.episode)}`
+    return `${titleOf(item.series)} · S${item.episode.season}E${numberOf(item.episode)}`
   }
   if (item.kind === 'catchup') return `${item.programme.title} · ${item.channel.name}`
   return item.recording.title

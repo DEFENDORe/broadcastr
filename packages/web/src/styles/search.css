@@ -3,6 +3,10 @@
 /* ---------- Search ---------- */
 .search-view { height: 100%; overflow: auto; padding: 24px clamp(16px, 4vw, 48px) 120px; }
 .search-view section { margin-bottom: 26px; }
+/* (room for the whole name: the films of a series begin with the same words, and end in "Part 2") */
+.search-view .shelf-item > span {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; line-height: 1.25;
+}
 .result-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .tv-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }

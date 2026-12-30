@@ -1,8 +1,19 @@
 // Answers of the server that are put together for the UI (see backend.ts).
 
-import type { Channel, Programme } from '@broadcastr/core/types'
+import type { Channel, Movie, Programme, Series } from '@broadcastr/core/types'
 import type { Game } from '@broadcastr/core/sports/espn'
 import type { WatchOption } from '@broadcastr/core/sports/match'
+
+/** What a search finds */
+export interface SearchResults {
+  channels: Channel[]
+  movies: Movie[]
+  series: Series[]
+  /** Nothing was called what was typed: this, with a word put right, is what was searched for */
+  meant?: string
+  /** TMDB may have better names, posters and an order for these */
+  more?: boolean
+}
 
 export interface ProgrammeHit { p: Programme, channels: Channel[] }
 

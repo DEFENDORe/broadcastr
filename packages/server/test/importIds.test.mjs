@@ -290,8 +290,10 @@ test('what an Xtream provider says of years and seasons, however it writes them'
     const seasons = async (lists) => {
       let id = 0
       episodes = lists.map((l) => l.map((season) => ({ id: ++id, episode_num: id, title: 'T' + id, season })))
-      const all = await loadXtreamEpisodes(db, source, { id: 'x:s:1', sourceId: 'x', name: 'A', seriesId: 1 })
-      return all.sort((a, b) => a.episode - b.episode).map((e) => e.season)
+      const show = { id: 'x:s:1', sourceId: 'x', name: 'A', seriesId: 1 }
+      assert.equal(await loadXtreamEpisodes(db, source, show), true, 'others than before')
+      assert.equal(await loadXtreamEpisodes(db, source, show), false, 'the same again')
+      return db.all('SELECT season FROM episodes WHERE series_key = ? ORDER BY episode', show.id).map((e) => e.season)
     }
     assert.deepEqual(await seasons([[0], [1, 1], [2]]), [0, 1, 1, 2], 'the first list is the specials')
     assert.deepEqual(await seasons([[1, 1], [2]]), [1, 1, 2])

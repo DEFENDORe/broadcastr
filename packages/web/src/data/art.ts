@@ -4,13 +4,15 @@ import { appStore } from '../app/state'
 import { backend } from '../backend'
 
 const mem = new Map<string, Promise<string | undefined>>()
-/** A match changed (Fix match, or matched in the background): ask again for posters of your own titles */
+/** A match changed (Fix match, or matched in the background): ask again for your own titles', and where was none */
+const without = new Set<string>()
 let libArtSeen = -1
 const forgetIfMatched = () => {
   const v = appStore.get().versions.matches ?? 0
   if (v === libArtSeen) return
   libArtSeen = v
-  for (const id of [...mem.keys()]) if (id.startsWith('lib:')) mem.delete(id)
+  for (const id of [...mem.keys()]) if (id.startsWith('lib:') || without.has(id)) mem.delete(id)
+  without.clear()
 }
 /** Poster for a grid card whose provider poster is missing or weak (TMDB). Batched on the server. */
 export function fallbackPoster (kind: 'movie' | 'series', item: Movie | Series): Promise<string | undefined> {
@@ -20,6 +22,7 @@ export function fallbackPoster (kind: 'movie' | 'series', item: Movie | Series):
   if (!p) {
     p = backend.posterFor(kind, item.id)
     mem.set(item.id, p)
+    p.then((url) => { if (!url) without.add(item.id) }, () => undefined)
   }
   return p
 }

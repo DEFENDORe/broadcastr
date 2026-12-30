@@ -8,7 +8,8 @@ import { backend } from '../../backend'
 import type { Art } from '@broadcastr/core/lib/artInfo'
 import { useCouch } from '../../input/couch'
 import { isTopScope } from '../../input/onPage'
-import { useAsync } from '../../lib/hooks'
+import { useAsync, useDataVersion } from '../../lib/hooks'
+import { alike } from '../../lib/alike'
 import { openTitle } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
 import { TmdbNotice } from '../../ui/TmdbNotice'
@@ -19,12 +20,16 @@ import { CloseX } from '../../ui/CloseX'
 /** TMDB details for a library item (null while loading / when TMDB is off). */
 export function useDetails (kind: 'movie' | 'series', item: Movie | Series | undefined) {
   const [d, setD] = useState<{ id: string, d: Details | null } | null>(null)
+  const version = useDataVersion('art', 'matches')
   useEffect(() => {
     if (!item || !backend.tmdbOn()) return
     let live = true
-    backend.details(kind, item).then((x) => { if (live) setD({ id: item.id, d: x }) }).catch(() => undefined)
+    backend.details(kind, item).then((x) => {
+      const now = { id: item.id, d: x }
+      if (live) setD((was) => (alike(was, now) ? was : now))
+    }).catch(() => undefined)
     return () => { live = false }
-  }, [item?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item?.id, version]) // eslint-disable-line react-hooks/exhaustive-deps
   return d && item && d.id === item.id ? d.d : null
 }
 
@@ -229,7 +234,14 @@ export function Reviews ({ reviews }: { reviews: Review[] }) {
 
 /** Posters of TMDB titles; ones in your library open their page, others are dimmed. */
 export function RecRow ({ title, recs }: { title: string, recs: Rec[] }) {
-  const [map] = useAsync(() => backend.inLibrary(recs), [recs], new Map<number, string>())
+  // (one that is added while this is on the page can be opened from then on)
+  const here = useDataVersion('movies', 'series', 'sources', 'matches')
+  // (by what they are: without any, the list is another empty one each time the page is drawn)
+  const [map] = useAsync(
+    () => (recs.length ? backend.inLibrary(recs) : Promise.resolve(new Map<number, string>())),
+    [recs.map((r) => r.kind + r.tmdbId).join(), here],
+    new Map<number, string>()
+  )
   const couch = useCouch()
   if (!recs.length) return null
   const sorted = [...recs].sort((a, b) => (map.has(b.tmdbId) ? 1 : 0) - (map.has(a.tmdbId) ? 1 : 0))
@@ -293,10 +305,11 @@ export function TrailerDialog ({ videoKey, onClose }: { videoKey: string, onClos
 }
 
 export function PersonDialog ({ id, onClose }: { id: number, onClose: () => void }) {
+  const here = useDataVersion('movies', 'series', 'sources', 'matches')
   const [p, loading] = useAsync(() => backend.person(id), [id], null as Person | null)
   const [map] = useAsync(
     () => p ? backend.inLibrary(p.credits) : Promise.resolve(new Map<number, string>()),
-    [p],
+    [p, here],
     new Map<number, string>()
   )
   const [bioOpen, setBioOpen] = useState(false)

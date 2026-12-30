@@ -16,7 +16,7 @@ import { isCouch } from '../input/couch'
 import { openChoices } from '../input/picker'
 
 export function ContinueRow () {
-  const version = useDataVersion('progress', 'movies', 'series')
+  const version = useDataVersion('progress', 'movies', 'series', 'episodes', 'matches')
   const [items] = useAsync(() => backend.continueItems(), [version], [] as ContinueItem[])
   return <ContinueShelf items={items} />
 }

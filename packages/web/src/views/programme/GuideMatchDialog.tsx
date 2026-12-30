@@ -50,7 +50,8 @@ export function GuideMatchDialog () {
   const couch = useCouch()
   const ch = useStore(programmeStore, (s) => s.ch)
   const [q, setQ] = useState(() => searchName(ch?.given ?? ch?.name ?? ''))
-  const [list, listing] = useAsync(() => backend.guideChannels(), [], [] as GuideChannel[])
+  const guidesRead = useDataVersion('epg')
+  const [list, listing] = useAsync(() => backend.guideChannels(), [guidesRead], [] as GuideChannel[])
   const guides = useApp((s) => s.epgSources.length)
   // What is on everywhere comes a little later than the names, which can be searched meanwhile
   const [playing, looking] = useAsync(() => backend.guideNowAll(), [useNow(5 * 60_000)], {} as Record<string, string>)

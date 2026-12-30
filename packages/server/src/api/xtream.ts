@@ -317,8 +317,7 @@ export class XtreamApi {
     const src = this.app.source(x.sourceId)
     if (src?.type === 'xtream' && src.enabled && x.seriesId !== undefined) {
       await this.episodes.ready(x, eps.length > 0, this.s.meta.art(x.id)?.provider, async () => {
-        await loadXtreamEpisodes(this.app.db, src, x)
-        this.app.changed(['episodes'])
+        if (await loadXtreamEpisodes(this.app.db, src, x)) this.app.changed(['episodes'])
       })
       eps = this.s.queries.episodes(x.id)
     }

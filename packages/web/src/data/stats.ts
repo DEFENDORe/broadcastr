@@ -2,7 +2,7 @@
 // (paused / buffering time doesn't count). Kept per profile on the server.
 
 import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import type { Channel, Movie, Series, Episode, Play } from '@broadcastr/core/types'
 import { backend } from '../backend'
 import { get } from '../backend/http'
@@ -50,7 +50,7 @@ export function targetOf (item:
         kind: 'movie',
         itemId: item.movie.id,
         groupId: item.movie.id,
-        title: displayTitle(item.movie.name),
+        title: titleOf(item.movie),
         image: item.movie.poster,
       }
     case 'episode':
@@ -58,7 +58,7 @@ export function targetOf (item:
         kind: 'episode',
         itemId: item.episode.id,
         groupId: item.series.id,
-        title: displayTitle(item.series.name),
+        title: titleOf(item.series),
         sub: `${episodeLabel(item.episode)} · ${item.episode.title}`,
         image: item.series.poster,
       }

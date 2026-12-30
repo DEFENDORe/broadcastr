@@ -4,14 +4,14 @@ import type { ContinueItem } from '@broadcastr/core/prefs'
 import type { Recording } from '@broadcastr/core/types'
 import { canResume } from '@broadcastr/core/lib/recordings'
 import { fmtDuration } from '@broadcastr/core/lib/util'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import { isCouch } from '../input/couch'
 import { player } from '../player/controller'
 
 export const idOf = (it: ContinueItem) =>
   it.kind === 'movie' ? it.movie.id : it.kind === 'episode' ? it.series.id : it.recording.id
 export const nameOf = (it: ContinueItem) =>
-  it.kind === 'recording' ? it.recording.title : displayTitle((it.kind === 'movie' ? it.movie : it.series).name)
+  it.kind === 'recording' ? it.recording.title : titleOf(it.kind === 'movie' ? it.movie : it.series)
 
 /** "25 min left"; '' for an episode not begun yet */
 export const leftOf = ({ progress: p }: ContinueItem) =>

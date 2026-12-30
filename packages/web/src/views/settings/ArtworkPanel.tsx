@@ -74,8 +74,8 @@ function TmdbKeyEditor () {
   return (
     <>
       <OnOff
-        label="Use TMDB for details, cast, reviews and missing posters"
-        hint="Sends the names of your movies and shows, and of programmes your guides say too little about, to TMDB. Never your provider or logins."
+        label="Use TMDB for titles, posters, details, cast and reviews"
+        hint="Sends the names of your movies and shows, of programmes your guides say too little about, and what is searched for when it finds a movie or a show, to TMDB. Never your provider or logins."
         checked={s.tmdbEnabled && works}
         disabled={!works}
         onChange={(v) => void save({ tmdbEnabled: v })}

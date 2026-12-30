@@ -93,4 +93,5 @@ export function discoverFor (kind: 'movie' | 'series') {
 
 export const toggleFavorite = (itemId: string, kind: ItemKind) => backend.toggleFavorite(itemId, kind)
 export const search = (q: string) => backend.search(q)
+export const searchBetter = (q: string) => backend.searchBetter(q)
 export const searchProgrammes = (q: string) => backend.searchProgrammes(q)

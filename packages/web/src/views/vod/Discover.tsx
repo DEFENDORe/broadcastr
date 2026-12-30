@@ -11,7 +11,7 @@ import { memo, startTransition, useEffect, useMemo, useRef, useState, type React
 import type { DiscoverRow } from '@broadcastr/core/lib/discover'
 import type { ContinueItem } from '@broadcastr/core/prefs'
 import type { Movie, Series } from '@broadcastr/core/types'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import { openTitle } from '../../app/nav'
 import { useCouch } from '../../input/couch'
 import { keysMode } from '../../input/mode'
@@ -124,7 +124,7 @@ export function Featured ({ kind, title, stop }: {
   const last = useRef<string | undefined>(undefined)
   if (art) last.current = art.backdrop
   const backdrop = art ? art.backdrop : last.current
-  const name = art?.title || displayTitle(title.name)
+  const name = art?.title || titleOf(title)
   const year = art?.year ?? title.year
   const genres = art?.genre?.split(',').slice(0, 3).map((g) => g.trim()).filter(Boolean) ?? []
   return (

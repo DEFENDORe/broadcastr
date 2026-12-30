@@ -348,7 +348,12 @@ function seasonsInOrder (lists: any[][]) {
 }
 
 /** A show's episodes, asked for when somebody opens it or it may have a new one */
-export async function loadXtreamEpisodes (db: Db, source: Source, series: Series): Promise<Episode[]> {
+/**
+ * Asks the provider for a show's episodes. True: they are others than there were. Only then is anybody told: the
+ * show's page listens for that, and it is what asked.
+ */
+export async function loadXtreamEpisodes (db: Db, source: Source, series: Series): Promise<boolean> {
+  const stored = () => JSON.stringify(db.all('SELECT * FROM episodes WHERE series_key = ? ORDER BY id', series.id))
   const x = xtreamFor(source)
   const info = await x.seriesInfo(series.seriesId!)
   const eps: Episode[] = []
@@ -376,6 +381,7 @@ export async function loadXtreamEpisodes (db: Db, source: Source, series: Series
   if (!eps.length && db.get('SELECT 1 FROM episodes WHERE series_key = ? LIMIT 1', series.id)) {
     throw new Error('Your provider sent no episodes this time. Those from before are kept.')
   }
+  const before = stored()
   const st = upserts(db).episode
   db.tx(() => {
     db.run('DELETE FROM episodes WHERE series_key = ?', series.id)
@@ -395,5 +401,5 @@ export async function loadXtreamEpisodes (db: Db, source: Source, series: Series
       )
     }
   }
-  return eps.sort((a, b) => a.season - b.season || a.episode - b.episode)
+  return stored() !== before
 }

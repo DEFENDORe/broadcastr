@@ -16,7 +16,7 @@ import { LOCKED_TIP } from '../../ui/tips'
 import { fallbackPoster, isWeakPoster } from '../../data/art'
 import { lastInGroup } from '../../input/whereYouWere'
 import { openDetail } from '../../app/nav'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 
 export type Layout = 'small' | 'medium' | 'large' | 'list'
 
@@ -221,7 +221,7 @@ const Card = memo(function Card ({ item, kind, category }: {
     >
       <Poster
         src={item.poster}
-        name={displayTitle(item.name)}
+        name={titleOf(item)}
         fallback={() => fallbackPoster(kind, item)}
         prefer={isWeakPoster(kind, item)}
       />
@@ -230,7 +230,7 @@ const Card = memo(function Card ({ item, kind, category }: {
         <span className={'card-fresh' + (item.locked ? ' beside-lock' : '')}>{freshLabel(item)}</span>
       )}
       {copies > 1 && <span className="card-versions" title={versionsTip(copies)}>{copies}×</span>}
-      <div className="card-title">{displayTitle(item.name)}</div>
+      <div className="card-title">{titleOf(item)}</div>
       <div className="card-meta">{[item.year, stars(item)].filter(Boolean).join(' · ')}</div>
     </button>
   )
@@ -267,7 +267,7 @@ const Row = memo(function Row ({ item, kind, category, top, height }: {
       <span className="title-row-thumb">
         <Poster
           src={item.poster}
-          name={displayTitle(item.name)}
+          name={titleOf(item)}
           fallback={() => fallbackPoster(kind, item)}
           prefer={isWeakPoster(kind, item)}
         />
@@ -275,7 +275,7 @@ const Row = memo(function Row ({ item, kind, category, top, height }: {
       <span className="title-row-main">
         <span className="title-row-name">
           {item.locked && <span className="lock-badge" title={LOCKED_TIP}><Icon name="lock" size={11} /></span>}
-          {displayTitle(item.name)}
+          {titleOf(item)}
         </span>
         {facts.length > 0 && <span className="title-row-facts">{facts.join(' · ')}</span>}
         {item.plot && <span className="title-row-plot">{item.plot}</span>}

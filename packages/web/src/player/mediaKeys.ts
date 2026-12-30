@@ -4,7 +4,7 @@
 //
 // Not in the TV apps: those hand their remote's and controller's buttons to the page themselves.
 
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import { shell } from '../shell/shell'
 import { imageUrl } from '../ui/imageUrl'
 import { itemPicture, itemSub } from './about'
@@ -26,7 +26,7 @@ export function firstPress () {
 const DRIFT = 2
 
 function words (item: PlayItem) {
-  if (item.kind === 'episode') return { title: displayTitle(item.series.name), artist: itemSub(item) }
+  if (item.kind === 'episode') return { title: titleOf(item.series), artist: itemSub(item) }
   if (item.kind === 'catchup') return { title: item.programme.title, artist: item.channel.name }
   return { title: itemTitle(item), artist: itemSub(item) }
 }

@@ -94,6 +94,9 @@ export function displayTitle (name: string): string {
   return t || name
 }
 
+/** What a title is called where people see it: as TMDB says, else its own name without the tags */
+export const titleOf = (x: { name: string, title?: string }) => x.title || displayTitle(x.name)
+
 /** Short label telling versions apart: language tag, quality, extras ("EN · 4K · Multi-sub"). */
 export function versionLabel (
   item: Movie | Series,

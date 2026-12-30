@@ -4,14 +4,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keysMode, padMode } from '../input/mode'
 import { offerWhileTyping, openKeyboard } from '../input/keyboard'
 import { fallbackPoster, isWeakPoster } from '../data/art'
-import { search, searchProgrammes } from '../data/queries'
+import { searchProgrammes } from '../data/queries'
+import { NOTHING_FOUND, useSearch } from '../data/search'
 import { forgetSearches, recentSearches, rememberSearch } from '../data/searches'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import type { Movie, Series } from '@broadcastr/core/types'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import type { ProgrammeHit } from '../backend/types'
 import { openProgramme } from './programme/store'
 import { fmtTime } from '@broadcastr/core/lib/util'
 import { GameBadge } from './programme/ProgrammeActions'
-import { useAsync } from '../lib/hooks'
+import { useAsync, useDataVersion } from '../lib/hooks'
 import { Failed } from '../ui/Failed'
 import { Icon } from '../ui/Icon'
 import { Logo, Poster } from '../ui/Logo'
@@ -19,9 +21,6 @@ import { SearchField } from '../ui/SearchField'
 import { player } from '../player/controller'
 import { navigate, openTitle, stepsIn } from '../app/nav'
 import { useApp } from '../app/state'
-
-type Results = Awaited<ReturnType<typeof search>>
-const NO_RESULTS = { channels: [], movies: [], series: [] } as Results
 
 /**
  * What was last opened from the results, and how far into the history this page was then. Back from a title's page
@@ -33,6 +32,11 @@ let opened: { id: string, steps: number } | undefined
 /** How many channels and programmes are shown at first, so that each kind of result is in sight */
 const CHANNELS_FIRST = 6
 const PROGRAMMES_FIRST = 8
+
+/** Under a title's name: its year (a provider's own name has it already) and how many copies there are */
+const about = (x: Movie | Series) => [
+  x.title && x.year, (x.versions?.length ?? 0) > 1 && `${x.versions!.length} versions`,
+].filter(Boolean).join(' · ')
 
 /** A kind of result: the first few, and a button for the others */
 function Found<T> ({ title, what, list, first, className, children }: {
@@ -113,18 +117,19 @@ export function SearchView () {
   useEffect(() => { sessionStorage.setItem('broadcastr.q', q) }, [q])
   // (the server answers nothing for a letter or two, so don't ask)
   const term = dq.trim()
-  const [found, loading, failed] = useAsync(
-    async () => ({ term, res: term.length >= 2 ? await search(term) : NO_RESULTS }),
-    [term],
-    { term: '', res: NO_RESULTS }
+  const lists = useDataVersion('channels', 'movies', 'series', 'sources', 'matches', 'parental')
+  const [found, loading, failed] = useSearch(term, lists)
+  const guide = useDataVersion('programmes', 'channels', 'parental')
+  const [{ of: hitsOf, hits }, tvAsking, tvFailing] = useAsync(
+    async () => ({ of: term, hits: term.length >= 3 ? await searchProgrammes(term) : [] }),
+    [term, guide],
+    { of: '', hits: [] as ProgrammeHit[] }
   )
-  const [hits, tvLoading, tvFailed] = useAsync(
-    () => (term.length >= 3 ? searchProgrammes(term) : Promise.resolve([] as ProgrammeHit[])),
-    [term],
-    [] as ProgrammeHit[]
-  )
+  // (as with the rest: this term's are there already, and are only being asked for again)
+  const tvLoading = tvAsking && hitsOf !== term
+  const tvFailed = hitsOf !== term ? tvFailing : null
   // (what a failed search left are the answers to another one)
-  const res = failed ? NO_RESULTS : found.res
+  const res = failed ? NOTHING_FOUND : found.res
   const onTv = tvFailed ? [] : hits
   const again = () => { failed?.again(); tvFailed?.again() }
   // What somebody came back from is found again: the highlight goes there, with the page around it
@@ -287,13 +292,9 @@ export function SearchView () {
                 data-nav-id={'movie ' + m.id}
                 onClick={() => openTitle('movie', m.id)}
               >
-                <Poster src={m.poster} name={displayTitle(m.name)} fallback={() => fallbackPoster('movie', m)} />
-                <span title={m.name}>
-                  {displayTitle(m.name)}
-                  {(m.versions?.length ?? 0) > 1
-                    ? <small className="muted"> · {m.versions!.length} versions</small>
-                    : null}
-                </span>
+                <Poster src={m.poster} name={titleOf(m)} fallback={() => fallbackPoster('movie', m)} />
+                <span title={m.name}>{titleOf(m)}</span>
+                <small className="muted">{about(m)}</small>
               </button>
             ))}
           </div>
@@ -313,16 +314,12 @@ export function SearchView () {
               >
                 <Poster
                   src={s.poster}
-                  name={displayTitle(s.name)}
+                  name={titleOf(s)}
                   fallback={() => fallbackPoster('series', s)}
                   prefer={isWeakPoster('series', s)}
                 />
-                <span title={s.name}>
-                  {displayTitle(s.name)}
-                  {(s.versions?.length ?? 0) > 1
-                    ? <small className="muted"> · {s.versions!.length} versions</small>
-                    : null}
-                </span>
+                <span title={s.name}>{titleOf(s)}</span>
+                <small className="muted">{about(s)}</small>
               </button>
             ))}
           </div>

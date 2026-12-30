@@ -14,14 +14,14 @@ import { usePlayer, watching } from '../../player/state'
 import { player } from '../../player/controller'
 import { Icon } from '../../ui/Icon'
 import { Versions } from './Versions'
-import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
+import { useTitle, useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
 import { SeenButton, markSeen } from './Seen'
 
 export function MovieDetail ({ id }: { id: string }) {
   const [tries, setTries] = useState(0)
-  const [opened, asking] = useAsync(() => backend.movie(id), [id, tries], undefined as Movie | undefined)
+  const [opened, asking] = useTitle<Movie>('movie', id, tries)
   const versions = useVersions('movie', opened)
   const { lead, picked: movie, setPick } = usePicked(id, opened, versions)
   const progVersion = useDataVersion('progress')

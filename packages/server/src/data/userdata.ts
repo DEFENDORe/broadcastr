@@ -212,14 +212,15 @@ export class UserData {
         if (p.hidden || isFinished(p)) continue
         const movie = this.queries.movie(p.itemId)
         if (!movie || !enabled.has(movie.sourceId) || !may(movie)) continue
-        out.push({ kind: 'movie', movie, progress: p, updated: p.updated })
+        out.push({ kind: 'movie', movie: this.queries.copies.named('movie', movie), progress: p, updated: p.updated })
       } else if (p.kind === 'episode' && kinds.includes('episode')) {
         const sid = p.itemId.slice(0, p.itemId.lastIndexOf(':'))
         if (seenSeries.has(sid)) continue
         seenSeries.add(sid)
         if (p.hidden) continue
-        const series = this.queries.series(sid)
-        if (!series || !enabled.has(series.sourceId) || !may(series)) continue
+        const found = this.queries.series(sid)
+        if (!found || !enabled.has(found.sourceId) || !may(found)) continue
+        const series = this.queries.copies.named('series', found)
         const eps = this.queries.episodes(sid).sort(inOrder)
         const i = eps.findIndex((e) => e.id === p.itemId)
         if (i < 0) continue

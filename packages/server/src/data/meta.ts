@@ -18,11 +18,17 @@ import { AskTmdb, NotThere } from './askTmdb'
 import { TitlesHere } from './titlesHere'
 
 const DAY = 86400_000
+/** Days until a title that was found is looked up again */
+const FRESH = 60
 /**
  * What came from TMDB may be kept for six months (its terms of use, 1.C). It goes after four, as what a title gets
  * may have been up to two months old by then (`tmdbLookup`).
  */
 const KEEP = 120 * DAY
+
+/** What is known of a title, without when it was looked up */
+const saysOf = ({ tmdb, provider, tmdbMiss, ...a }: Art) => // eslint-disable-line @typescript-eslint/no-unused-vars
+  JSON.stringify(Object.entries(a).filter(([, v]) => v !== undefined).sort(([x], [y]) => (x < y ? -1 : 1)))
 
 export class Meta {
   /** Asking TMDB */
@@ -63,18 +69,17 @@ export class Meta {
 
   art (id: string): Art | undefined { return this.db.docs<Art>('art').get(id) }
   private putArt (a: Art) {
-    const before = this.db.get<{ t: number | null }>(
-      "SELECT json_extract(data, '$.tmdbId') AS t FROM art WHERE id = ?",
-      a.id
-    )?.t
-      ?? undefined
+    const was = this.art(a.id)
+    const before = was?.tmdbId
     this.db.run('INSERT OR REPLACE INTO art (id, data) VALUES (?, ?)', a.id, JSON.stringify(a))
     // A match decides what the lists show: a title from your own folders shows it (title and poster),
     // and copies matched to the same film are one card. Tell the lists, every few seconds at most.
     // (one of a provider's shows nothing of its match: only a copy under another name may join it, which can wait.
     // Told at once, every film whose page was opened had every list and every index of titles made again.)
     const own = a.id.startsWith('lib:')
-    if (own || before !== (a.manual === 'none' ? undefined : a.tmdbId)) this.tellMatches(own ? 2500 : 5 * 60_000)
+    // (Looked up again with nothing new in it is no news: a page that is open asks again when it is told.)
+    const news = own ? !was || saysOf(was) !== saysOf(a) : before !== (a.manual === 'none' ? undefined : a.tmdbId)
+    if (news) this.tellMatches(own ? 2500 : 5 * 60_000)
   }
   private libArtTimer: { at: number, timer: ReturnType<typeof setTimeout> } | undefined
   private tellMatches (after: number) {
@@ -84,6 +89,21 @@ export class Meta {
     const timer = setTimeout(() => { this.libArtTimer = undefined; this.app.changed(['matches']) }, after)
     timer.unref?.()
     this.libArtTimer = { at, timer }
+  }
+
+  /**
+   * What a search of TMDB said a provider's title is (`searchTmdb.ts`): its title, picture and genres. The rest of
+   * its details is asked for when its page is opened, so this counts as something to look up again.
+   */
+  learn (id: string, found: Partial<Art>): Art | undefined {
+    const cur = this.art(id) ?? { id }
+    // (chosen by hand, or known already)
+    if (cur.manual !== undefined || (cur.title && cur.tmdbId)) return undefined
+    const said = Object.fromEntries(Object.entries(found).filter(([, v]) => v !== undefined))
+    const art: Art = { ...cur, ...said, tmdb: Date.now() - (FRESH + 1) * DAY, tmdbMiss: false }
+    this.putArt(art)
+    this.tellMatches(5 * 60_000)
+    return art
   }
 
   /** Keeps a title's age rating with its artwork, so kids profiles can be filtered without asking TMDB */
@@ -209,7 +229,7 @@ export class Meta {
 
   private async withTmdb (kind: 'movie' | 'series', item: Movie | Series, cur: Art, urgent = false): Promise<Art> {
     if (cur.manual === 'none') return cur // "no match" was chosen by hand
-    if (cur.tmdb && Date.now() - cur.tmdb < (cur.tmdbMiss ? 14 : 60) * DAY) return cur
+    if (cur.tmdb && Date.now() - cur.tmdb < (cur.tmdbMiss ? 14 : FRESH) * DAY) return cur
     // The same title in your library already has its metadata: use that, no TMDB request
     if (!isOwnSource(item.sourceId)) {
       const lib = this.libraryMatch(kind, item.name, item.year)
@@ -240,8 +260,11 @@ export class Meta {
       if (found) this.stats.found++; else this.stats.missed++
       // (the number it had was nothing: the one it was found under takes its place)
       const base = found?.tmdbId && found.tmdbId !== cur.tmdbId ? { ...cur, tmdbId: undefined } : cur
+      // (a provider's title shows TMDB's name and picture, not what the provider has for them: `Copies.named`)
+      const shown = found && !isOwnSource(item.sourceId)
+        ? { title: found.title ?? base.title, poster: found.poster ?? base.poster } : {}
       return found
-        ? { ...merge(base, found), tmdb: Date.now(), tmdbMiss: false }
+        ? { ...merge(base, found), ...shown, tmdb: Date.now(), tmdbMiss: false }
         : { ...cur, tmdb: Date.now(), tmdbMiss: true }
     } catch (e) {
       this.stats.errors++
@@ -437,7 +460,12 @@ export class Meta {
     const key = `season:${tmdbId}:${season}`
     const cached = this.cacheGet<{ at: number, eps: Record<number, EpisodeInfo> }>(key)
       ?? this.cacheGet<{ at: number, eps: Record<number, EpisodeInfo> }>(`${seriesId}#s${season}`)
-    if (cached && Date.now() - cached.at < (isOwnSource(seriesId) ? 90 : 14) * DAY) return cached.eps
+    // An episode that is here and wasn't known then is a new one: its name and picture are asked for, once a day
+    const unknown = () => this.db.all<{ episode: number }>(
+      'SELECT episode FROM episodes WHERE series_key = ? AND season = ?', seriesId, season
+    ).some((e) => e.episode > 0 && !cached!.eps[e.episode])
+    const age = cached ? Date.now() - cached.at : 0
+    if (cached && age < (isOwnSource(seriesId) ? 90 : 14) * DAY && (age < DAY || !unknown())) return cached.eps
     if (!this.on) return cached?.eps ?? {}
     try {
       const eps = parseSeason(

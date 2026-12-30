@@ -296,6 +296,7 @@ function CategoryLocks ({ locked, onDone }: {
 }) {
   const [kind, setKind] = useState<'live' | 'movie' | 'series'>('live')
   const [q, setQ] = useState('')
+  const version = useDataVersion('groups', 'sources', 'mygroups')
   const [groups] = useAsync(
     () => get<{
       key: string
@@ -304,7 +305,7 @@ function CategoryLocks ({ locked, onDone }: {
       sourceName?: string
       locked?: boolean
     }[]>(`/api/groups?kind=${kind}`),
-    [kind],
+    [kind, version],
     []
   )
   const lockedKeys = new Set(locked.map((g) => g.key))

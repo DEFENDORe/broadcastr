@@ -6,7 +6,8 @@ import type { Movie, Series } from '@broadcastr/core/types'
 import type { Art } from '@broadcastr/core/lib/artInfo'
 import { backend } from '../../backend'
 import { useSettings } from '../../app/state'
-import { useAsync } from '../../lib/hooks'
+import { useDataVersion, useFollowed } from '../../lib/hooks'
+import { alike } from '../../lib/alike'
 
 /** A page that is only passed on the way to another is not worth asking the provider for */
 const STAYED_MS = 600
@@ -21,16 +22,29 @@ export function useLookAhead (kind: 'movie' | 'episode', id: string | undefined)
   }, [kind, id])
 }
 
+/** What changes a title's page while it is open: an import, a folder's scan, its match with TMDB */
+const useTitleVersion = (kind: 'movie' | 'series') =>
+  useDataVersion(kind === 'movie' ? 'movies' : 'series', 'sources', 'matches', 'parental')
+
+/** The title of a page. A server that doesn't answer for a moment takes nothing off it. */
+export function useTitle<T extends Movie | Series> (kind: 'movie' | 'series', id: string, tries: number) {
+  return useFollowed(() => backend.title<T>(kind, id), [id, tries], useTitleVersion(kind), undefined)
+}
+
 /** Provider details + (optional) TMDB for a movie/series; re-renders when they arrive. */
 export function useArt (kind: 'movie' | 'series', item: Movie | Series | undefined, deps: unknown[] = []) {
   const [state, setState] = useState<{ id: string, art: Art } | null>(null)
+  const version = useDataVersion('art', 'matches')
   useEffect(() => {
     if (!item) return
     let live = true
     const id = item.id
-    backend.enrich(kind, item).then((art) => { if (live) setState({ id, art }) }).catch(() => undefined)
+    backend.enrich(kind, item).then((art) => {
+      const now = { id, art }
+      if (live) setState((was) => (alike(was, now) ? was : now))
+    }).catch(() => undefined)
     return () => { live = false }
-  }, [item?.id, ...deps]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item?.id, version, ...deps]) // eslint-disable-line react-hooks/exhaustive-deps
   return state && item && state.id === item.id ? state.art : null
 }
 
@@ -38,9 +52,10 @@ export function useArt (kind: 'movie' | 'series', item: Movie | Series | undefin
 export function useVersions<T extends Movie | Series> (kind: 'movie' | 'series', item: T | undefined): T[] {
   const pref = useSettings((s) => s.qualityPref)
   const on = useSettings((s) => s.combineVariants)
-  const [list] = useAsync(
+  const [list] = useFollowed(
     () => item && on ? backend.versions(kind, item) : Promise.resolve(item ? [item] : []),
     [item?.id, pref, on],
+    useTitleVersion(kind),
     [] as T[]
   )
   // Stable identity (other hooks depend on it)

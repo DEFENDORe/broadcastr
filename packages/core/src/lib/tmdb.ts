@@ -38,6 +38,9 @@ export function titleQueries (name: string): { queries: string[], year?: string 
     if ((t.length > 1 || (t && t === title)) && !out.includes(t)) out.push(t)
   }
   add(title)
+  // "Harry Potter 5 Harry Potter And The Order Of The Phoenix Extended": the series and its number first, and the cut
+  const bare = title.replace(/\s+(?:extended|remastered|uncut|unrated|theatrical)(?:\s+(?:cut|edition|version))?$/i, '')
+  add(bare.replace(/^(.{4,}?)\s+\d{1,2}\b.*?\s(\1\b.*)$/i, '$2'))
   const noCountry = title.replace(
     /\s*[([]\s*(US|UK|AU|CA|NZ|IE|FR|DE|IT|ES|NL|BE|SE|NO|DK|FI|PL|PT|BR|MX|IN|JP|KR)\s*[)\]]\s*/gi,
     ' '

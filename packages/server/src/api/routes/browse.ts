@@ -84,10 +84,9 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
     const have = s.queries.episodes(x.id)
     // Xtream loads a show's episodes on demand (refreshed if older than a day or asked for)
     if (src?.type === 'xtream' && (ctx.query.get('refresh') === '1' || !have.length)) {
-      const eps = await loadXtreamEpisodes(app.db, src, x)
-      app.changed(['episodes'])
+      if (await loadXtreamEpisodes(app.db, src, x)) app.changed(['episodes'])
       s.newEpisodes.note(x.id, me(ctx).id)
-      return ctx.json(eps)
+      return ctx.json(s.queries.episodes(x.id))
     }
     return ctx.json(have)
   })
@@ -106,6 +105,12 @@ export function browseRoutes ({ r, app, s, me, viewer, found }: Api) {
   r.get('/api/search', async (ctx) => {
     await s.queries.names.first()
     return ctx.json(s.queries.names.search(viewer(ctx), ctx.query.get('q') ?? ''))
+  })
+  // The same once TMDB was asked for the names, posters and order of what was found (`more` in the answer above says
+  // whether that is worth it). Null when it can't be: what the page has stays.
+  r.get('/api/search/better', async (ctx) => {
+    await s.queries.names.first()
+    return ctx.json(await s.queries.names.better(viewer(ctx), ctx.query.get('q') ?? '').catch(() => null))
   })
   r.get('/api/search/programmes', async (ctx) => {
     // (nobody waits for it any more once the page has gone: the rest of the guide needn't be looked through)

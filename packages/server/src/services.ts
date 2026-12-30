@@ -16,6 +16,7 @@ import { Kinds } from './data/kinds'
 import { Lineup, takeAdminsLists } from './data/lineup'
 import { Looks } from './data/looks'
 import { Meta } from './data/meta'
+import { SearchTmdb } from './data/searchTmdb'
 import { MyGroups } from './data/myGroups'
 import { NewEpisodes } from './data/newEpisodes'
 import { Notifier } from './data/notify'
@@ -78,6 +79,7 @@ export function startServices (app: App, here: string) {
   queries.parental = parental
   const userdata = new UserData(app, queries)
   const meta = new Meta(app, queries)
+  queries.names.tmdb = { search: new SearchTmdb(meta), meta }
   const picks = new Picks(app, meta)
   queries.discover.here = (kind, list) => picks.here(kind, new Set(catalog.enabledIds()), list)
   queries.titlesFirst = () => meta.here.titlesFirst(new Set(catalog.enabledIds()))

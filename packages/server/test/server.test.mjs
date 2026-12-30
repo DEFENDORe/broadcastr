@@ -894,9 +894,18 @@ test('fixing a TMDB match for a show from your own folders', async () => {
     assert.equal(art.tmdbId, undefined)
     row = await listed()
     assert.notEqual(row.name, 'Wrong Show', 'no match: back to its own name')
-    // Provider (and Plex/Jellyfin/Emby) titles keep their own details
+    // A provider's title too: shown as what was chosen, with the provider's own name kept beside it, until told otherwise
     const other = (Array.isArray(series) ? series : series.items).find((x) => !/^(lib|srv):/.test(x.sourceId))
-    await assert.rejects(api('POST', '/api/meta/match', { kind: 'series', id: other.id, tmdbId: 202 }), /400/)
+    const theirs = async () => {
+      const x = (await api('GET', '/api/search?q=' + encodeURIComponent(other.name))).series.find((s) => s.id === other.id)
+      return [x.name, x.title]
+    }
+    await api('POST', '/api/meta/match', { kind: 'series', id: other.id, tmdbId: 202 })
+    assert.deepEqual(await theirs(), [other.name, 'Right Show'])
+    await api('POST', '/api/meta/match', { kind: 'series', id: other.id, tmdbId: null })
+    assert.deepEqual(await theirs(), [other.name, undefined])
+    // (asked for names, a page is answered also when nothing is known of what was typed)
+    assert.deepEqual((await api('GET', '/api/search/better?q=qqqqzzzz')).series, [])
   } finally {
     await api('PATCH', '/api/admin/settings', { tmdbEnabled: false, tmdbKey: '', tmdbApi: '' })
     // (the genres may still be being asked for)

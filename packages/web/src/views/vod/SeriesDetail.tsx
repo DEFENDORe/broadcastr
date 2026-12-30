@@ -1,6 +1,6 @@
 // A show's page: its seasons and episodes.
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { episodeLabel, numberOf, numbersIn } from '@broadcastr/core/lib/episodeNumbers'
 import { carryOnWith, inOrder, isFinished, seasonsOf } from '@broadcastr/core/lib/episodes'
@@ -8,6 +8,7 @@ import { errMsg } from '@broadcastr/core/lib/util'
 import type { Series, Episode, Progress } from '@broadcastr/core/types'
 import type { EpisodeInfo } from '@broadcastr/core/lib/tmdb'
 import { useAsync, useDataVersion } from '../../lib/hooks'
+import { alike } from '../../lib/alike'
 import { backend } from '../../backend'
 import { usePlaying } from '../../app/playing'
 import { appStore, toast } from '../../app/state'
@@ -20,7 +21,7 @@ import { Icon } from '../../ui/Icon'
 import { PlayingMark } from '../../ui/PlayingMark'
 import { Versions } from './Versions'
 import { imageUrl } from '../../ui/imageUrl'
-import { useVersions, usePicked, useArt, useLookAhead } from './hooks'
+import { useTitle, useVersions, usePicked, useArt, useLookAhead } from './hooks'
 import { isWeakPoster } from '../../data/art'
 import { DetailShell, NotYet, TitleBlock, MainButton, FavButton, GroupsButton } from './DetailShell'
 import { MatchButton } from './MatchDialog'
@@ -29,7 +30,7 @@ import { nameOf, useFiles } from './files'
 
 export function SeriesDetail ({ id }: { id: string }) {
   const [tries, setTries] = useState(0)
-  const [opened, asking] = useAsync(() => backend.series(id), [id, tries], undefined as Series | undefined)
+  const [opened, asking] = useTitle<Series>('series', id, tries)
   const versions = useVersions('series', opened)
   const { lead, picked: series, setPick } = usePicked(id, opened, versions)
   const files = useFiles('series', series)
@@ -43,6 +44,11 @@ export function SeriesDetail ({ id }: { id: string }) {
     return new Map(Object.values(ps).map((p) => [p.itemId, p]))
   }, [episodes, progVersion], new Map<string, Progress>())
 
+  // How often the provider was asked: its answer may bring the show's details along, also with the same episodes
+  const [looked, setLooked] = useState(0)
+  const take = (list: Episode[]) => setEpisodes((was) => (alike(was, list) ? was : list))
+  // (a provider says when a show changed: read in again while its page is open, it is asked for the episodes)
+  const changedAt = series?.sourceId.startsWith('lib:') ? undefined : series?.added
   useEffect(() => {
     if (!series) return
     let cancelled = false
@@ -51,7 +57,7 @@ export function SeriesDetail ({ id }: { id: string }) {
       let cached: Episode[] = []
       try {
         cached = await backend.episodes(series.id)
-        if (!cancelled) setEpisodes(cached)
+        if (!cancelled) take(cached)
       } catch (e) {
         // (the episodes that were listed are those of the copy before this one)
         if (!cancelled) { setError(errMsg(e)); setEpisodes(null) }
@@ -64,7 +70,7 @@ export function SeriesDetail ({ id }: { id: string }) {
       if (src?.type === 'xtream' && series.seriesId !== undefined) {
         try {
           const fresh = await backend.episodes(series.id, { refresh: true })
-          if (!cancelled) setEpisodes(fresh)
+          if (!cancelled) { take(fresh); setLooked((n) => n + 1) }
         } catch (e) {
           if (cancelled) return
           if (!cached.length) setError(errMsg(e))
@@ -75,7 +81,19 @@ export function SeriesDetail ({ id }: { id: string }) {
     return () => { cancelled = true }
     // By its id, not the object: once its copies are known the show is another object with the same id. Run again
     // for that, it asked the provider twice, and each answer takes the show's episodes out and puts them in again.
-  }, [series?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [series?.id, changedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Others were found while the page is open (a folder has a new one, an import, another device asked): they join
+  // the list where it is. Only what the server has is read here: asking the provider is what it was told of.
+  const epVersion = useDataVersion('episodes')
+  const heard = useRef(epVersion)
+  useEffect(() => {
+    if (!series || heard.current === epVersion) return
+    heard.current = epVersion
+    let here = true
+    backend.episodes(series.id).then((l) => { if (here) { take(l); setError(null) } }).catch(() => undefined)
+    return () => { here = false }
+  }, [series?.id, epVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Opening its page is what makes new episodes old: they are marked here for as long as it is open.
   // (asked once the episodes are here, as fetching them may be what finds a new one)
@@ -91,9 +109,11 @@ export function SeriesDetail ({ id }: { id: string }) {
   }, [episodes, copies, id])
   const freshSeasons = useMemo(() => new Set([...fresh].map((k) => Number(k.split('x')[0]))), [fresh])
 
-  const art = useArt('series', lead, [episodes])
+  const art = useArt('series', lead, [episodes, looked])
   const seasons = useMemo(() => seasonsOf(episodes ?? []), [episodes])
-  const activeSeason = season ?? seasons[0] ?? 1
+  const activeSeason = season !== null && seasons.includes(season) ? season : seasons[0] ?? 1
+  // (the one it opened with stays open, also when an earlier one is added to the show)
+  useEffect(() => { if (seasons.length) setSeason((was) => was ?? seasons[0]) }, [seasons])
   const list = useMemo(
     () => (episodes ?? []).filter((e) => e.season === activeSeason).sort(inOrder),
     [episodes, activeSeason]
@@ -107,7 +127,8 @@ export function SeriesDetail ({ id }: { id: string }) {
         ? await backend.seasonInfo(series.id, tmdbId, activeSeason)
         : {} as Record<number, EpisodeInfo>,
     }),
-    [series?.id, tmdbId, activeSeason],
+    // (a new episode's name and picture)
+    [series?.id, tmdbId, activeSeason, list.map((e) => e.episode).join()],
     { season: -1, info: {} as Record<number, EpisodeInfo> }
   )
   // (the last season's answer is kept until this one's comes: its stills, dates and names are not these episodes')

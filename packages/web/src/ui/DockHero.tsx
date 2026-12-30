@@ -3,7 +3,7 @@
 
 import { episodeLabel } from '@broadcastr/core/lib/episodeNumbers'
 import { isWeakPoster, fallbackPoster } from '../data/art'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import type { ReactNode } from 'react'
 import { player } from '../player/controller'
 import { usePlayer, playerStore } from '../player/state'
@@ -58,7 +58,7 @@ function NowPlayingInfo () {
   let title = '', sub = '', desc = '', poster: string | undefined, logo: { src?: string, name: string } | null = null
   switch (item.kind) {
     case 'movie':
-      title = displayTitle(item.movie.name); poster = item.movie.poster
+      title = titleOf(item.movie); poster = item.movie.poster
       sub = [
         item.movie.year,
         item.movie.rating ? '★ ' + (+item.movie.rating).toFixed(1) : '',
@@ -66,7 +66,7 @@ function NowPlayingInfo () {
       ].filter(Boolean).join(' · ')
       break
     case 'episode':
-      title = displayTitle(item.series.name); poster = item.series.poster
+      title = titleOf(item.series); poster = item.series.poster
       sub = `${episodeLabel(item.episode)} · ${item.episode.title}`
       desc = item.episode.plot || item.series.plot || ''
       break

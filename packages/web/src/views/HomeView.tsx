@@ -75,7 +75,7 @@ async function comingUp () {
 }
 
 export function HomeView () {
-  const watched = useDataVersion('progress', 'movies', 'series')
+  const watched = useDataVersion('progress', 'movies', 'series', 'episodes', 'matches')
   const [unfinished] = useAsync<ContinueItem[] | null>(
     () => orNone('continue', backend.continueItems()), [watched], null
   )

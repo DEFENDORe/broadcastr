@@ -39,7 +39,7 @@ export function artRoutes ({ r, app, s, me, viewer, found }: Api) {
     return ctx.json(s.meta.here.inLibrary(recs ?? [], new Set(s.catalog.enabledIds()), viewer(ctx)))
   })
   r.get('/api/tmdb/status', (ctx) => ctx.json({ on: s.meta.on, ...s.meta.stats }))
-  // Fixing the TMDB match of a title from your own folders (Plex, Jellyfin and Emby keep their own)
+  // Fixing the TMDB match of a title, a provider's or one of your own (Plex, Jellyfin and Emby keep theirs)
   r.get('/api/meta/search', async (ctx) => {
     const kind = ctx.query.get('kind') === 'series' ? 'series' : 'movie'
     const q = (ctx.query.get('q') ?? '').trim()
@@ -61,10 +61,8 @@ export function artRoutes ({ r, app, s, me, viewer, found }: Api) {
     const items = ids.map((id) => {
       const item = kind === 'movie' ? s.queries.movie(id) : s.queries.series(id)
       if (!item) throw new HttpError(404, 'Not found')
-      if (!item.sourceId.startsWith('lib:')) {
-        throw new HttpError(
-          400, 'Only Local titles can be matched here. Plex, Jellyfin and Emby keep their own details.'
-        )
+      if (item.sourceId.startsWith('srv:')) {
+        throw new HttpError(400, 'Plex, Jellyfin and Emby keep their own details: fix the match there.')
       }
       return item
     })

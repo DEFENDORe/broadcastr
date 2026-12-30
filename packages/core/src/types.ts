@@ -131,6 +131,8 @@ export interface Movie {
   id: string
   sourceId: string
   name: string
+  /** Not stored: what TMDB calls it, when its match is beyond doubt. `name` stays the provider's own (`titleOf`) */
+  title?: string
   /** Behind the parental PIN */
   locked?: boolean
   group: string
@@ -154,6 +156,8 @@ export interface Series {
   id: string
   sourceId: string
   name: string
+  /** Not stored: what TMDB calls it, when its match is beyond doubt. `name` stays the provider's own (`titleOf`) */
+  title?: string
   /** Behind the parental PIN */
   locked?: boolean
   group: string

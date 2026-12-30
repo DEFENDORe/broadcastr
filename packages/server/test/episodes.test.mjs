@@ -186,3 +186,29 @@ test('said to be watched, an episode is that for whoever said so, and the next o
   assert.deepEqual(await kim('POST', '/api/progress/lookup', { ids: eps.map((e) => e.id) }), {})
   assert.equal((await kim('GET', '/api/continue?kinds=episode')).some((c) => c.series?.id === show.id), false)
 })
+
+test('pages are told of episodes when there are others, and not each time somebody looks', { skip }, async () => {
+  const signIn = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Admin', password: 'pw',
+      userId: (await admin('GET', '/api/status')).users.find((u) => u.name === 'Admin').id }),
+  })
+  const page = new AbortController()
+  const events = await fetch(base + '/api/events', {
+    headers: { cookie: signIn.headers.get('set-cookie').split(';')[0] }, signal: page.signal,
+  })
+  let heard = ''
+  void (async () => { for await (const part of events.body) heard += Buffer.from(part) })().catch(() => undefined)
+  const told = () => heard.split('\n').filter((l) => l.includes('"changed"') && l.includes('"episodes"')).length
+  try {
+    await until('the page to be connected', () => heard.includes('hello'))
+    const url = `/api/series/${encodeURIComponent(show.id)}/episodes`
+    const had = await admin('GET', url)
+    // The show's page asks the provider when it is opened, and listens: told of its own question, it never stopped
+    assert.deepEqual(await admin('GET', url + '?refresh=1'), had, 'what it answers is what there is')
+    await sleep(1000)
+    assert.equal(told(), 0)
+    await stats('/air')
+    assert.equal((await admin('GET', url + '?refresh=1')).length, had.length + 1)
+    await until('the page to be told', () => told() === 1, 5000)
+  } finally { page.abort() }
+})

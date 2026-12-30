@@ -29,6 +29,9 @@ const numberOf = new Map<string, number>([
   ...ROMAN.flatMap((r, n): [string, number][] => (r ? [[r, n]] : [])),
 ])
 
+/** A number written as a word or in Roman numerals, in digits; any other word as it is */
+export const numeral = (word: string) => String(numberOf.get(word) ?? word)
+
 /**
  * The other ways a word of a search may be written in a title. `parts`: found anywhere in a title, as the word
  * itself is. `whole`: only as a word of its own, since "1" is in every year and "ii" in "hawaii".

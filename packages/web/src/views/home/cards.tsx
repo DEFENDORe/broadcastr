@@ -6,7 +6,7 @@ import type { Game, Team } from '@broadcastr/core/sports/espn'
 import type { WatchOption } from '@broadcastr/core/sports/match'
 import type { Channel, Movie, Schedule, Series } from '@broadcastr/core/types'
 import { dayLabel, fmtTime, untilLabel, HOUR } from '@broadcastr/core/lib/util'
-import { displayTitle } from '@broadcastr/core/lib/vodVersions'
+import { titleOf } from '@broadcastr/core/lib/vodVersions'
 import { navigate, openTitle, recordingsTab } from '../../app/nav'
 import { fallbackPoster, isWeakPoster } from '../../data/art'
 import { useHidden } from '../../sports/store'
@@ -63,7 +63,7 @@ export function ChannelCard ({ ch, lineup, now, playing }: {
 }
 
 export const FreshCard = memo(function FreshCard ({ s }: { s: Series }) {
-  const name = displayTitle(s.name)
+  const name = titleOf(s)
   return (
     <button className="shelf-item" data-nav data-nav-id={s.id} onClick={() => openTitle('series', s.id)} title={name}>
       <Poster
@@ -80,7 +80,7 @@ export const FreshCard = memo(function FreshCard ({ s }: { s: Series }) {
 
 /** A movie or a show, as itself: its poster and its name */
 export const TitleCard = memo(function TitleCard ({ kind, t }: { kind: 'movie' | 'series', t: Movie | Series }) {
-  const name = displayTitle(t.name)
+  const name = titleOf(t)
   return (
     <button className="shelf-item" data-nav data-nav-id={t.id} onClick={() => openTitle(kind, t.id)} title={name}>
       <Poster src={t.poster} name={name} fallback={() => fallbackPoster(kind, t)} prefer={isWeakPoster(kind, t)} />

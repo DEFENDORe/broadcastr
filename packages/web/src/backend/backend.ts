@@ -15,8 +15,8 @@ import {
 } from '@broadcastr/core/prefs'
 import type { Art } from '@broadcastr/core/lib/artInfo'
 import type { Details, Person, EpisodeInfo, OnTv, Rec } from '@broadcastr/core/lib/tmdb'
-import type { OnNow, ProgrammeHit, SportsData, SportsScores, TmdbStatus } from './types'
-import { api, get, getKept, post, patch, del, q, enc, setAuthLost } from './http'
+import type { OnNow, ProgrammeHit, SearchResults, SportsData, SportsScores, TmdbStatus } from './types'
+import { ApiError, api, get, getKept, post, patch, del, q, enc, setAuthLost } from './http'
 import { appStore, settingsStore, bump, listsOf, toast, type Settings } from '../app/state'
 import { describeDevice } from './device'
 import { connectEvents } from './events'
@@ -229,6 +229,13 @@ export class Backend {
   }
   async movie (id: string) { try { return await get<Movie>(`/api/movies/${ID(id)}`) } catch { return undefined } }
   async series (id: string) { try { return await get<Series>(`/api/series/${ID(id)}`) } catch { return undefined } }
+  /** A title for its page. Undefined: it isn't there (any more); it fails when the server didn't answer. */
+  async title<T extends Movie | Series> (kind: 'movie' | 'series', id: string): Promise<T | undefined> {
+    try { return await get<T>(`/api/${kind === 'movie' ? 'movies' : 'series'}/${ID(id)}`) } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return undefined
+      throw e
+    }
+  }
   /** Its page is open: the server looks into the file now, if it can, so Play starts sooner */
   lookAhead (kind: 'movie' | 'episode', id: string, signal: AbortSignal) {
     return api('/api/play/ahead', { method: 'POST', json: { kind, id }, signal })
@@ -242,11 +249,10 @@ export class Backend {
     return get<T[]>(`/api/versions?${q({ kind, id: item.id })}`)
   }
   search (s: string) {
-    // (`meant`: nothing was called that, and this, with a word put right, is what was searched for)
-    return get<{
-      channels: Channel[], movies: Movie[], series: Series[], meant?: string
-    }>(`/api/search?${q({ q: s })}`)
+    return get<SearchResults>(`/api/search?${q({ q: s })}`)
   }
+  /** The same with TMDB's names, posters and order, when the first answer said there is `more`. Null: not now. */
+  searchBetter (s: string) { return get<SearchResults | null>(`/api/search/better?${q({ q: s })}`) }
   searchProgrammes (s: string) { return get<ProgrammeHit[]>(`/api/search/programmes?${q({ q: s })}`) }
   programmes (keys: string[], from: number, to: number) {
     return post<Record<string, Programme[]>>('/api/programmes', { keys, from, to })

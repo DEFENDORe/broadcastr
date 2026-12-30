@@ -4,9 +4,9 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { errMsg } from '@broadcastr/core/lib/util'
+import { displayTitle } from '@broadcastr/core/lib/vodVersions'
 import type { Movie, Series } from '@broadcastr/core/types'
-import { createStore } from '../../lib/store'
-import { useIsAdmin, toast } from '../../app/state'
+import { bump, useIsAdmin, toast } from '../../app/state'
 import { detailContext } from '../../app/nav'
 import { useCouch } from '../../input/couch'
 import { Icon } from '../../ui/Icon'
@@ -14,14 +14,15 @@ import { CloseX } from '../../ui/CloseX'
 import { get, post } from '../../backend/http'
 import { usePlaces } from './files'
 
-export const matchStore = createStore({ n: 0 })
 
 type Title = Movie | Series
-const isLocal = (x: Title) => x.sourceId.startsWith('lib:')
+/** Plex, Jellyfin and Emby keep their own details */
+const canMatch = (x: Title) => !x.sourceId.startsWith('srv:')
+const isFile = (x: Title) => x.sourceId.startsWith('lib:')
 
 /**
- * Admins, titles from your own folders: point it at the right TMDB entry (Plex, Jellyfin and Emby keep their
- * own details). `copies`: every copy this title is shown as, the files of your own among them.
+ * Admins: point a title at the right TMDB entry, a provider's as well as one from your own folders (Plex, Jellyfin
+ * and Emby keep their own details). `copies`: every copy this title is shown as.
  */
 export function MatchButton ({ kind, item, copies, matched }: {
   kind: 'movie' | 'series'
@@ -32,13 +33,13 @@ export function MatchButton ({ kind, item, copies, matched }: {
   const admin = useIsAdmin()
   const [open, setOpen] = useState(false)
   const all = copies.length ? copies : [item]
-  if (!admin || !all.some(isLocal)) return null
+  if (!admin || !all.some(canMatch)) return null
   return (
     <>
       <button
         className="btn ghost"
         onClick={() => setOpen(true)}
-        title="The artwork and details come from TMDB, matched by the file's name. Pick the right title when the match is wrong or missing, or when two different films were taken for one."
+        title="The artwork and details come from TMDB, matched by its name. Pick the right title when the match is wrong or missing, or when two different films were taken for one."
       >
         <Icon name="search" size={16} />
         {matched ? 'Fix match' : 'Find a match'}
@@ -59,7 +60,8 @@ function MatchDialog ({ kind, copies, onClose }: {
   onClose: () => void
 }) {
   const couch = useCouch()
-  const mine = copies.filter(isLocal)
+  const mine = copies.filter(canMatch)
+  const files = mine.every(isFile)
   // (one file and nothing else: there is nothing to choose between)
   const several = copies.length > 1
   const [forId, setFor] = useState(several ? ALL : mine[0].id)
@@ -118,7 +120,8 @@ function MatchDialog ({ kind, copies, onClose }: {
       )
       // (which copies are this title's has changed: what the list it was opened from said of them no longer holds)
       detailContext.set({ from: null })
-      matchStore.set({ n: matchStore.get().n + 1 })
+      // (the server says so too, a moment later: the page is still the old one until then)
+      bump(['art', 'matches'])
       onClose()
     } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(null) }
   }
@@ -138,7 +141,8 @@ function MatchDialog ({ kind, copies, onClose }: {
               <ForRow on={forId === ALL} onPick={() => choose(ALL)}>
                 <b>The whole title</b>
                 <span className="muted small">
-                  {mine.length > 1 ? `All ${mine.length} of your files` : 'Your file'}
+                  {files ? (mine.length > 1 ? `All ${mine.length} of your files` : 'Your file')
+                    : mine.length > 1 ? `All ${mine.length} copies` : 'One copy'}
                   {copies.length > mine.length ? ', and the copies listed with it' : ''}
                 </span>
               </ForRow>
@@ -146,7 +150,7 @@ function MatchDialog ({ kind, copies, onClose }: {
                 <ForRow key={c.id} on={forId === c.id} onPick={() => choose(c.id)}>
                   <b className="match-file">{places[c.id] || c.name}</b>
                   <span className="muted small">
-                    Only this {kind === 'movie' ? 'file' : 'folder'}: it becomes a title of its own
+                    Only this {!isFile(c) ? 'copy' : kind === 'movie' ? 'file' : 'folder'}: it becomes a title of its own
                   </span>
                 </ForRow>
               ))}
@@ -206,7 +210,7 @@ function MatchDialog ({ kind, copies, onClose }: {
           <button
             className="btn ghost"
             disabled={busy !== null}
-            title="Forget what was chosen here: it is matched by the file's name again, and listed with the copies of that name"
+            title="Forget what was chosen here: it is matched by its name again, and listed with the copies of that name"
             onClick={() => void pick('auto')}
           >
             Automatic
@@ -214,7 +218,7 @@ function MatchDialog ({ kind, copies, onClose }: {
           <button
             className="btn ghost"
             disabled={busy !== null}
-            title="None of these: keep the file's own name and artwork, and don't match it automatically"
+            title="None of these: keep its own name and artwork, and don't match it automatically"
             onClick={() => void pick('none')}
           >
             No match
@@ -244,7 +248,7 @@ function ForRow ({ on, onPick, children }: { on: boolean, onPick: () => void, ch
 
 /** "The.Matrix.1999.1080p.BluRay" → "The Matrix", for the search box */
 const cleanTitle = (s: string) =>
-  s.replace(/[._]+/g, ' ')
+  displayTitle(s).replace(/[._]+/g, ' ')
     .replace(/\(?(19|20)\d{2}\)?.*$/, '')
     .replace(/\b(1080p|720p|2160p|4k|bluray|web-?dl|x26[45]|hevc)\b.*$/i, '')
     .trim()

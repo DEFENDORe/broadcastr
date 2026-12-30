@@ -2,7 +2,7 @@
 // may put a match right (an admin) is shown them: with the title on its page, and in the dialog that fixes it.
 
 import type { Movie, Series } from '@broadcastr/core/types'
-import { useAsync } from '../../lib/hooks'
+import { useDataVersion, useFollowed } from '../../lib/hooks'
 import { useIsAdmin } from '../../app/state'
 import { backend } from '../../backend'
 
@@ -12,9 +12,10 @@ const NONE: Record<string, string> = {}
 export function useFiles (kind: 'movie' | 'series', item: Movie | Series | undefined) {
   const admin = useIsAdmin()
   const id = admin && item?.sourceId.startsWith('lib:') ? item.id : ''
-  const [files] = useAsync(() => (id ? backend.libraryFiles(kind, id).catch(() => NONE) : Promise.resolve(NONE)), [
+  const version = useDataVersion('movies', 'episodes')
+  const [files] = useFollowed(() => (id ? backend.libraryFiles(kind, id).catch(() => NONE) : Promise.resolve(NONE)), [
     kind, id,
-  ], NONE)
+  ], version, NONE)
   return files
 }
 
@@ -25,10 +26,12 @@ export function useFiles (kind: 'movie' | 'series', item: Movie | Series | undef
 export function usePlaces (kind: 'movie' | 'series', copies: (Movie | Series)[]): Record<string, string> {
   const admin = useIsAdmin()
   const ids = admin ? copies.filter((c) => c.sourceId.startsWith('lib:')).map((c) => c.id) : []
-  const [places] = useAsync(
+  const version = useDataVersion('movies', 'episodes')
+  const [places] = useFollowed(
     async () => Object.fromEntries(await Promise.all(ids.map(async (id) =>
       [id, filesInWords(await backend.libraryFiles(kind, id).catch(() => NONE))?.text ?? ''] as const))),
     [kind, ids.join('\n')],
+    version,
     NONE
   )
   return places

@@ -108,9 +108,8 @@ export class NewEpisodes {
     await this.pace.turn()
     if (this.closed) return false
     try {
-      await loadXtreamEpisodes(this.db, src, series)
+      if (await loadXtreamEpisodes(this.db, src, series)) this.app.changed(['episodes'])
     } catch { return false }
-    this.app.changed(['episodes'])
     return true
   }
 

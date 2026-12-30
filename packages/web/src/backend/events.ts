@@ -43,7 +43,7 @@ export function connectEvents (backend: Backend) {
         'channels', 'movies', 'series', 'groups', 'programmes', 'epg', 'sources', 'schedules', 'recordings',
         'favorites', 'progress', 'chanPrefs', 'mygroups', 'rules', 'pins', 'parental', 'libraries', 'picks', 'plays',
         'users', 'matches', 'serverSettings', 'tuners', 'devices', 'update', 'backups', 'shifts', 'remote',
-        'signIns',
+        'signIns', 'episodes', 'art',
       ])
     },
     message: (data) => hear(backend, data),

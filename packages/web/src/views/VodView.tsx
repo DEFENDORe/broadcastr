@@ -4,7 +4,7 @@
 // detail pages.
 
 import { useMemo, useState, useDeferredValue } from 'react'
-import { discoverFor, groupsFor, search, vodFor } from '../data/queries'
+import { discoverFor, groupsFor, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useSticky } from '../lib/hooks'
 import { GroupPanel } from '../ui/GroupPanel'
 import { Failed } from '../ui/Failed'
@@ -15,24 +15,21 @@ import { ContinueGrid } from '../ui/ContinueRow'
 import { nameOf } from '../data/continuing'
 import { TitleGrid, LayoutSwitch, type Layout } from './vod/TitleGrid'
 import { backend } from '../backend'
-import { useStore } from '../lib/store'
 import { goBack, openShelf, useNav } from '../app/nav'
 import type { ContinueItem } from '@broadcastr/core/prefs'
 import type { Movie, Series } from '@broadcastr/core/types'
 import { useApp, useSettings } from '../app/state'
 import { Discover } from './vod/Discover'
-import { matchStore } from './vod/MatchDialog'
+import { useSearch } from '../data/search'
 import { MovieDetail } from './vod/MovieDetail'
 import { SeriesDetail } from './vod/SeriesDetail'
 
 export function VodView ({ kind }: { kind: 'movie' | 'series' }) {
   const detail = useNav((s) => s.detail)
-  // A fixed TMDB match reloads the detail page
-  const matched = useStore(matchStore, (m) => m.n)
   if (detail && (detail.kind === kind)) {
     return detail.kind === 'series'
-      ? <SeriesDetail key={detail.id + ':' + matched} id={detail.id} />
-      : <MovieDetail key={detail.id + ':' + matched} id={detail.id} />
+      ? <SeriesDetail key={detail.id} id={detail.id} />
+      : <MovieDetail key={detail.id} id={detail.id} />
   }
   return <VodBrowse kind={kind} />
 }
@@ -40,11 +37,12 @@ export function VodView ({ kind }: { kind: 'movie' | 'series' }) {
 function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   // (picks: what is popular arrives a moment after the list was first asked for)
   const version = useDataVersion(
-    kind === 'movie' ? 'movies' : 'series', 'groups', 'sources', 'favorites', 'mygroups', 'picks'
+    kind === 'movie' ? 'movies' : 'series', 'groups', 'sources', 'favorites', 'mygroups', 'picks', 'matches'
   )
   const [categories, categoriesComing, categoriesFailed] = useAsync(() => groupsFor(kind), [version], [])
   // What you were in the middle of is a category of its own, first in the list, while there is any
-  const progress = useDataVersion('progress', 'movies', 'series')
+  // (episodes: the next one of a show somebody is up to date with may just have come)
+  const progress = useDataVersion('progress', 'movies', 'series', 'episodes', 'matches')
   const [unfinished] = useAsync(
     () => backend.continueItems([kind === 'movie' ? 'movie' : 'episode'], CONTINUE_MAX),
     [progress, kind],
@@ -97,11 +95,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const [find, setFind] = useSticky(`${kind}.find`, '')
   const asked = useDeferredValue(find).trim()
   const finding = discovering && asked.length >= 2
-  const [found, looking, findFailed] = useAsync(
-    () => (finding ? search(asked) : Promise.resolve(null)),
-    [finding, asked, version],
-    null
-  )
+  const [{ res: found }, looking, findFailed] = useSearch(finding ? asked : '', version)
   const hits = (kind === 'movie' ? found?.movies : found?.series) ?? []
   const choose = (k: string) => {
     setGroupKey(k)
@@ -109,15 +103,13 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
     setGroupsOpen(false)
     setFilter('')
   }
-  // Your own titles' matches (title and poster) refresh the list too, in place
-  const libArt = useDataVersion('matches')
   const [{ of: listed, items }, loading, itemsFailed] = useAsync(
     // (plots are only sent for the layout that shows them)
     async () => ({
       of: activeKey,
       items: activeKey && !continuing && !discovering ? await vodFor(kind, activeKey, sort, layout === 'list') : [],
     }),
-    [activeKey, sort, version, libArt, kind, layout === 'list'],
+    [activeKey, sort, version, kind, layout === 'list'],
     { of: null as string | null, items: [] as (Movie | Series)[] }
   )
   // (what is here of this category already stays when it can't be had again; another category's doesn't)
@@ -126,7 +118,7 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const coming = loading || (categoriesComing && !categories.length)
   const shown = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase()
-    return q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items
+    return q ? items.filter((i) => i.name.toLowerCase().includes(q) || i.title?.toLowerCase().includes(q)) : items
   }, [items, deferredFilter])
   const resume = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase()

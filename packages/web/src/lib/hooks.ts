@@ -5,6 +5,7 @@ import { epg } from '../guide/epg'
 import { appStore } from '../app/state'
 import { useStore } from './store'
 import { errMsg } from '@broadcastr/core/lib/util'
+import { alike } from './alike'
 
 /** Current time, updated every `ms` (shared clock per interval). */
 const clocks = new Map<number, { now: number, subs: Set<() => void>, timer?: ReturnType<typeof setInterval> }>()
@@ -71,6 +72,19 @@ export function useAsync<T> (fn: () => Promise<T>, deps: unknown[], initial: T):
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tries])
   return [state.data, state.loading, state.failed]
+}
+
+/**
+ * useAsync for what a page shows for as long as it is open: asked again whenever `version` (useDataVersion) moves,
+ * and the same object as before when the answer is the same, so that nothing which depends on it starts anew.
+ */
+export function useFollowed<T> (fn: () => Promise<T>, deps: unknown[], version: string, initial: T) {
+  const last = useRef(initial)
+  return useAsync(async () => {
+    const now = await fn()
+    if (!alike(last.current, now)) last.current = now
+    return last.current
+  }, [...deps, version], initial)
 }
 
 export const useMediaQuery = (q: string) => useSyncExternalStore(

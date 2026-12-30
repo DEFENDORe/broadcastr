@@ -37,6 +37,7 @@ const get = (table, make) => (id) => {
 const queries = {
   movie: get('movies', toMovie), series: get('series', toSeries), episode: get('episodes', toEpisode),
   episodes: (key) => db.all('SELECT * FROM episodes WHERE series_key = ?', key).map(toEpisode),
+  copies: { named: (kind, x) => x },
   catalog: { enabledIds: () => ['lib:a'] },
 }
 const meta = new Meta(app, queries)
@@ -147,4 +148,28 @@ test('a season marked as seen goes on with the next one, and takes nobody else o
   assert.equal(carryOnWith(queries.episodes('lib:a:s:1'), progress).episode.id, 'lib:a:s:1:2x1')
   userdata.mark('u', 'episode', all('lib:a:s:1', 10), false)
   assert.equal(userdata.continueItems('u').length, 1)
+})
+
+test("a new episode's name is asked for although the season is known, and once a day", async () => {
+  const id = 'lib:a:s:new-episode'
+  const put = (n) => db.run('INSERT INTO episodes (id, series_key, season, episode, title) VALUES (?, ?, 1, ?, ?)', id + n, id, n, 'x')
+  put(1); put(2)
+  const was = meta.tmdb.get
+  let asked = 0
+  meta.tmdb.get = async () => { asked++; return { episodes: [1, 2].concat(asked > 1 ? 3 : []).map((n) => ({ episode_number: n, name: 'Name ' + n })) } }
+  const aged = (days) => {
+    const k = 'season:777:1', kept = meta.cacheGet(k)
+    meta.cachePut(k, { ...kept, at: Date.now() - days * 86400_000 })
+  }
+  try {
+    assert.equal((await meta.seasonInfo(id, 777, 1))[2].name, 'Name 2')
+    aged(20)
+    await meta.seasonInfo(id, 777, 1)
+    assert.equal(asked, 1, 'all of them are known')
+    put(3)
+    assert.equal((await meta.seasonInfo(id, 777, 1))[3].name, 'Name 3')
+    put(4)
+    await meta.seasonInfo(id, 777, 1)
+    assert.equal(asked, 2, 'TMDB may not have it yet: not again today')
+  } finally { meta.tmdb.get = was }
 })
