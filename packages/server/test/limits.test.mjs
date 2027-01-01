@@ -159,8 +159,11 @@ async function browser () {
 }
 
 test('changing channel: a refusal right after the old connection closed is retried, not shown', { skip }, async () => {
+  // (as our own player reads it: the address for other apps is one more viewer, whom the server may still count when
+  // the next channel is asked for)
+  const read = (plan) => readBytes(`${base}/api/tuners/${plan.tuner.id}/stream?v=${plan.viewer}`, 100_000)
   let cur = await api('POST', '/api/play', { kind: 'live', id: named(/News 24 HD/).id })
-  assert.ok(await readBytes(base + cur.streamUrl, 100_000) >= 100_000, 'first channel plays')
+  assert.ok(await read(cur) >= 100_000, 'first channel plays')
   const order = [/Kids Zone/, /Euro Sport/, /News 24 HD/, /Kids Zone/]
   let last = { refused: 0 }
   for (const re of order) {
@@ -170,7 +173,7 @@ test('changing channel: a refusal right after the old connection closed is retri
       id: named(re).id,
       replaces: { tuner: cur.tuner.id, viewer: cur.viewer },
     })
-    const got = await readBytes(base + next.streamUrl, 100_000)
+    const got = await read(next)
     assert.ok(got >= 100_000, `${re.source} plays after the change (got ${got})`)
     const st = await api('GET', `/api/tuners/${next.tuner.id}`)
     assert.ok(!st.error, `no error shown: ${st.error}`)

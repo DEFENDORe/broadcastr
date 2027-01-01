@@ -36,7 +36,8 @@ export class PictureCheck {
     const media = this.player.plan && 'media' in this.player.plan ? this.player.plan.media : undefined
     const hasVideo = media ? !!media.video : direct || this.player.plan?.type === 'ts'
     const noPicture = hasVideo && v.videoWidth === 0
-    const silent = direct && (audioBytes !== undefined
+    // (the TV app's own player says itself when it can't play the sound)
+    const silent = direct && !this.player.film && (audioBytes !== undefined
       ? audioBytes === 0 && (v.webkitVideoDecodedByteCount ?? 1) > 0
       : v.mozHasAudio === false)
     if (noPicture) {

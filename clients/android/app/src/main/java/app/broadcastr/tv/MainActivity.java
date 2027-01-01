@@ -40,6 +40,8 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
   private static final String SERVER = "server";
+  /** A server that didn't answer is asked again this often (ms) */
+  private static final long ASK_AGAIN = 5000;
 
   /** The remote's buttons the page is told about, by the names in shell.ts. Others (digits, letters, the volume) go their usual way. */
   private static final SparseArray<String> REMOTE = new SparseArray<>();
@@ -88,6 +90,11 @@ public final class MainActivity extends Activity {
   private Button again;
   /** Counts the checks and searches started, so an answer that comes after a newer one is ignored */
   private int asked;
+  /** The server this app is for, while it doesn't answer: a TV is often on before its network is */
+  private String waitingFor;
+  /** What stood in the address box then: somebody who types something else isn't taken away from it */
+  private String stood = "";
+  private boolean inSight;
 
   @Override
   protected void onCreate (Bundle state) {
@@ -188,6 +195,7 @@ public final class MainActivity extends Activity {
         server = null;
         if (address.getText().length() == 0) address.setText(Servers.shortName(lost));
         showConnect(getString(R.string.lost, Servers.shortName(lost)), true);
+        waitFor(lost);
       }
 
       // The page's process was ended (a TV short of memory): start again rather than close
@@ -211,6 +219,7 @@ public final class MainActivity extends Activity {
   /** Checks the address, then shows it, or says what is wrong */
   private void open (String origin) {
     int turn = ++asked;
+    waitingFor = null;
     connect.setVisibility(View.GONE);
     busy.setVisibility(View.VISIBLE);
     busyText.setText(getString(R.string.connecting, Servers.shortName(origin)));
@@ -219,10 +228,38 @@ public final class MainActivity extends Activity {
       main.post(() -> {
         if (turn != asked || isFinishing() || isDestroyed()) return;
         if (problem == null) show(origin);
-        else showConnect(getString(problem == Servers.Problem.NOT_BROADCASTR ? R.string.not_broadcastr : R.string.no_answer, Servers.shortName(origin)), true);
+        else {
+          showConnect(getString(problem == Servers.Problem.NOT_BROADCASTR ? R.string.not_broadcastr : R.string.no_answer, Servers.shortName(origin)), true);
+          if (problem == Servers.Problem.NO_ANSWER && origin.equals(saved.getString(SERVER, null))) waitFor(origin);
+        }
       });
     });
   }
+
+  /** Opens it by itself once it answers, unless somebody does something else meanwhile */
+  private void waitFor (String origin) {
+    waitingFor = origin;
+    stood = address.getText().toString();
+    status.append(" " + getString(R.string.by_itself));
+    main.removeCallbacks(askAgain);
+    main.postDelayed(askAgain, ASK_AGAIN);
+  }
+
+  private final Runnable askAgain = new Runnable() {
+    @Override
+    public void run () {
+      String origin = waitingFor;
+      if (origin == null || !inSight || work.isShutdown()) return;
+      work.execute(() -> {
+        boolean there = Servers.test(origin) == null;
+        main.post(() -> {
+          if (!origin.equals(waitingFor) || !inSight || isFinishing() || isDestroyed()) return;
+          if (there && stood.equals(address.getText().toString())) open(origin);
+          else main.postDelayed(this, ASK_AGAIN);
+        });
+      });
+    }
+  };
 
   private void connectTo (String typed) {
     if (bridge == null) return;
@@ -262,6 +299,7 @@ public final class MainActivity extends Activity {
    */
   private void showConnect (String problem, boolean usable) {
     ++asked;
+    waitingFor = null;
     busy.setVisibility(View.GONE);
     connect.setVisibility(View.VISIBLE);
     status.setText(problem != null ? problem : getString(R.string.intro));
@@ -371,6 +409,7 @@ public final class MainActivity extends Activity {
     if (connect.getVisibility() == View.VISIBLE || busy.getVisibility() == View.VISIBLE) {
       // Back from "where is your server?" returns to the server that was on screen, if there is one
       ++asked;
+      waitingFor = null;
       if (server != null && bridge != null) {
         busy.setVisibility(View.GONE);
         connect.setVisibility(View.GONE);
@@ -399,11 +438,15 @@ public final class MainActivity extends Activity {
   @Override
   protected void onStart () {
     super.onStart();
+    inSight = true;
+    if (waitingFor != null) main.post(askAgain);
     if (web != null) web.onResume();
   }
 
   @Override
   protected void onStop () {
+    inSight = false;
+    main.removeCallbacks(askAgain);
     // Out of sight (the Home button): nobody is watching, so the page stops what plays
     if (bridge != null) bridge.say("gone");
     if (picture != null) picture.release();

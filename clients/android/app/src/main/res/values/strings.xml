@@ -14,6 +14,7 @@
   <string name="not_broadcastr">That address answers, but it isn\'t a broadcastr server.</string>
   <string name="no_answer">No broadcastr server answered at %1$s. Check the address, and that \"Let other devices connect\" is on in that server\'s settings.</string>
   <string name="lost">The connection to %1$s was lost. Check that the server is running, then connect again.</string>
+  <string name="by_itself">It opens by itself once the server answers.</string>
   <string name="old_webview">This TV\'s Android System WebView is too old for broadcastr. Update it from the Play Store (or the TV\'s system updates), then open broadcastr again.</string>
   <string name="no_webview">This TV has no working Android System WebView, which broadcastr needs. Install or turn it on from the Play Store, then open broadcastr again.</string>
 </resources>

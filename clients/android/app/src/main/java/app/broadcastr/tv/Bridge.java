@@ -98,7 +98,7 @@ final class Bridge {
   private static String adapter (String version, long memory) {
     String host = "{ platform: 'android', version: " + JSONObject.quote(version)
       + ", model: " + JSONObject.quote(model()) + ", tv: true, memory: " + memory
-      + ", shows: " + Picture.shows() + " }";
+      + ", shows: " + Plays.here().channels() + ", films: " + Plays.here().films() + " }";
     return "(function () {\n"
       + "  var shell = window." + NAME + "\n"
       + "  if (!shell || window.broadcastrHost) return\n"
@@ -119,7 +119,7 @@ final class Bridge {
   }
 
   /** This device's memory in megabytes: with little of it the page draws less (web/src/lib/smallDevice.ts) */
-  private static long memory (Context context) {
+  static long memory (Context context) {
     ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
     ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(info);
     return info.totalMem / (1024 * 1024);

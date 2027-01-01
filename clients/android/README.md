@@ -31,8 +31,9 @@ A controller paired with the TV works as it does on an Xbox.
 | --- | --- |
 | `app/src/main/java/app/broadcastr/tv/MainActivity.java` | The one screen: the "where is your server?" panel, the WebView with the web client, the remote's buttons. |
 | `app/src/main/java/app/broadcastr/tv/Bridge.java` | What the app and the page say to each other, and only to pages from your server. |
-| `app/src/main/java/app/broadcastr/tv/Picture.java` | The app's own player for live TV, which draws behind the page. Why, and what the page does for it: `docs/internals/player.md`. |
-| `app/src/main/java/app/broadcastr/tv/TunerSource.java` | Reads a channel from the server for it, and goes on at the same byte when the connection broke. |
+| `app/src/main/java/app/broadcastr/tv/Picture.java` | The app's own player, which draws behind the page. Why, and what the page does for it: `docs/internals/player.md`. |
+| `app/src/main/java/app/broadcastr/tv/ServerSource.java` | Reads a channel or a file from the server for it, and goes on at the same byte when the connection broke. |
+| `app/src/main/java/app/broadcastr/tv/Plays.java` | What this device can play by itself, for the server to go by. |
 | `app/src/main/java/app/broadcastr/tv/Servers.java` | Finds servers on the network and checks that an address is a broadcastr server. |
 | `app/src/main/AndroidManifest.xml` | The app's name, pictures and permissions. |
 | `app/build.gradle.kts` | Its version, and the two libraries it uses (AndroidX WebKit and Media3, both under the Apache License 2.0). |
@@ -68,11 +69,12 @@ A new release installs over an older one (`-r`), and a test build over an older 
 - **The remote.** Every button of the remote that comes with the TV: arrows, OK, holding OK, Back.
 - **Back.** It should close one thing at a time and never leave the app from inside it; in the side menu the first press closes the video, if there is one, and the second leaves.
 - **A controller**, if there is one: that it moves one step per press, and B goes back once.
-- **Live TV with the TV's own player.** A picture beside the guide, in full screen and in the corner; captions; going back ten seconds; changing channel quickly. If something is wrong, Settings → Playback → "Live TV with this TV's own player" turns it off, and what it ran into is in the server's log.
+- **The TV's own player.** It plays channels, films, recordings and catch-up. A picture beside the guide, in full screen and in the corner, gone when it is closed; captions and subtitles; another sound track; skipping; changing channel quickly. If something is wrong, Settings → Playback → "This TV's own player" turns it off, and what it ran into is in the server's log.
 - **Video.** Live TV, a movie that plays directly, one the server converts, and one in HEVC (what a TV can play differs a lot).
 - **The Home button** while something plays: it should stop, and the server should show the stream ended (Activity).
 - **How big things are.** The app opens the server's `/tv.html`, like the Xbox app. Settings → General → "Size on this screen" changes it.
 - **The edges.** A TV that crops the picture cuts into the side menu; nothing accounts for that yet.
+- **A server that isn't there yet.** With the server off, open the app: it says so, and opens by itself within some seconds of the server being back.
 - **Finding the server.** Some networks don't pass on the question the app asks; the address can always be typed.
 
 ## Before a Play Store release

@@ -51,6 +51,9 @@ export class RemoteTunerSource extends EventEmitter implements ByteSource {
   }
     | null = null
 
+  /** Where the app's own player reads it (ownTs.ts) */
+  get url () { return `/api/tuners/${this.id}/stream?v=${this.viewer}` }
+
   constructor (readonly id: string, readonly viewer: string, initial: TunerStatus) {
     super()
     this.apply(initial, true)
@@ -282,7 +285,7 @@ export class RemoteFileSource extends EventEmitter implements ByteSource {
   private timer: ReturnType<typeof setInterval> | null = null
 
   /** `growing`: it is still being made */
-  constructor (private url: string, size: number, private durationMs: number, public growing: boolean) {
+  constructor (readonly url: string, size: number, private durationMs: number, public growing: boolean) {
     super()
     this.total = size
     if (growing) this.timer = setInterval(() => { void this.refresh() }, 3000)

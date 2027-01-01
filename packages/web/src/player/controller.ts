@@ -25,7 +25,8 @@ import { SLOWER, mayBegin, stillFilling } from './cushion'
 import { NOT_SUPPORTED, timestampBaseOf, TsPlayback } from './TsPlayback'
 import type { TsEngine, TsPlaybackEvents } from './tsEngine'
 import { OwnTs } from './ownTs'
-import { byOwnPlayer, held, ownFailed, ownShows } from './ownPlayer'
+import { byOwnPlayer, filmByOwnPlayer, held, ownCaps, ownFailed, ownShows } from './ownPlayer'
+import { OwnVideo } from './ownVideo'
 import { tooMuch } from './keepsUp'
 import { isLight } from '../lib/light'
 import { BehindLive } from './behindLive'
@@ -104,6 +105,8 @@ const withToken = (u: string) => {
   return a.href
 }
 /** The video's own address. Sent to a TV with AirPlay, the TV fetches it, and it isn't signed in: that is in it. */
+/** What plays, for whoever asks how: the Android TV app's own player */
+const OWN = "the app's own player"
 const fetchable = (u: string) => (canAirplay() ? withToken(u) : u)
 
 const set = playerStore.set
@@ -404,6 +407,11 @@ export class PlayerController {
 
   // ---------------------------------------------------------------- Playing: the server decides how
 
+  /** A film or a programme that the TV app's own player plays (ownVideo.ts) */
+  film: OwnVideo | null = null
+  /** What plays was asked of the server for that player: it may be sent what the page's couldn't play */
+  private forOwn = false
+
   plan: PlayPlan | null = null
   loadTimer: ReturnType<typeof setTimeout> | undefined
   /** 'stream' plans: seconds into the file where the current ffmpeg output starts */
@@ -418,7 +426,8 @@ export class PlayerController {
   private async playServer (item: PlayItem, token: number, opts: PlayOptions & {
     replaces?: { tuner: string, viewer: string }
   }) {
-    const caps = clientCaps(this.video)
+    this.forOwn = item.kind !== 'live' && filmByOwnPlayer(itemId(item))
+    const caps = this.forOwn ? ownCaps(clientCaps(this.video)) : clientCaps(this.video)
     const q = get().quality || undefined
     const body: Record<string, unknown> = {
       caps,
@@ -447,7 +456,7 @@ export class PlayerController {
     } else Object.assign(body, { kind: 'recording', id: item.recording.id })
     set({ recording: null })
     // (what plays it is fetched while the server is asked, not after: it may be the first thing that is played)
-    const own = item.kind === 'live' && byOwnPlayer(item.channel.id)
+    const own = this.forOwn || (item.kind === 'live' && byOwnPlayer(item.channel.id))
     const file = item.kind === 'movie' || item.kind === 'episode'
     if (!file && !nativeHlsOnly() && !own) loadMpegts().catch(() => undefined)
     // something locked asks for the parental PIN first, then plays
@@ -591,13 +600,13 @@ export class PlayerController {
       case 'direct': {
         this.setPlanTracks(plan)
         set({
-          engine: 'native (direct from server)',
+          engine: this.forOwn ? OWN : 'native (direct from server)',
           url: withToken(plan.url),
           playMode: 'direct',
           reason: plan.reason ?? '',
           duration: plan.duration ?? 0,
         })
-        this.video.src = fetchable(`${plan.url}?lane=${this.lane}`)
+        this.load(`${plan.url}?lane=${this.lane}`, resumeAt, plan.audio, plan.audioTracks?.length)
         this.subs.addSubtitleTracks(plan.subtitles ?? [], 0)
         this.placed = false
         // (if something else was started before this one loaded, the jump is not for it)
@@ -606,7 +615,8 @@ export class PlayerController {
           // (it may have been moved on while it loaded, also one that began at its beginning)
           const to = this.startAt ?? 0
           this.placed = true
-          if (to) this.seek(to)
+          // (the TV app's own player begins there by itself, if the film can be jumped in)
+          if (to && !(this.film && Math.abs(this.video.currentTime - to) < 1)) this.seek(to)
           if (to && !opts.at && to === resumeAt) toast(`Resumed at ${fmtDuration(to)}`)
         }
         if (this.video.readyState >= 1) onMeta()
@@ -617,7 +627,7 @@ export class PlayerController {
       case 'stream': {
         this.setPlanTracks(plan)
         set({
-          engine: `server ${plan.mode === 'transcode' ? 'transcoding' : 'remuxing'} (ffmpeg → ${plan.hls ? 'HLS, native player' : 'MP4'})`,
+          engine: `server ${plan.mode === 'transcode' ? 'transcoding' : 'remuxing'} (ffmpeg → ${plan.hls ? 'HLS, native player' : this.forOwn ? OWN : 'MP4'})`,
           url: withToken(plan.url),
           playMode: plan.mode,
           reason: plan.reason,
@@ -633,7 +643,7 @@ export class PlayerController {
         this.streamBase = at
         this.placed = true
         if (item.kind !== 'catchup') set({ position: at })
-        this.video.src = fetchable(this.streamUrlAt(at))
+        this.load(this.streamUrlAt(at))
         this.subs.addSubtitleTracks(plan.subtitles ?? [], at)
         if (resumeAt && !opts.at) toast(`Resumed at ${fmtDuration(resumeAt)}`)
         await this.safePlay()
@@ -641,6 +651,12 @@ export class PlayerController {
       }
       case 'ts':
         set({ url: withToken(plan.url), playMode: 'proxy' })
+        if (this.forOwn) {
+          this.load(plan.url)
+          set({ engine: OWN + ' (catch-up)' })
+          await this.safePlay()
+          return
+        }
         await this.playHls(plan.url, !!plan.live, token, true)
         if (token === this.token && item.kind === 'catchup') set({ engine: get().engine + ' (catch-up)' })
         return
@@ -663,7 +679,7 @@ export class PlayerController {
           if (this.source === fs) set({ liveEdge: fs.timeAt(fs.total), duration: fs.timeAt(fs.total) / 1000 })
         })
         set({
-          engine: 'mpegts.js (recording on the server)',
+          engine: (this.forOwn ? OWN : 'mpegts.js') + ' (recording on the server)',
           timeshift: true,
           live: false,
           bufferStart: 0,
@@ -857,16 +873,55 @@ export class PlayerController {
     this.startTsAt(snapped)
   }
 
-  /** Is what plays for the TV app's own player (ownPlayer.ts)? Live channels are. */
+  /** Is the channel or the recording that plays for the TV app's own player (ownPlayer.ts)? */
   private byOwn () {
     const { item } = get()
-    return item?.kind === 'live' && !!this.remote && this.source === this.remote && byOwnPlayer(item.channel.id)
+    if (item?.kind === 'live') return !!this.remote && this.source === this.remote && byOwnPlayer(item.channel.id)
+    return item?.kind === 'recording' && this.source instanceof RemoteFileSource && filmByOwnPlayer(itemId(item))
   }
 
   /** What plays with the app's own player has to be the browser's from now on */
   otherPlayer () {
-    const at = this.ts && this.remote && this.source?.live ? this.ts.playheadTime : undefined
+    const { item } = get()
+    if (this.film && item && !filmByOwnPlayer(itemId(item))) { this.playAnew(); return }
+    const at = this.ts && this.source ? this.ts.playheadTime : undefined
     if (at !== undefined && this.ts instanceof OwnTs && !this.byOwn()) void this.startTs(this.source!.offsetAt(at))
+  }
+
+  /** A file, or a stream that comes from its beginning: by the page's video, or the TV app's own player behind it */
+  private load (path: string, start = 0, sound = 0, sounds = 0) {
+    if (!this.forOwn) { this.video.src = fetchable(path); return }
+    this.film?.destroy()
+    const film: OwnVideo = this.film = new OwnVideo(this.video, { film: true, path, start, sound, sounds }, {
+      onError: (msg, format, status) => this.film !== film || this.ownGaveUp(msg, format, status),
+    })
+  }
+
+  /** …and that is let go of */
+  private unload () {
+    this.film?.destroy()
+    this.film = null
+    this.video.removeAttribute('src')
+    this.video.load()
+  }
+
+  /** The app's own player has given up on a film. False: that is seen to as for the page's own (onVideoError). */
+  private ownGaveUp (msg: string, format: boolean, status: number): boolean {
+    const { item, audioTrack: audio } = get()
+    if (!item) return true
+    const at = this.currentSeconds()
+    if (format) {
+      // (the page's player has every way of playing it still to try)
+      ownFailed(itemId(item), true)
+      this.recovery.report("the app's own player gave up", msg)
+      if (item.kind === 'catchup') this.recovery.goOn(item, at, 0)
+      else void this.play(item, { at, auto: true, force: this.recovery.forced, audio })
+      return true
+    }
+    if (item.kind !== 'catchup' || this.plan?.type !== 'ts') return false
+    if (status) this.refused(status, msg)
+    else if (!this.recovery.again(this.recovery.breaks.count(at ?? 0))) this.recovery.fail('Stream error: ' + msg)
+    return true
   }
 
   private startTsAt (offset: number) {
@@ -883,9 +938,9 @@ export class PlayerController {
       onError: (msg, format) => {
         if (token !== this.token) return
         const { item } = get()
-        if (own && format && item?.kind === 'live') {
+        if (own && format && item) {
           // (the page's player has what is then left to try, a smaller picture or another version included)
-          ownFailed(item.channel.id)
+          ownFailed(itemId(item), item.kind !== 'live')
           this.recovery.report("the app's own player gave up", msg)
           const at = this.ts ? source.offsetAt(this.ts.playheadTime) : offset
           this.resetMedia()
@@ -910,13 +965,13 @@ export class PlayerController {
       onRestart: (at) => { if (token === this.token) { this.resetMedia(); this.startTsAt(at) } },
       onEnded: () => { if (token === this.token) this.onEnded() },
     }
-    if (own) this.ts = new OwnTs(this.video, this.remote!, offset, events)
+    if (own) this.ts = new OwnTs(this.video, source as RemoteTunerSource | RemoteFileSource, offset, events)
     else {
       // (one exactly where this player begins is what it began for)
       const next = discs ? (pos: number) => discs.find((d) => d > offset && d >= pos) : undefined
       this.ts = new TsPlayback(mpegts, this.video, source, offset, events, next)
     }
-    if (source.live) set({ engine: (own ? "the app's own player" : 'mpegts.js') + ' + server timeshift' })
+    if (source.live) set({ engine: (own ? OWN : 'mpegts.js') + ' + server timeshift' })
     if (source.live) void this.beginLive(token)
     else void this.safePlay()
   }
@@ -1249,7 +1304,8 @@ export class PlayerController {
       const target = Math.max(0, Math.min(to, (stop - start) / 1000 - 5))
       const ct = target - this.catchupBase
       const b = this.video.buffered
-      for (let i = 0; i < b.length; i++) {
+      // (the TV app's own player can't jump in what comes from its beginning, not even a little)
+      for (let i = 0; i < b.length && !this.film; i++) {
         if (ct >= b.start(i) && ct <= b.end(i) - 0.5) { this.video.currentTime = ct; return }
       }
       // Archives are addressed by the minute: restart the stream at the new minute
@@ -1289,8 +1345,7 @@ export class PlayerController {
     // Let go of the old stream now. Finding where the new one starts can take a request, and until
     // it answers the old one must not go on counting from the new place (the scrubber and the saved
     // position would be wrong), nor be un-paused. Unloading, unlike pause(), sends no "paused".
-    this.video.removeAttribute('src')
-    this.video.load()
+    this.unload()
     const token = this.token
     const seq = ++this.seekSeq
     const { item } = get()
@@ -1300,7 +1355,7 @@ export class PlayerController {
       if (token !== this.token || seq !== this.seekSeq) return
       this.streamBase = at
       set({ position: at })
-      this.video.src = fetchable(this.streamUrlAt(at))
+      this.load(this.streamUrlAt(at))
       this.subs.addSubtitleTracks(get().subtitles, at)
       if (!still) void this.safePlay()
     })
@@ -1549,7 +1604,7 @@ export class PlayerController {
   /** Clears a media element that hit an error so a new player can attach. */
   resetMedia () {
     if (this.ts) this.dropTs()
-    if (this.video.error) { this.video.removeAttribute('src'); this.video.load() }
+    if (this.video.error) this.unload()
   }
 
   /** Tell the server this player's stream is finished (frees the provider connection now, not when the server
@@ -1603,10 +1658,8 @@ export class PlayerController {
       this.mp = null
     }
     this.source = null
-    const v = this.video
-    v.pause()
-    v.removeAttribute('src')
-    v.load()
+    this.video.pause()
+    this.unload()
   }
 
   /** Lets go of what plays, but not of where it was: "Try again" goes on from there */

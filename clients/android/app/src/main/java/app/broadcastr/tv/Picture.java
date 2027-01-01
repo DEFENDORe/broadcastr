@@ -1,5 +1,5 @@
-// The app's own player: plays a live channel behind the page, which is seen through where the picture is. A WebView
-// unpacks a channel in the page and draws it as one more part of that, which is more than a small stick can do besides
+// The app's own player: plays channels, films and recordings behind the page, which is seen through where the picture is. A WebView
+// unpacks a video in the page and draws it as one more part of that, which is more than a small stick can do besides
 // a guide; here the TV's own video chip draws it, and nothing of it passes through the page.
 //
 // The page is in charge of everything: what plays, when, and where. What the two say is in packages/web/src/shell/shell.ts
@@ -8,9 +8,6 @@ package app.broadcastr.tv;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.media.MediaCodecInfo;
-import android.media.MediaCodecList;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.SurfaceView;
@@ -28,6 +25,9 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
@@ -39,6 +39,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.text.SubtitleParser;
@@ -49,9 +50,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 
 @OptIn(markerClass = UnstableApi.class)
 final class Picture implements Player.Listener {
@@ -63,16 +64,22 @@ final class Picture implements Player.Listener {
   }
 
   private static final String WORD = "video:";
-  /** The only thing it opens: a live channel's buffer on the server */
-  private static final String STREAMS = "/api/tuners/";
+  /** The only things it opens, all on the server: a channel's buffer, a film, a recording, a programme from an archive */
+  private static final String CHANNELS = "/api/tuners/";
+  private static final String[] OPENS = { CHANNELS, "/api/vod/", "/api/recordings/", "/api/proxy?", "/api/proxy/converted?" };
   /** The page is told how it goes this often (ms), and at first, when every moment counts, more often */
   private static final long EVERY = 250;
   private static final long EVERY_AT_FIRST = 50;
   /** So much is kept in hand (ms), and no more than so much memory (bytes): a small stick has 1 GB for everything */
   private static final int IN_HAND = 20_000;
   private static final int MEMORY = 24 * 1024 * 1024;
+  /** …and of a film, which nobody else keeps for it. More where there is plenty (from so many MB on): 4K takes a lot */
+  private static final int FILM_IN_HAND = 40_000;
+  private static final int FILM_MEMORY = 72 * 1024 * 1024;
+  private static final long PLENTY = 2500;
   /** A network that is gone is asked again this many times, a little later each time up to this (ms) */
   private static final int GOES = 24;
+  private static final int FILM_GOES = 8;
   private static final int LATEST = 2000;
   /** What the page counts places in */
   private static final float PARTS = 10_000f;
@@ -84,7 +91,14 @@ final class Picture implements Player.Listener {
   private final Handler main = new Handler(Looper.getMainLooper());
 
   private ExoPlayer player;
-  private TunerSource.Place reading;
+  /** What it was made for: a film is kept in hand in another way than a channel */
+  private boolean forFilms;
+  private ServerSource.Place reading;
+  /** A film's: which of its sound tracks, of how many; and the last jump the page asked for */
+  private int sound;
+  private int sounds;
+  private boolean soundChosen;
+  private long sought;
   private long id = -1;
   private boolean firstDrawn;
   private boolean toldFirst;
@@ -104,32 +118,6 @@ final class Picture implements Player.Listener {
     this.page = page;
   }
 
-  /** The kinds of picture this device shows, by the names the server has for them. HEVC and MPEG-2 only on a chip. */
-  static JSONArray shows () {
-    Map<String, String> kinds = new LinkedHashMap<>();
-    kinds.put("video/hevc", "hevc");
-    kinds.put("video/mpeg2", "mpeg2video");
-    JSONArray can = new JSONArray().put("h264");
-    try {
-      for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-        if (codec.isEncoder() || !onChip(codec)) continue;
-        for (String type : codec.getSupportedTypes()) {
-          String kind = kinds.remove(type.toLowerCase(java.util.Locale.ROOT));
-          if (kind != null) can.put(kind);
-        }
-      }
-    } catch (RuntimeException e) {
-      // (a device that won't say: the server converts those)
-    }
-    return can;
-  }
-
-  private static boolean onChip (MediaCodecInfo codec) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return codec.isHardwareAccelerated();
-    String name = codec.getName().toLowerCase(java.util.Locale.ROOT);
-    return !name.startsWith("omx.google.") && !name.startsWith("c2.android.") && !name.contains(".sw.");
-  }
-
   /** True: it was for the player */
   boolean heard (String said) {
     if (!said.startsWith(WORD)) return false;
@@ -143,7 +131,7 @@ final class Picture implements Player.Listener {
 
   private void act (JSONObject word) throws JSONException {
     String what = word.getString("do");
-    if (what.equals("open")) { open(word.getLong("id"), word.getString("path"), word.getLong("offset")); return; }
+    if (what.equals("open")) { open(word); return; }
     if (what.equals("behind")) { paint(word.optString("colour")); return; }
     if (what.equals("place")) { place(word); return; }
     // (what is said of one that is no longer open)
@@ -158,30 +146,56 @@ final class Picture implements Player.Listener {
         player.setPlaybackParameters(new PlaybackParameters(rate, Math.abs(rate - 1) < 0.1f ? rate : 1f));
         break;
       }
+      case "seek":
+        sought = word.getLong("n");
+        player.seekTo(Math.max(0, Math.round(word.getDouble("to") * 1000)));
+        look.run();
+        break;
       case "close": close(); break;
       default: break;
     }
   }
 
-  private void open (long which, String path, long offset) {
+  private void open (JSONObject word) throws JSONException {
+    String path = word.getString("path");
     String server = page.server();
-    if (server == null || !path.startsWith(STREAMS) || path.contains("..")) throw new IllegalArgumentException("not a channel");
-    if (player == null) make();
+    // (first of all: what goes wrong from here on is said of this one)
     cut();
-    id = which;
-    firstDrawn = toldFirst = false;
+    id = word.getLong("id");
+    if (server == null || !opens(path)) throw new IllegalArgumentException("not for this player");
+    boolean film = word.optBoolean("film");
+    if (player != null && forFilms != film) letGo();
+    if (player == null) make(film);
+    firstDrawn = toldFirst = soundChosen = false;
     caption = "";
+    sound = word.optInt("sound");
+    sounds = word.optInt("sounds");
+    sought = 0;
     web.setBackgroundColor(Color.TRANSPARENT);
-    TunerSource.Place place = reading = new TunerSource.Place(offset);
+    ServerSource.Place place = reading = new ServerSource.Place(word.optLong("offset"));
     String address = server + path;
     String agent = web.getSettings().getUserAgentString();
+    ServerSource.By by = path.startsWith(CHANNELS) ? ServerSource.By.NUMBER
+      : path.split("\\?", 2)[0].endsWith("/file") ? ServerSource.By.RANGE : ServerSource.By.NOTHING;
+    ExtractorsFactory readers = film ? films() : Picture::readers;
     player.setPlayWhenReady(false);
-    player.setMediaSource(new ProgressiveMediaSource.Factory(() -> new TunerSource(address, agent, place), (ExtractorsFactory) Picture::readers)
-      .setLoadErrorHandlingPolicy(new Patience())
-      .createMediaSource(MediaItem.fromUri(address)));
+    player.setMediaSource(new ProgressiveMediaSource.Factory(() -> new ServerSource(address, agent, place, by), readers)
+      .setLoadErrorHandlingPolicy(new Patience(!film ? GOES : by == ServerSource.By.RANGE ? FILM_GOES : 0))
+      .createMediaSource(MediaItem.fromUri(address)), Math.round(word.optDouble("start", 0) * 1000));
     player.prepare();
     main.removeCallbacks(look);
     main.post(look);
+  }
+
+  private static boolean opens (String path) {
+    if (path.contains("..") || path.contains("\\") || path.contains("#")) return false;
+    for (String start : OPENS) if (path.startsWith(start)) return true;
+    return false;
+  }
+
+  private static ExtractorsFactory films () {
+    return new DefaultExtractorsFactory().setTsExtractorFlags(
+      DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
   }
 
   /** MPEG-TS and nothing else. Many providers' channels have few full keyframes, and captions they don't announce. */
@@ -196,20 +210,24 @@ final class Picture implements Player.Listener {
     };
   }
 
-  private void make () {
+  private void make (boolean film) {
+    forFilms = film;
+    boolean plenty = Bridge.memory(context) >= PLENTY;
     player = new ExoPlayer.Builder(context)
       // (a chip that won't take a picture after all: the processor has a go at it)
       .setRenderersFactory(new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
       .setLoadControl(new DefaultLoadControl.Builder()
-        // (when there is enough in hand to begin is the page's to say: it begins as soon as it is told)
-        .setBufferDurationsMs(IN_HAND, IN_HAND, 100, 100)
-        .setTargetBufferBytes(MEMORY)
+        // (when a channel has enough in hand to begin is the page's to say: it begins as soon as it is told)
+        .setBufferDurationsMs(film ? FILM_IN_HAND : IN_HAND, film ? FILM_IN_HAND : IN_HAND, film ? 400 : 100, film ? 1500 : 100)
+        .setTargetBufferBytes(film && plenty ? FILM_MEMORY : MEMORY)
         .setPrioritizeTimeOverSizeThresholds(false)
         .build())
       .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), false)
       .build();
     player.addListener(this);
-    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setSelectUndeterminedTextLanguage(true).build());
+    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setSelectUndeterminedTextLanguage(true)
+      // (the page draws a film's subtitles itself, as it is set to)
+      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, film).build());
     if (black != null) return;
     black = new View(context);
     black.setBackgroundColor(Color.BLACK);
@@ -302,6 +320,10 @@ final class Picture implements Player.Listener {
       word.put("shown", drawn == null ? 0 : drawn.renderedOutputBufferCount);
       word.put("lost", drawn == null ? 0 : drawn.droppedBufferCount);
       word.put("first", firstDrawn && !toldFirst);
+      if (forFilms) {
+        long whole = player.getDuration();
+        word.put("sought", sought).put("whole", whole == C.TIME_UNSET ? 0 : whole / 1000.0).put("seeks", player.isCurrentMediaItemSeekable());
+      }
     } catch (JSONException e) {
       return;
     }
@@ -318,6 +340,20 @@ final class Picture implements Player.Listener {
   public void onRenderedFirstFrame () {
     firstDrawn = true;
     look.run();
+  }
+
+  /** The sound track the page said, and not the one the player would have taken */
+  @Override
+  public void onTracksChanged (@NonNull Tracks tracks) {
+    if (!forFilms || soundChosen || tracks.isEmpty()) return;
+    soundChosen = true;
+    List<Tracks.Group> found = new ArrayList<>();
+    for (Tracks.Group group : tracks.getGroups()) if (group.getType() == C.TRACK_TYPE_AUDIO) found.add(group);
+    TrackSelectionParameters.Builder to = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+    // (one it doesn't know isn't in its list, and then the numbers are others: the first of them is still the first)
+    if (found.size() == sounds && sound < sounds) to.setOverrideForType(new TrackSelectionOverride(found.get(sound).getMediaTrackGroup(), 0));
+    else if (sound > 0) { fail("has " + found.size() + " sound tracks of " + sounds, true); return; }
+    player.setTrackSelectionParameters(to.build());
   }
 
   @Override
@@ -337,13 +373,19 @@ final class Picture implements Player.Listener {
   @Override
   public void onPlayerError (PlaybackException e) {
     Throwable why = e.getCause();
-    fail(e.getErrorCodeName() + (why == null ? "" : ": " + why), e.errorCode < 2000 || (e.errorCode >= 3000 && e.errorCode < 6000));
+    int status = why instanceof ServerSource.Refused ? ((ServerSource.Refused) why).code : 0;
+    fail(e.getErrorCodeName() + (why == null ? "" : ": " + why), e.errorCode < 2000 || (e.errorCode >= 3000 && e.errorCode < 6000), status);
   }
 
   /** `format`: it can't play this, and trying again won't help; otherwise it was the way here */
   private void fail (String what, boolean format) {
+    fail(what, format, 0);
+  }
+
+  /** `status`: what the server answered, if it said no */
+  private void fail (String what, boolean format, int status) {
     try {
-      page.say(WORD + new JSONObject().put("id", id).put("error", what).put("format", format));
+      page.say(WORD + new JSONObject().put("id", id).put("error", what).put("format", format).put("status", status));
     } catch (JSONException e) {
       // (nothing in it can fail)
     }
@@ -353,7 +395,7 @@ final class Picture implements Player.Listener {
 
   /** Lets go of the server's stream now, not when something next comes of it: a provider's are few */
   private void cut () {
-    TunerSource.Place was = reading;
+    ServerSource.Place was = reading;
     reading = null;
     if (was != null) was.cut();
   }
@@ -368,23 +410,31 @@ final class Picture implements Player.Listener {
   /** The page has gone, or nobody is watching: everything is let go of, the video chip too (there may be only one) */
   void release () {
     close();
-    if (player != null) player.release();
-    player = null;
-    on = null;
+    letGo();
     if (black == null) return;
     for (View view : new View[] { black, behind, front }) view.setVisibility(View.GONE);
   }
 
+  private void letGo () {
+    if (player != null) player.release();
+    player = null;
+    if (on != null) on.setVisibility(View.GONE);
+    on = null;
+  }
+
   /** A network that was gone for a moment is asked again; a server that said no isn't */
   private static final class Patience extends DefaultLoadErrorHandlingPolicy {
+    private final int goes;
+    Patience (int goes) { this.goes = goes; }
+
     @Override
     public long getRetryDelayMsFor (@NonNull LoadErrorInfo info) {
-      return info.exception instanceof TunerSource.Refused ? C.TIME_UNSET : Math.min(LATEST, 250L * info.errorCount);
+      return info.exception instanceof ServerSource.Refused ? C.TIME_UNSET : Math.min(LATEST, 250L * info.errorCount);
     }
 
     @Override
     public int getMinimumLoadableRetryCount (int type) {
-      return GOES;
+      return goes;
     }
   }
 }

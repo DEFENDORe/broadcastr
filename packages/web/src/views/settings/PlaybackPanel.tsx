@@ -37,13 +37,13 @@ function OwnPlayerRow () {
   const on = useStore(ownPlayerStore, (s) => s.on)
   return (
     <Row
-      label="Live TV with this TV's own player"
+      label="This TV's own player"
       scope="device"
-      hint="Lighter and smoother, above all on a small stick. Turn it off if channels look wrong here. Even volume, and watching in step with another device, use the other player by themselves."
+      hint="Plays video with the TV's own chip: lighter and smoother, above all on a small stick. Turn it off if something looks wrong here. Even volume, and watching in step with another device, use the other player by themselves."
     >
       <select
         value={on ? 'on' : 'off'}
-        aria-label="Live TV with this TV's own player"
+        aria-label="This TV's own player"
         onChange={(e) => { chooseOwnPlayer(e.target.value === 'on'); player.otherPlayer() }}
       >
         <option value="on">On</option>

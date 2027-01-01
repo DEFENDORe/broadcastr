@@ -99,14 +99,21 @@ export class PlayPlans {
     const wanted = opts.wishes ? pickSubtitle(texts, media?.audio?.[audio]?.lang, opts.wishes) : -1
     const subtitle = wanted < 0 ? undefined : wanted
     const a0 = media?.audio?.[audio]?.codec
-    const profile = opts.quality && opts.quality !== 'original' ? PROFILES[opts.quality] : undefined
+    // (a small stick's chip stops at 1080p: a larger picture it can't show at all)
+    const most = tallest(media, caps)
+    const tooTall = (media?.video?.height ?? 0) > most
+    const asked = opts.quality && opts.quality !== 'original' ? opts.quality : undefined
+    const fits = !tooTall || (asked && PROFILES[asked]?.height <= most)
+    const quality = fits ? asked : most >= 1080 ? '1080p' : '720p'
+    const profile = quality ? PROFILES[quality] : undefined
     const container = containerOf(media?.container, it.ext)
     const videoOk = shows(media, caps)
     // A browser that can play Dolby sound can do so in an MP4. In a Matroska file it says yes as well,
     // and then plays it without sound, or not at all.
-    const audioOk = !a0 || (caps.audio.includes(a0) && !(container !== 'mp4' && (a0 === 'ac3' || a0 === 'eac3')))
-    const tooBig = !!(profile && media?.video?.height && media.video.height > profile.height * 1.1)
-    const pickedTrack = audio > 0
+    const audioOk = !a0 || (caps.audio.includes(a0)
+      && !(!caps.own && container !== 'mp4' && (a0 === 'ac3' || a0 === 'eac3')))
+    const tooBig = tooTall || !!(profile && media?.video?.height && media.video.height > profile.height * 1.1)
+    const pickedTrack = audio > 0 && !caps.own
 
     let mode: 'direct' | 'remux' | 'transcode'
     let reason = ''
@@ -130,7 +137,7 @@ export class PlayPlans {
     else if (!videoOk || tooBig) {
       mode = 'transcode'
       reason = tooBig
-        ? `Converting to ${opts.quality}`
+        ? (!fits ? "This device can't show a picture that large" : `Converting to ${quality}`)
         : `${(media.video?.codec ?? '').toUpperCase()} video isn't supported by this player`
     }
     else if (!audioOk || pickedTrack) {
@@ -158,7 +165,7 @@ export class PlayPlans {
 
     if (mode === 'transcode') {
       if (!await this.letIn(opts.device ?? opts.user, it)) {
-        if (!videoOk || burn !== undefined) throw this.noRoom()
+        if (!videoOk || tooTall || burn !== undefined) throw this.noRoom()
         mode = 'remux'
         reason += ' (transcoding limit reached; picture unchanged)'
       }
@@ -174,11 +181,12 @@ export class PlayPlans {
     if (mode === 'direct') {
       const url = `${base}/file`
       return {
-        type: 'direct', url, duration, media, resume, audioTracks, subtitles, subtitle, stills, stillsOfSeen, stillsOf,
+        type: 'direct', url, duration, media, resume, audioTracks, audio: audio || undefined, subtitles, subtitle,
+        stills, stillsOfSeen, stillsOf,
       }
     }
     const q = new URLSearchParams({ mode })
-    if (mode === 'transcode' && opts.quality) q.set('q', opts.quality)
+    if (mode === 'transcode' && quality) q.set('q', quality)
     if (audio) q.set('audio', String(audio))
     if (burn !== undefined && mode === 'transcode') q.set('burn', String(burn))
     // iPhone: HLS segments (it can't take a growing MP4 stream)
@@ -267,6 +275,12 @@ export class PlayPlans {
     const { duration } = it
     return { type: 'stream', url, offset: 0, duration, mode: 'transcode', media, reason, hls: caps.hls }
   }
+}
+
+/** The tallest picture of this kind the player can show. Anything but a number says nothing. */
+function tallest (media: MediaProbe | undefined, caps: ClientCaps) {
+  const most = Number(caps.tallest?.[normVideo(media?.video?.codec)])
+  return most > 0 ? most : Infinity
 }
 
 /**

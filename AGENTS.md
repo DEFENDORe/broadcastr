@@ -29,7 +29,7 @@ The tests start real servers on fixed ports (between 7731 and 7797, and 18800 an
 | `packages/desktop` | The desktop app (Electron): runs the server in a utility process and is an icon in the tray. It has no window: its menu opens the web client in the computer's own browser, and has the folders, starting with the computer, updates and GitHub. |
 | `site` | The website (GitHub Pages): plain HTML and CSS, nothing fetched from anywhere else. Its download links are the file names set in `electron-builder.yml` and `release.yml`. |
 | `scripts` | `dev.mjs`, `lint.mjs`, `ffmpeg.mjs`, `notices.mjs` (the licenses of what is built in), and the fake IPTV provider and fake media server the tests use. |
-| `clients/android` | The Android TV app: a small Java shell that shows the web client in a WebView, and plays live TV behind it with Android's own player. Not an npm package; it builds with Gradle (`.github/workflows/android.yml` does it). See its README. |
+| `clients/android` | The Android TV app: a small Java shell that shows the web client in a WebView, and plays video behind it with Android's own player. Not an npm package; it builds with Gradle (`.github/workflows/android.yml` does it). See its README. |
 | `clients/xbox` | The Xbox app: a small C# (UWP) shell that shows the web client in a WebView. Not an npm package; it only builds on Windows (`.github/workflows/xbox.yml` does it). See its README. |
 
 ### Server (`packages/server/src`)

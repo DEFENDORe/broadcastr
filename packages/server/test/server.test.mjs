@@ -179,6 +179,18 @@ test('Dolby movie is remuxed with AAC audio for browsers', { skip: !hasFfmpeg &&
       caps: { video: ['h264'], audio: ['aac', 'mp3', 'ac3', 'eac3'], containers: ['mp4', 'mkv'], hls: false },
     })
     assert.notEqual(edge.type, 'direct')
+    // …and a TV app's own player plays it there as well, and any of its sound tracks
+    const own = { video: ['h264'], audio: ['aac', 'ac3', 'eac3'], containers: ['mp4', 'mkv'], own: true }
+    const ask = (caps, more) => api('POST', '/api/play', { kind: 'movie', id: dolby.id, caps, ...more })
+    assert.equal((await ask(own)).type, 'direct')
+    const second = await ask(own, { audio: 1 })
+    assert.deepEqual([second.type, second.audio], ['direct', 1])
+    // A chip that can't show a picture so large gets a smaller one; nonsense about that says nothing
+    const small = await ask({ ...own, tallest: { h264: 100 } })
+    assert.equal(small.mode, 'transcode')
+    assert.match(small.url, /q=720p/)
+    assert.equal((await ask({ ...own, tallest: { h264: 1088 } })).type, 'direct')
+    assert.equal((await ask({ ...own, tallest: 'rubbish' })).type, 'direct')
   }
 })
 

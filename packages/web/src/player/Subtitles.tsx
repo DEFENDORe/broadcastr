@@ -6,8 +6,9 @@
 import { useEffect, useRef } from 'react'
 import { useSettings } from '../app/state'
 import { player } from './controller'
-import { captionStore } from './ownCaptions'
+import { captionStore, dueAt, DUE_EVERY } from './ownCaptions'
 import { playerStore } from './state'
+import { shell } from '../shell/shell'
 
 /** Of the player's height: the letters, for each size */
 export const SUB_SIZES = { small: 0.036, normal: 0.05, large: 0.068, largest: 0.09 } as const
@@ -24,6 +25,8 @@ export function Subtitles () {
   // The lines that are due, of whichever track is on
   useEffect(() => {
     const tracks = player.video.textTracks
+    const due = (track: TextTrack) => Array.from(player.film ? dueAt(track.cues, player.video.currentTime)
+      : track.activeCues ?? [])
     const draw = () => {
       const el = box.current
       if (!el) return
@@ -35,7 +38,7 @@ export function Subtitles () {
       }
       for (const track of Array.from(tracks)) {
         if (track.mode !== 'hidden') continue
-        for (const cue of Array.from(track.activeCues ?? [])) {
+        for (const cue of due(track)) {
           const line = document.createElement('div')
           // (as the file marks it up: italics, a speaker's name. Made by the browser, so nothing in it runs)
           line.appendChild((cue as VTTCue).getCueAsHTML())
@@ -62,7 +65,16 @@ export function Subtitles () {
     tracks.addEventListener('change', watch)
     watch()
     const unheard = captionStore.subscribe(draw)
+    // (played by the TV app's own player, the video says nothing when a line is due)
+    let shown: TextTrackCue[] = []
+    const clock = !shell?.ownPlayer?.films ? undefined : setInterval(() => {
+      const now = player.film ? Array.from(tracks).filter((t) => t.mode === 'hidden').flatMap(due) : []
+      if (now.length === shown.length && now.every((cue, i) => cue === shown[i])) return
+      shown = now
+      draw()
+    }, DUE_EVERY)
     return () => {
+      clearInterval(clock)
       unheard()
       tracks.removeEventListener('addtrack', watch)
       tracks.removeEventListener('removetrack', left)

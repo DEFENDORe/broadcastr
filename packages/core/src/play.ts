@@ -13,6 +13,10 @@ export interface ClientCaps {
   ts: boolean
   /** No Media Source Extensions but native HLS (iPhone): the server makes HLS */
   hls?: boolean
+  /** An app's own player, not a browser's: Dolby sound in any container, and any of a file's sound tracks */
+  own?: boolean
+  /** The tallest picture it can show of a kind (lines), where that is known */
+  tallest?: Record<string, number>
 }
 
 export interface TunerStatus {
@@ -78,6 +82,8 @@ export type PlayPlan =
     media?: MediaProbe
     resume?: number
     audioTracks?: AudioTrackInfo[]
+    /** The sound track it is to play, when that isn't the file's first (only for a player that can: `own`) */
+    audio?: number
     subtitles?: SubtitleInfo[]
     /** The subtitles it starts with, where somebody's settings ask for some (an index into `subtitles`) */
     subtitle?: number

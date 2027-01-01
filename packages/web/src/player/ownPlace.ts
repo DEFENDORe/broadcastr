@@ -13,8 +13,12 @@ import { pictureIn, type Box } from './ownState'
 /** It is looked at this often (ms): a menu sliding in moves it, and says nothing */
 const EVERY = 120
 const PARTS = 10_000
+/** After the last one is closed its picture is taken away (ms): a skip or another channel has the next one by then */
+const TAKEN_AWAY = 400
+let gone: ReturnType<typeof setTimeout> | undefined
 
 export function placing (video: HTMLVideoElement, own: OwnPlayer, size: () => { w: number, h: number }) {
+  clearTimeout(gone)
   let told = ''
   const root = document.documentElement
   root.classList.add('own-picture')
@@ -40,6 +44,9 @@ export function placing (video: HTMLVideoElement, own: OwnPlayer, size: () => { 
     window.removeEventListener('resize', soon)
     root.classList.remove('own-picture', 'own-docked')
     undo()
+    // (the one in the corner lies in front of the page, and would stay there)
+    clearTimeout(gone)
+    gone = setTimeout(() => own.say({ do: 'place', box: null, picture: null, front: false }), TAKEN_AWAY)
   }
 }
 

@@ -41,10 +41,16 @@
 //
 // On a computer there is no shell: the server's tray icon opens the page in the computer's own browser.
 
+import type { ClientCaps } from '@broadcastr/core/play'
+
 /**
- * The shell's own player, which plays a live channel behind the page (src/player/ownVideo.ts). It is told, each
- * with the number it was opened by (`id`):
- *   { do: 'open', path, offset }   a stream of the server's, from this byte on (added to the path as `offset`)
+ * The shell's own player, which plays behind the page (src/player/ownVideo.ts). It is told, each with the number it
+ * was opened by (`id`):
+ *   { do: 'open', path, offset }   a stream of the server's, from this byte on: a channel (`offset` is added to the
+ *                                  path) or a recording (its bytes are asked for from there)
+ *   { do: 'open', film: true, path, start, sound, sounds }   a film or a programme, from this second on, with this one
+ *                                  of its sound tracks, of so many (only where the shell has `films`)
+ *   { do: 'seek', to, n }          in a film: to this second. What it says from then on has `sought: n`
  *   { do: 'play' | 'pause' | 'close' }, { do: 'volume' | 'rate', to }
  *   { do: 'place', box, picture, front }   where, in ten-thousandths of the page (x, y, width, height; null: nowhere):
  *                                          the picture, black round it, in front of the page or behind it
@@ -53,15 +59,22 @@
  *   { stage, time, ahead, at, w, h, shown, lost, first }   opening, buffering, ready or ended; seconds since the
  *       beginning, and in hand; the byte it has read up to; the picture's size; pictures shown and left out; whether
  *       the first is on the screen just now
+ *       of a film also { sought, whole, seeks }: the last jump it made, how long it is (0: not known), and whether it
+ *       can be jumped in
  *   { caption }   what its closed captions say now
- *   { error, format }   it has given up; `format`: on what is in it
+ *   { error, format, status }   it has given up; `format`: on what is in it; `status`: what the server answered, if
+ *       it said no
  */
 export interface OwnPlayer {
-  /** 'h264', 'hevc', 'mpeg2video' */
+  /** What channels may have: 'h264', 'hevc', 'mpeg2video' */
   shows: string[]
+  /** It plays films and recordings too (Android, after 0.5.0), and what may be in them, as in `ClientCaps` */
+  films?: OwnFilms
   say: (word: Record<string, unknown>) => void
   hear: (fn: (word: Record<string, any>) => void) => () => void
 }
+
+export type OwnFilms = Pick<ClientCaps, 'video' | 'audio' | 'containers' | 'tallest'>
 
 export interface Shell {
   /** A WebView app such as the Xbox one */
@@ -137,7 +150,7 @@ function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
       tv: !!host.tv,
       model: host.model || undefined,
       memory: host.memory || undefined,
-      ownPlayer: host.shows?.length ? ownPlayer(host.shows, say) : undefined,
+      ownPlayer: host.shows?.length ? ownPlayer(host.shows, host.films, say) : undefined,
       about: host.version + (host.model ? ` on ${host.model}` : ''),
       chooseServer: () => say('chooseServer'),
       takeFocus: () => say('focus'),
@@ -152,8 +165,9 @@ function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
 }
 
 const VIDEO = 'video:'
-const ownPlayer = (shows: string[], say: (word: string) => void): OwnPlayer => ({
+const ownPlayer = (shows: string[], films: OwnFilms | undefined, say: (word: string) => void): OwnPlayer => ({
   shows,
+  films: films?.video?.length ? films : undefined,
   say: (word) => say(VIDEO + JSON.stringify(word)),
   hear: (fn) => onShellMessage((m) => { if (m.startsWith(VIDEO)) fn(JSON.parse(m.slice(VIDEO.length))) }),
 })

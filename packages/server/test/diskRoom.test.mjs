@@ -127,7 +127,8 @@ test('a recording goes before rewinding and films', async () => {
   assert.ok(keepFilmsIn(join(dir, 'films')))
   globalThis.freeNow = 100e9
   keepRead('film', 1000, 0, Buffer.alloc(100, 7))
-  await sleep(50)
+  // (written by the way: on a busy computer that takes a moment)
+  for (let i = 0; i < 40 && !await readKept('film', 1000, 0, 100); i++) await sleep(50)
   assert.equal((await readKept('film', 1000, 0, 100))?.length, 100)
   const rec = await recorder.start({ id: 'c', name: 'C' }, { title: 'Late', until: Date.now() + 60_000 })
   await sleep(2100)

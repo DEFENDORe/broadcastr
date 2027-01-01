@@ -18,7 +18,7 @@ import { setUserAgent } from './net/fetch'
 import type { Notifier } from './data/notify'
 import type { SignIns } from './data/signIns'
 
-export const VERSION = '0.5.0'
+export const VERSION = '0.6.0'
 
 /** The log starts a new file beyond this (bytes); one old one is kept */
 const LONGEST_LOG = 5 * 1024 * 1024

@@ -57,3 +57,7 @@ A recording or catch-up whose picture a player can't show is converted on the wa
 ## Less than was promised
 
 Less than was promised must never end properly. An answer with a length that breaks off is destroyed (`pipeWeb`, `whole`): ended, the browser takes what it has for the whole film and stops there as if it were over.
+
+## The Android TV app's own player
+
+It plays films itself ([player.md](player.md#the-android-tv-app-has-a-player-of-its-own)), and says so with `own` in its caps. Then Matroska with Dolby sound is sent as it is, and another sound track needs no repackaging: the plan names it. A picture taller than its chip takes (`tallest`) is converted to 1080p, or to 720p if that is as far as it goes, unless something smaller was asked for. What it gives up on is asked for again with the page's own caps.
