@@ -6,6 +6,8 @@
 import { useEffect, useRef } from 'react'
 import { useSettings } from '../app/state'
 import { player } from './controller'
+import { captionStore } from './ownCaptions'
+import { playerStore } from './state'
 
 /** Of the player's height: the letters, for each size */
 export const SUB_SIZES = { small: 0.036, normal: 0.05, large: 0.068, largest: 0.09 } as const
@@ -26,6 +28,11 @@ export function Subtitles () {
       const el = box.current
       if (!el) return
       el.textContent = ''
+      // (the TV app's own player says what is due itself, line by line)
+      const said = playerStore.get().subtitle >= 0 ? captionStore.get().text : ''
+      for (const words of said ? said.split('\n') : []) {
+        el.appendChild(document.createElement('div')).textContent = words
+      }
       for (const track of Array.from(tracks)) {
         if (track.mode !== 'hidden') continue
         for (const cue of Array.from(track.activeCues ?? [])) {
@@ -54,7 +61,9 @@ export function Subtitles () {
     tracks.addEventListener('removetrack', left)
     tracks.addEventListener('change', watch)
     watch()
+    const unheard = captionStore.subscribe(draw)
     return () => {
+      unheard()
       tracks.removeEventListener('addtrack', watch)
       tracks.removeEventListener('removetrack', left)
       tracks.removeEventListener('change', watch)

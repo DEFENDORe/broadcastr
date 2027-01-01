@@ -2,10 +2,12 @@
 // for a cheap TV box or an old phone. Nothing slides or fades, nothing is blurred, pictures come smaller, fewer rows
 // are drawn ahead, and less video is kept in memory. Every other device stays exactly as it is.
 //
-// It comes on by itself only where a device says it is small (one gigabyte, two cores) or was seen to be slow
-// (slowScreen.ts), which is remembered. Settings > General can turn it on or off for good. The styles for it are
-// under html.light.
+// It comes on by itself only where a device is small (smallDevice.ts: one gigabyte, two cores, a TV stick) or was
+// seen to be slow (slowScreen.ts), which is remembered. Settings > General can turn it on or off for good. The
+// styles for it are under html.light.
 
+import { shell } from '../shell/shell'
+import { isSmall } from './smallDevice'
 import { createStore, useStore } from './store'
 
 export type LightChoice = 'auto' | 'on' | 'off'
@@ -16,7 +18,11 @@ const write = (key: string, v: string) => { try { localStorage.setItem(key, v) }
 
 /** (a browser only says how much memory there is on https; the cores it always does) */
 const device = navigator as Navigator & { deviceMemory?: number }
-const small = (device.deviceMemory ?? 8) <= 1 || (device.hardwareConcurrency || 8) <= 2
+const small = isSmall({
+  memory: device.deviceMemory,
+  cores: device.hardwareConcurrency,
+  androidTv: shell?.tv && shell.platform === 'android' ? { memory: shell.memory } : undefined,
+})
 let slow = read(SEEN) === '1'
 
 const saved = read(KEY)

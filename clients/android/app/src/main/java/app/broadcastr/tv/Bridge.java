@@ -8,6 +8,8 @@
 // pages dresses it up as the page expects. Pages from anywhere else get nothing.
 package app.broadcastr.tv;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import android.os.Build;
 import android.webkit.WebView;
 
@@ -60,7 +62,7 @@ final class Bridge {
       if (!word.equals("hello")) listener.heard(word);
     });
     listening = true;
-    script = WebViewCompat.addDocumentStartJavaScript(web, adapter(version), only);
+    script = WebViewCompat.addDocumentStartJavaScript(web, adapter(version, memory(web.getContext())), only);
   }
 
   void detach () {
@@ -93,9 +95,10 @@ final class Bridge {
   }
 
   /** Run before every script of the server's pages: window.broadcastrHost and window.chrome.webview */
-  private static String adapter (String version) {
+  private static String adapter (String version, long memory) {
     String host = "{ platform: 'android', version: " + JSONObject.quote(version)
-      + ", model: " + JSONObject.quote(model()) + ", tv: true }";
+      + ", model: " + JSONObject.quote(model()) + ", tv: true, memory: " + memory
+      + ", shows: " + Picture.shows() + " }";
     return "(function () {\n"
       + "  var shell = window." + NAME + "\n"
       + "  if (!shell || window.broadcastrHost) return\n"
@@ -113,6 +116,13 @@ final class Bridge {
       // Only the page on screen says hello: that is the one the app answers
       + "  if (window === window.top) shell.postMessage('hello')\n"
       + "})()";
+  }
+
+  /** This device's memory in megabytes: with little of it the page draws less (web/src/lib/smallDevice.ts) */
+  private static long memory (Context context) {
+    ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+    ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(info);
+    return info.totalMem / (1024 * 1024);
   }
 
   /** "Chromecast", "SHIELD Android TV": what the device calls itself, for Activity → Devices */

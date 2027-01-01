@@ -38,7 +38,11 @@ if ((navigator as Navigator & { standalone?: boolean }).standalone) {
 }
 
 // A TV app: there is no mouse, so the highlight shows from the start (not after the first press)
-if (shell?.tv) { document.documentElement.classList.add('tv'); usingController(remoteMode()) }
+if (shell?.tv) {
+  document.documentElement.classList.add('tv')
+  document.documentElement.classList.toggle('android-tv', shell.platform === 'android')
+  usingController(remoteMode())
+}
 
 installHistory()
 installSpatialNav(goBack, closeVideo)

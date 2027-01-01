@@ -111,7 +111,7 @@ In Safari, on an iPhone, an iPad or a Mac, the player has an AirPlay button when
 
 ## Remotes, controllers and the TV layout
 
-Connect an Xbox, PlayStation or similar controller and press a button: broadcastr switches to a layout made for a TV, and switches back when you move the mouse. **Settings → General → TV layout** can keep it on or off, or have it come up when you move around with the keyboard's arrow keys as well. The bar at the bottom of the screen always shows what the buttons do, and names the keyboard's keys when that is what you are using.
+Connect an Xbox, PlayStation or similar controller and press a button: broadcastr switches to a layout made for a TV, and switches back when you move the mouse. **Settings → General → TV layout** can keep it on or off, or have it come up when you move around with the keyboard's arrow keys as well. In a browser it fills the whole screen from the first press, and stays that way when you leave a video; **Menu** on the controller lets go of the screen, **T** leaves the layout. (In Firefox and Safari, and in any browser over plain http, Esc also drops out of full screen; the next press brings it back.) The bar at the bottom of the screen always shows what the buttons do, and names the keyboard's keys when that is what you are using.
 
 The TV apps are always in the TV layout. On Android TV the remote that comes with the TV is enough: it has far fewer buttons than a controller, so holding OK stands in for X, the side menu opens on Now playing (OK goes to the programme in the guide, or puts a film on the full screen; hold OK to close the video), and the rest is on screen (see [the Android TV app](../clients/android/README.md#the-remote)).
 

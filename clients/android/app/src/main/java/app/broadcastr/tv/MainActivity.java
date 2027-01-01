@@ -73,6 +73,8 @@ public final class MainActivity extends Activity {
   private SharedPreferences saved;
   private WebView web;
   private Bridge bridge;
+  /** The app's own player, behind the page */
+  private Picture picture;
   /** The server on screen (an origin), once one has been shown */
   private String server;
 
@@ -153,6 +155,13 @@ public final class MainActivity extends Activity {
     s.setUserAgentString(s.getUserAgentString() + " BroadcastrApp/" + BuildConfig.VERSION_NAME);
 
     bridge = new Bridge(web, this::heard);
+    picture = new Picture(this, findViewById(R.id.page), web, new Picture.Page() {
+      @Override
+      public void say (String word) { bridge.say(word); }
+
+      @Override
+      public String server () { return server; }
+    });
     web.setWebViewClient(new WebViewClient() {
       // The server's pages only: a link to anywhere else goes nowhere (there is no browser to send it to)
       @Override
@@ -163,6 +172,7 @@ public final class MainActivity extends Activity {
       @Override
       public void onPageStarted (WebView view, String url, Bitmap icon) {
         bridge.pageLeft();
+        picture.release();
       }
 
       // The server couldn't be reached for the page itself. (Once the web client is running it
@@ -313,6 +323,7 @@ public final class MainActivity extends Activity {
   // ---- What the page says
 
   private void heard (String word) {
+    if (picture.heard(word)) return;
     switch (word) {
       case "chooseServer": showConnect(null, true); break;
       case "focus": web.requestFocus(); break;
@@ -395,6 +406,7 @@ public final class MainActivity extends Activity {
   protected void onStop () {
     // Out of sight (the Home button): nobody is watching, so the page stops what plays
     if (bridge != null) bridge.say("gone");
+    if (picture != null) picture.release();
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     if (web != null) web.onPause();
     super.onStop();
@@ -404,6 +416,7 @@ public final class MainActivity extends Activity {
   protected void onDestroy () {
     work.shutdownNow();
     if (bridge != null) bridge.detach();
+    if (picture != null) picture.release();
     if (web != null) {
       ((FrameLayout) findViewById(R.id.page)).removeView(web);
       web.destroy();

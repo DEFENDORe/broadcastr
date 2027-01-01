@@ -5,7 +5,9 @@
 
 import * as esbuild from 'esbuild'
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress } from 'node:zlib'
 import { oldStyles } from './oldStyles.mjs'
@@ -18,17 +20,52 @@ rmSync(outdir, { recursive: true, force: true })
 mkdirSync(join(outdir, 'assets'), { recursive: true })
 cpSync('public', outdir, { recursive: true })
 
+const define = {
+  'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+  __BUILD_ID__: JSON.stringify(buildId),
+  // (the library's own build puts its version there)
+  __VERSION__: '""',
+}
+// (Chrome 88 is what an Android TV box from 2021 has. A newer language feature is rewritten; a newer function of
+// the browser's isn't, so look one up before using it.)
+const target = ['chrome88', 'firefox100', 'safari15.4']
+
+/**
+ * mpegts.js from its source, with what takes a channel apart replaced by ours, which does it on a thread of its own
+ * (src/player/tsTransmuxer.ts). The library's ready-made file can't be given another one.
+ */
+const mpegts = dirname(createRequire(import.meta.url).resolve('mpegts.js/package.json'))
+const onThread = {
+  name: 'mpegts on a thread',
+  setup: (build) => {
+    build.onResolve({ filter: /^mpegts\.js$/ }, () => ({ path: join(mpegts, 'src/mpegts.js') }))
+    build.onResolve({ filter: /\/transmuxer\.js$/ }, (a) => a.importer.startsWith(mpegts)
+      ? { path: fileURLToPath(new URL('src/player/tsTransmuxer.ts', import.meta.url)) } : undefined)
+    // (Node's, which a browser hasn't: our own, with the names the library calls it by)
+    build.onResolve({ filter: /^events$/ }, () => ({ path: 'events', namespace: 'mpegts' }))
+    build.onLoad({ filter: /^events$/, namespace: 'mpegts' }, () => ({ resolveDir: import.meta.dirname, contents: `
+      import { EventEmitter } from '@broadcastr/core/lib/emitter'
+      export default class extends EventEmitter {
+        addListener (name, fn) { return this.on(name, fn) }
+        removeListener (name, fn) { return this.off(name, fn) }
+        removeAllListeners () { this._l.clear() }
+        listenerCount (name) { return (this._l.get(name) ?? []).length }
+      }` }))
+  },
+}
+
+const threadOptions = {
+  bundle: true, minify: !dev, sourcemap: dev ? 'inline' : 'linked', target, define, logLevel: 'info',
+  legalComments: 'none', format: 'iife', entryPoints: { tsWorker: 'src/player/tsWorker.ts' },
+  outdir: join(outdir, 'assets'), plugins: [onThread],
+}
+
 const options = {
   bundle: true,
   minify: !dev,
   sourcemap: dev ? 'inline' : 'linked',
-  // (Chrome 88 is what an Android TV box from 2021 has. A newer language feature is rewritten; a newer function of
-  // the browser's isn't, so look one up before using it.)
-  target: ['chrome88', 'firefox100', 'safari15.4'],
-  define: {
-    'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
-    __BUILD_ID__: JSON.stringify(buildId),
-  },
+  target,
+  define,
   logLevel: 'info',
   legalComments: 'none',
   entryPoints: { app: 'src/main.tsx' },
@@ -40,7 +77,7 @@ const options = {
   loader: { '.svg': 'text', '.woff2': 'file', '.woff': 'file' },
   assetNames: 'fonts/[name]-[hash]',
   metafile: true,
-  plugins: [{
+  plugins: [onThread, {
     name: 'old-styles',
     setup: (build) => build.onEnd((r) => {
       if (r.errors.length) return
@@ -84,10 +121,11 @@ async function writeSmall () {
 }
 
 if (dev) {
+  await (await esbuild.context(threadOptions)).watch()
   await (await esbuild.context(options)).watch()
   console.log('\n  Rebuilding dist/ on save. Run the server (npm start) to serve it; reload the page to pick changes up.\n')
 } else {
-  await esbuild.build(options)
+  await Promise.all([esbuild.build(options), esbuild.build(threadOptions)])
   await writeSmall()
   console.log(`\nBuilt web client to ./${outdir} (build ${buildId})`)
 }

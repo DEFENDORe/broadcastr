@@ -4,7 +4,7 @@
 // detail pages.
 
 import { useMemo, useState, useDeferredValue } from 'react'
-import { discoverFor, groupsFor, vodFor } from '../data/queries'
+import { discoverFor, groupsFor, groupsHere, vodFor } from '../data/queries'
 import { useAsync, useDataVersion, useSticky } from '../lib/hooks'
 import { GroupPanel } from '../ui/GroupPanel'
 import { Failed } from '../ui/Failed'
@@ -39,7 +39,9 @@ function VodBrowse ({ kind }: { kind: 'movie' | 'series' }) {
   const version = useDataVersion(
     kind === 'movie' ? 'movies' : 'series', 'groups', 'sources', 'favorites', 'mygroups', 'picks', 'matches'
   )
-  const [categories, categoriesComing, categoriesFailed] = useAsync(() => groupsFor(kind), [version], [])
+  const [categories, categoriesComing, categoriesFailed] = useAsync(
+    () => groupsFor(kind), [version], groupsHere(kind) ?? []
+  )
   // What you were in the middle of is a category of its own, first in the list, while there is any
   // (episodes: the next one of a show somebody is up to date with may just have come)
   const progress = useDataVersion('progress', 'movies', 'series', 'episodes', 'matches')

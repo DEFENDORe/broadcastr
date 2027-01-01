@@ -8,6 +8,7 @@ import { chooseWebSize, hasWebSize, webSize, type WebSize } from '../../shell/we
 import { useSticky } from '../../lib/hooks'
 import { useStore } from '../../lib/store'
 import { couchStore, chooseCouch, type CouchChoice } from '../../input/couch'
+import { giveBackScreen } from '../../app/couchScreen'
 import { bump, useSettings } from '../../app/state'
 import { chooseTheme, useThemeChoice, type ThemeChoice } from '../../app/theme'
 import { updateSettings } from '../../app/actions'
@@ -92,9 +93,13 @@ function CouchRow () {
     <Row
       label="TV layout"
       scope="device"
-      hint="Larger and simpler, for a controller and a screen across the room. Automatic shows it when you pick up a controller, or also when you move around with the arrow keys, and puts it away when you move the mouse. The T key turns it on and off whenever you like."
+      hint="Larger and simpler, for a controller and a screen across the room. Automatic shows it when you pick up a controller, or also when you move around with the arrow keys, and puts it away when you move the mouse. It fills the whole screen. The T key turns it on and off whenever you like."
     >
-      <select value={choice} onChange={(e) => chooseCouch(e.target.value as CouchChoice)} aria-label="TV layout">
+      <select
+        value={choice}
+        onChange={(e) => { chooseCouch(e.target.value as CouchChoice); giveBackScreen() }}
+        aria-label="TV layout"
+      >
         <option value="auto">Automatic: with a controller</option>
         <option value="keys">Automatic: with a controller or the keyboard</option>
         <option value="on">Always on</option>

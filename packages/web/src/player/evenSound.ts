@@ -12,6 +12,7 @@
 import { createStore, useStore } from '../lib/store'
 import { player } from './controller'
 import { isIos } from './engines'
+import { held } from './ownPlayer'
 import { Leveller, loudnessOf, toGain, type Levels } from './loudness'
 
 export type Evenness = 'off' | 'on' | 'night'
@@ -50,6 +51,7 @@ export function chooseEvenness (mode: Evenness) {
   evenStore.set({ mode })
   try { localStorage.setItem(KEY, mode) } catch { /* storage off or full */ }
   if (chain) arrange()
+  player.otherPlayer()
   void start()
 }
 
@@ -204,6 +206,8 @@ function rest () {
 
 export function installEvenSound () {
   const v = player.video
+  // (the browser's audio engine doesn't hear the TV app's own player)
+  held.push(() => evenStore.get().mode !== 'off')
   v.addEventListener('play', () => void start())
   v.addEventListener('playing', () => void start())
   v.addEventListener('emptied', () => { leveller.fresh(); if (v.paused) rest() })

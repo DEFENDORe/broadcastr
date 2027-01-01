@@ -170,7 +170,7 @@ export function wakeUp () {
 function wake (e: Event) {
   wakeUp()
   swallow(e)
-  if (screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
+  if (screenDoc.fullscreenElement && !isCouch()) screenDoc.exitFullscreen().catch(() => undefined)
   unlockOrientation()
 }
 

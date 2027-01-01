@@ -14,19 +14,17 @@ import type { Channel, Programme } from '@broadcastr/core/types'
 import { epg } from './epg'
 import { useEpgVersion, useNow, useElementSize, useMediaQuery } from '../lib/hooks'
 import { HOUR, MINUTE, fmtTime, clamp } from '@broadcastr/core/lib/util'
-import { useSports, useHidden, gameById, scoreLine } from '../sports/store'
-import { useSettings } from '../app/state'
-import { canCatchup } from '@broadcastr/core/lib/catchup'
 import { keysMode, padMode, remoteMode } from '../input/mode'
 import { shift } from '../input/feel'
 import { glide, headingTo } from '../input/glide'
 import { bump } from '../input/highlight'
 import { isCalm, useLight } from '../lib/light'
 import { isCouch, useCouch } from '../input/couch'
-import { playsIn, type Playing } from '../player/whatPlays'
+import type { Playing } from '../player/whatPlays'
 import { PlayLine } from './PlayLine'
 import { FILLER_STEP, buildBlocks, blockAt, type Block } from './blocks'
-import { ChannelCell, ProgrammeCell, NowButton } from './cells'
+import { ChannelCell, NowButton } from './cells'
+import { GuideRow } from './GuideRow'
 import { fitTexts } from './inSight'
 import { HScrollBar } from './HScrollBar'
 import { useDrag, useHold } from './drag'
@@ -109,7 +107,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   const hscroller = useRef<HTMLDivElement>(null)
   const ticksRef = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
-  const size = useElementSize(scroller)
+  const size = useElementSize(scroller, 'guide')
   /** Reads and moves the two scrollers as if they were one */
   const sp = useMemo(() => ({
     get scrollLeft () { return hscroller.current?.scrollLeft ?? 0 },
@@ -128,10 +126,6 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   const headerW = narrow ? 76 : 210
   const now = useNow(15_000)
   const epgVersion = useEpgVersion()
-  const progGame = useSports((s) => s.progGame)
-  useSports((s) => s.updated)
-  const hidden = useHidden()
-  const kindsOn = useSettings((s) => s.guideKinds)
 
   // Fixed time range for this mount (re-anchored hourly)
   const anchorHour = Math.floor(now / HOUR)
@@ -152,12 +146,21 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   // into view (every two rows / half hour, with rows and an hour either side already drawn), not on every frame
   // of a scroll.
   // That keeps scrolling smooth, touch especially. The time button follows the exact position itself.
-  const [scroll, setScroll] = useState({ left: 0, top: 0 })
   const raf = useRef(0)
   const chunkW = Math.max(60, pxPerHour / 2)
   const quantize = (left: number, top: number) => ({
     left: Math.floor(left / chunkW) * chunkW,
     top: Math.floor(top / (rowHeight * 2)) * rowHeight * 2,
+  })
+  /** Where it opens: on the channel that plays, if it is in the list */
+  const opensAt = () => {
+    const row = Math.max(0, channels.findIndex((c) => c.id === playing?.id))
+    return { row, left: halfHourX(), top: Math.max(0, row * rowHeight - rowHeight * 2) }
+  }
+  // (from the first time it is drawn: it was drawn at twelve hours ago first, and then once more)
+  const [scroll, setScroll] = useState(() => {
+    const at = opensAt()
+    return quantize(at.left, at.top)
   })
   const quantizeRef = useRef(quantize)
   quantizeRef.current = quantize
@@ -169,7 +172,7 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   const markProgrammatic = (ms = 700) => { programmaticUntil.current = performance.now() + ms }
 
   /** The left edge the texts were last fitted to: where the guide is heading, so a step is fitted once */
-  const edge = useRef(0)
+  const edge = useRef(scroll.left)
   const fit = () => {
     const cut = gridRef.current?.getElementsByClassName('g-prog cut')
     if (cut) fitTexts(cut, edge.current)
@@ -277,11 +280,11 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     if (!el || !size.width || !channels.length) return
     if (didInit.current) return
     didInit.current = true
-    const row = Math.max(0, channels.findIndex((c) => c.id === playing?.id))
-    setFocus({ row, t: Date.now() })
+    const at = opensAt()
+    setFocus((f) => (f.row === at.row ? f : { row: at.row, t: Date.now() }))
     markProgrammatic()
-    el.scrollLeft = halfHourX()
-    el.scrollTop = Math.max(0, row * rowHeight - rowHeight * 2)
+    el.scrollLeft = at.left
+    if (at.top) el.scrollTop = at.top
     onScroll()
   }, [size.width, channels, playing?.id, xOf, rowHeight, headerW, onScroll, halfHourX])
 
@@ -773,7 +776,15 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
   // step by step, and a console is glad of every row it doesn't have to keep
   const couch = useCouch()
   const light = useLight()
-  const [above, below, ahead] = light ? [1, 2, 1] : couch ? [2, 4, 1] : [5, 8, 2]
+  // (a weak device draws what shows first, and the rows beyond it once that is on the screen)
+  const [whole, setWhole] = useState(!light)
+  const begun = !!size.height && channels.length > 0
+  useEffect(() => {
+    if (whole || !begun) return
+    const t = setTimeout(() => startTransition(() => setWhole(true)), 250)
+    return () => clearTimeout(t)
+  }, [whole, begun])
+  const [above, below, ahead] = !whole ? [0, 0, 1] : light ? [1, 2, 1] : couch ? [2, 4, 1] : [5, 8, 2]
   const firstRow = Math.max(0, Math.floor(scroll.top / rowHeight) - above)
   const lastRow = Math.min(channels.length - 1, Math.ceil((scroll.top + viewH) / rowHeight) + below)
   const t0 = tOf(scroll.left) - HOUR * 1.5
@@ -784,35 +795,15 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     const ch = channels[r]
     if (!ch) continue
     const blocks = blocksFor(ch)
-    const on = playing?.id === ch.id ? playing : null
-    const loading = ch.epgKey ? epg.get(ch.epgKey) === undefined : false
-    const cells = []
-    let i = blockAt(blocks, t0)
-    for (; i < blocks.length && blocks[i].start < t1; i++) {
-      const b = blocks[i]
-      if (b.stop <= t0) continue
-      const focused = kbd && r === focusRow && i === focusedIdx
-      const flashed = !!flash && r === flash.row && i === focusedIdx
-      const p = b.p
-      const gid = p && ch.epgKey ? progGame.get(`${ch.epgKey}|${p.start}`) : undefined
-      const game = gid ? gameById(gid) : undefined
-      const mk = p ? marks?.get(`${ch.id}|${p.start}`) : undefined
-      const x = xOf(b.start)
-      const w = xOf(b.stop) - x
-      // The left edge runs through it, or will before the guide is drawn again
-      const cut = x < scroll.left + chunkW * ahead && x + w > scroll.left
-      cells.push(
-        <ProgrammeCell key={b.start} row={r} block={b} x={x} w={w} h={rowHeight} now={now} cut={cut}
-          kind={kindsOn ? p?.genre : undefined}
-          focused={focused} flashed={flashed} loading={loading}
-          playing={!!on && playsIn(on, b, now)} device={on?.device}
-          archive={!!p && b.stop <= now && canCatchup(ch, p.start, now)}
-          remind={!!mk?.has('remind')} record={!!mk?.has('record')}
-          badge={game ? scoreLine(game, hidden(game)) : undefined} badgeLive={game?.state === 'in'}
-          onPick={pickProgramme} onMenu={onMenu && p ? menuProgramme : undefined} />,
-      )
-    }
-    rows.push(<div key={ch.id} className="g-row" style={{ top: r * rowHeight, height: rowHeight }}>{cells}</div>)
+    rows.push(
+      <GuideRow key={ch.id} row={r} ch={ch} blocks={blocks} rangeStart={rangeStart} pxPerHour={pxPerHour}
+        from={t0} to={t1} cutFrom={scroll.left} cutTo={scroll.left + chunkW * ahead} h={rowHeight} now={now}
+        focusedIdx={kbd && r === focusRow ? focusedIdx : -1}
+        flashedIdx={flash && r === flash.row ? focusedIdx : -1}
+        loading={!!ch.epgKey && epg.get(ch.epgKey) === undefined}
+        playing={playing?.id === ch.id ? playing : null} marks={marks}
+        onPick={pickProgramme} onMenu={onMenu ? menuProgramme : undefined} />,
+    )
   }
 
   const headers = []
@@ -829,7 +820,11 @@ export const Guide = memo(forwardRef<GuideHandle, Props>(function Guide (
     )
   }
 
-  const { labels, dayLines } = timeLabels(Math.max(rangeStart, t0), Math.min(rangeEnd, t1), now, xOf)
+  // (the same for as long as the hours are: a step down the channels doesn't write them all again)
+  const { labels, dayLines } = useMemo(
+    () => timeLabels(Math.max(rangeStart, t0), Math.min(rangeEnd, t1), now, xOf),
+    [rangeStart, rangeEnd, t0, t1, now, xOf]
+  )
   const nowX = xOf(now)
 
   return (

@@ -22,7 +22,10 @@ import { RemoteTunerSource, RemoteFileSource } from './remoteSources'
 import { fromMpegts, type MediaDetails, type AudioFixInfo } from './mediaInfo'
 import { keyframeBefore, type ByteSource } from './source'
 import { SLOWER, mayBegin, stillFilling } from './cushion'
-import { NOT_SUPPORTED, TsPlayback } from './TsPlayback'
+import { NOT_SUPPORTED, timestampBaseOf, TsPlayback } from './TsPlayback'
+import type { TsEngine, TsPlaybackEvents } from './tsEngine'
+import { OwnTs } from './ownTs'
+import { byOwnPlayer, held, ownFailed, ownShows } from './ownPlayer'
 import { tooMuch } from './keepsUp'
 import { isLight } from '../lib/light'
 import { BehindLive } from './behindLive'
@@ -131,7 +134,7 @@ export class PlayerController {
   readonly recovery = new Recovery(this)
   readonly video: HTMLVideoElement
   source: ByteSource | null = null
-  ts: TsPlayback | null = null
+  ts: TsEngine | null = null
   private hls: Hls | null = null
   private mp: mpegts.Player | null = null
   token = 0
@@ -204,6 +207,8 @@ export class PlayerController {
     })
     v.addEventListener('error', () => this.onVideoError())
     setInterval(() => this.update(), 500)
+    // (in step with another device goes by the stream's own clock, which only the page's player tells)
+    held.push(() => this.led || this.leads)
     window.addEventListener('pagehide', (e) => {
       this.saveProgress(true)
       this.watch.end()
@@ -442,7 +447,9 @@ export class PlayerController {
     } else Object.assign(body, { kind: 'recording', id: item.recording.id })
     set({ recording: null })
     // (what plays it is fetched while the server is asked, not after: it may be the first thing that is played)
-    if (item.kind !== 'movie' && item.kind !== 'episode' && !nativeHlsOnly()) loadMpegts().catch(() => undefined)
+    const own = item.kind === 'live' && byOwnPlayer(item.channel.id)
+    const file = item.kind === 'movie' || item.kind === 'episode'
+    if (!file && !nativeHlsOnly() && !own) loadMpegts().catch(() => undefined)
     // something locked asks for the parental PIN first, then plays
     const asking = this.asking = new AbortController()
     const plan = await withUnlock(async () => {
@@ -556,6 +563,7 @@ export class PlayerController {
           // A picture this browser can't decode (HEVC on most): ask the server to convert it
           if (
             m.videoCodec
+            && !ownShows(item.kind === 'live' ? item.channel.id : '', m.videoCodec)
             && !caps.video.includes(m.videoCodec === 'hevc' ? 'hevc' : m.videoCodec)
             && /^(hevc|mpeg2video|vc1|av1|vp9)$/.test(m.videoCodec)
             && !get().quality
@@ -836,7 +844,7 @@ export class PlayerController {
     const source = this.source!
     const token = this.token
     try {
-      this.mpegtsLib ??= await loadMpegts()
+      if (!this.byOwn()) this.mpegtsLib ??= await loadMpegts()
     } catch (e) {
       if (token === this.token) {
         this.recovery.fail("Part of the player didn't load. Check the connection, and try again.", errMsg(e))
@@ -849,16 +857,41 @@ export class PlayerController {
     this.startTsAt(snapped)
   }
 
+  /** Is what plays for the TV app's own player (ownPlayer.ts)? Live channels are. */
+  private byOwn () {
+    const { item } = get()
+    return item?.kind === 'live' && !!this.remote && this.source === this.remote && byOwnPlayer(item.channel.id)
+  }
+
+  /** What plays with the app's own player has to be the browser's from now on */
+  otherPlayer () {
+    const at = this.ts && this.remote && this.source?.live ? this.ts.playheadTime : undefined
+    if (at !== undefined && this.ts instanceof OwnTs && !this.byOwn()) void this.startTs(this.source!.offsetAt(at))
+  }
+
   private startTsAt (offset: number) {
     const source = this.source!
+    const own = this.byOwn()
+    // (it may have been for the app's own player when this was asked for)
+    if (!own && !this.mpegtsLib) { void this.startTs(offset); return }
     const mpegts = this.mpegtsLib!
     this.dropTs()
     const discs = (source as RemoteTunerSource).discontinuities
     const token = this.token
-    this.ts = new TsPlayback(mpegts, this.video, source, offset, {
+    const events: TsPlaybackEvents = {
       onMedia: (m) => this.setMedia(m, token),
       onError: (msg, format) => {
         if (token !== this.token) return
+        const { item } = get()
+        if (own && format && item?.kind === 'live') {
+          // (the page's player has what is then left to try, a smaller picture or another version included)
+          ownFailed(item.channel.id)
+          this.recovery.report("the app's own player gave up", msg)
+          const at = this.ts ? source.offsetAt(this.ts.playheadTime) : offset
+          this.resetMedia()
+          void this.startTs(at)
+          return
+        }
         if (format && this.recovery.instead(this.currentSeconds(), msg)) return
         // Live streams glitch (bad packets, timestamp jumps): restart from where we are a few times before giving up
         const now = Date.now()
@@ -876,8 +909,14 @@ export class PlayerController {
       },
       onRestart: (at) => { if (token === this.token) { this.resetMedia(); this.startTsAt(at) } },
       onEnded: () => { if (token === this.token) this.onEnded() },
+    }
+    if (own) this.ts = new OwnTs(this.video, this.remote!, offset, events)
+    else {
       // (one exactly where this player begins is what it began for)
-    }, discs ? (pos) => discs.find((d) => d > offset && d >= pos) : undefined)
+      const next = discs ? (pos: number) => discs.find((d) => d > offset && d >= pos) : undefined
+      this.ts = new TsPlayback(mpegts, this.video, source, offset, events, next)
+    }
+    if (source.live) set({ engine: (own ? "the app's own player" : 'mpegts.js') + ' + server timeshift' })
     if (source.live) void this.beginLive(token)
     else void this.safePlay()
   }
@@ -886,7 +925,8 @@ export class PlayerController {
   private async beginLive (token: number) {
     const { ts, video } = this
     if (!ts) return
-    const careful = () => isLight() || this.led || this.leads
+    // (the TV's own player has nothing else to do at the start, however weak the device)
+    const careful = () => (isLight() && !(ts instanceof OwnTs)) || this.led || this.leads
     const here = () => token === this.token && this.ts === ts
     // (counted from the first picture that is here: a channel that takes its time has none to show before that)
     let first = 0
@@ -1103,7 +1143,9 @@ export class PlayerController {
    */
   person: (did: PersonDid) => boolean = () => false
   /** …and what is played next, and whether an intro is skipped by itself, is for that other device too */
-  led = false
+  get led () { return this.follows }
+  set led (on: boolean) { this.follows = on; this.otherPlayer() }
+  private follows = false
 
   /** Somebody here picked a place in a film (s): a click on a line, a button that skips a part */
   goTo (to: number) { if (!this.person({ what: 'seek', to })) this.seek(to) }
@@ -1315,12 +1357,8 @@ export class PlayerController {
     // A programme from the archive: the stream's own timestamps, as for a channel. Whether two devices were sent
     // the same ones is for whoever compares them to find out: some providers count each copy from nought.
     if (kind === 'catchup') {
-      try {
-        const base = (this.mp as any)?._transmuxer?._controller?._remuxer?.getTimestampBase?.()
-        return typeof base === 'number' && Number.isFinite(base) && base >= 0 ? base / 1000 : undefined
-      } catch {
-        return undefined
-      }
+      const base = timestampBaseOf(this.mp)
+      return base === undefined ? undefined : base / 1000
     }
     if (this.source) {
       const base = this.ts?.timestampBase
@@ -1787,7 +1825,9 @@ export class PlayerController {
   /** Whether it still counts as live, or somebody has gone back in it */
   private behind = new BehindLive()
   /** Another device keeps in step with this one (app/together.ts): two qualities have two clocks */
-  leads = false
+  get leads () { return this.followed }
+  set leads (on: boolean) { this.followed = on; this.otherPlayer() }
+  private followed = false
 
   private update () {
     const s = get()

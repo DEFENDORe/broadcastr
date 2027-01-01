@@ -4,6 +4,7 @@
 
 import type MpegtsLib from 'mpegts.js'
 import { isLight } from '../lib/light'
+import { TsEngine, type TsPlaybackEvents } from './tsEngine'
 import { fromMpegts } from './mediaInfo'
 import type { ByteSource } from './source'
 import { TunerGoneError } from './remoteSources'
@@ -21,44 +22,31 @@ const SMALL = 48 * 1024
 /** The browser's number for "I can't play that" (a DOMException's), as the library passes it on */
 export const NOT_SUPPORTED = 9
 
-export interface TsPlaybackEvents {
-  onMedia?: (m: import('./mediaInfo').MediaDetails) => void
-  /** `format`: it isn't damaged, this browser can't play such a picture or sound at all */
-  onError: (msg: string, format?: boolean) => void
-  /** Reached a discontinuity (stream reconnected); caller should restart at `offset`. */
-  onRestart: (offset: number) => void
-  onEnded: () => void
-}
-
-/** Seconds of what plays that are in hand from here on */
-export function inHand (v: HTMLVideoElement) {
-  const b = v.buffered
-  for (let i = 0; i < b.length; i++) {
-    if (b.start(i) <= v.currentTime + 0.5 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime
+/** TsPlayback.timestampBase, of any player of the library's */
+export function timestampBaseOf (player: unknown): number | undefined {
+  try {
+    const base = (player as any)?._transmuxer?.timestampBase?.()
+    return typeof base === 'number' && Number.isFinite(base) && base >= 0 ? base : undefined
+  } catch {
+    return undefined
   }
-  return b.length ? b.end(b.length - 1) - v.currentTime : 0
 }
 
-export class TsPlayback {
+export class TsPlayback extends TsEngine {
   private player: MpegtsLib.Player | null = null
   private ctrl = new AbortController()
-  /** Offset playback started at */
-  readonly startOffset: number
-  /** video.currentTime at the moment the first frame played */
-  private baseCurrentTime: number | null = null
-  delivered = 0
   /** Bytes left out on the way (fallen out of the back of the server's buffer) */
   private skipped = 0
 
   constructor (
     mpegts: typeof MpegtsLib,
-    private video: HTMLVideoElement,
-    private source: ByteSource,
+    video: HTMLVideoElement,
+    source: ByteSource,
     startOffset: number,
     private ev: TsPlaybackEvents,
     nextBoundary: (pos: number) => number | undefined = () => undefined
   ) {
-    this.startOffset = startOffset
+    super(video, source, startOffset)
     const self = this
     const signal = this.ctrl.signal
 
@@ -180,17 +168,7 @@ export class TsPlayback {
     })
     this.player.attachMediaElement(video)
     this.player.load()
-    video.addEventListener('playing', this.onPlaying)
   }
-
-  private onPlaying = () => {
-    if (this.baseCurrentTime === null) {
-      const b = this.video.buffered
-      this.baseCurrentTime = b.length ? Math.min(b.start(0), this.video.currentTime) : this.video.currentTime
-    }
-  }
-
-  bufferedAhead () { return inHand(this.video) }
 
   private lastTime = { at: 0, time: -1 }
   /** Has the picture stood still for a second and a half, though it should be running? */
@@ -203,54 +181,16 @@ export class TsPlayback {
     return now - this.lastTime.at > 1500
   }
 
-  private began: number | undefined
-  /** The wall time of where it began. The server says so once it has something, which may be after this did begin. */
-  private get startTime () {
-    if (this.began !== undefined) return this.began
-    const at = this.source.timeAt(this.startOffset)
-    if (this.source.timed !== false) this.began = at
-    return at
-  }
-
-  /** Has it shown a picture yet? */
-  get started () { return this.baseCurrentTime !== null }
-
-  /** Wall-clock time currently on screen. */
-  get playheadTime () {
-    if (this.baseCurrentTime === null) return this.startTime
-    return this.startTime + this.drift + (this.video.currentTime - this.baseCurrentTime) * 1000
-  }
-
   /**
    * The stream's own timestamp (ms) that the video's time 0 stands for, once the library has settled on it.
    * Every device reads the same bytes, so with it the same frame has the same number everywhere (watching
    * together). It is the library's own business, not something it offers: undefined where it can't be read.
    */
-  get timestampBase (): number | undefined {
-    try {
-      const base = (this.player as any)?._transmuxer?._controller?._remuxer?.getTimestampBase?.()
-      return typeof base === 'number' && Number.isFinite(base) && base >= 0 ? base : undefined
-    } catch {
-      return undefined
-    }
-  }
+  override get timestampBase () { return timestampBaseOf(this.player) }
 
-  private drift = 0
-  /**
-   * Live: what a provider left out is closed up (nobody sees a hole), so over an evening of reconnects
-   * the clock of what is on screen falls behind the real one. The bytes know better: what was last
-   * read has a time of its own, and what is in hand is that much ahead of the screen.
-   */
-  settle () {
-    const ahead = this.bufferedAhead()
-    if (this.baseCurrentTime === null || ahead < 0.5 || ahead > 15) return
-    const off = this.source.timeAt(this.delivered) - ahead * 1000 - this.playheadTime
-    if (Math.abs(off) > 8000) this.drift += off
-  }
-
-  destroy () {
+  override destroy () {
     this.ctrl.abort()
-    this.video.removeEventListener('playing', this.onPlaying)
+    super.destroy()
     const p = this.player
     this.player = null
     if (!p) return

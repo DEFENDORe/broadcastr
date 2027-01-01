@@ -1,6 +1,6 @@
 # broadcastr for Android TV
 
-A small Android app that shows the broadcastr web client on an Android TV or Google TV: a TV with it built in, or a box or stick such as a Chromecast with Google TV, a Google TV Streamer or an NVIDIA SHIELD. The web client is the whole app; this shell finds your server, shows it full screen, and does what a page can't: the remote's buttons, Back, keeping the screen on while something plays, and leaving.
+A small Android app that shows the broadcastr web client on an Android TV or Google TV: a TV with it built in, or a box or stick such as a Chromecast with Google TV, a Google TV Streamer or an NVIDIA SHIELD. The web client is the whole app; this shell finds your server, shows it full screen, and does what a page can't: playing live TV with the TV's own video chip, the remote's buttons, Back, keeping the screen on while something plays, and leaving.
 
 **Status: early.** It has been tried on a Fire TV Stick and in the Android TV emulator: "What to check first" below lists what needs checking on others.
 
@@ -31,9 +31,11 @@ A controller paired with the TV works as it does on an Xbox.
 | --- | --- |
 | `app/src/main/java/app/broadcastr/tv/MainActivity.java` | The one screen: the "where is your server?" panel, the WebView with the web client, the remote's buttons. |
 | `app/src/main/java/app/broadcastr/tv/Bridge.java` | What the app and the page say to each other, and only to pages from your server. |
+| `app/src/main/java/app/broadcastr/tv/Picture.java` | The app's own player for live TV, which draws behind the page. Why, and what the page does for it: `docs/internals/player.md`. |
+| `app/src/main/java/app/broadcastr/tv/TunerSource.java` | Reads a channel from the server for it, and goes on at the same byte when the connection broke. |
 | `app/src/main/java/app/broadcastr/tv/Servers.java` | Finds servers on the network and checks that an address is a broadcastr server. |
 | `app/src/main/AndroidManifest.xml` | The app's name, pictures and permissions. |
-| `app/build.gradle.kts` | Its version, and the one library it uses (AndroidX WebKit). |
+| `app/build.gradle.kts` | Its version, and the two libraries it uses (AndroidX WebKit and Media3, both under the Apache License 2.0). |
 
 What the app and the web client say to each other is written down in one place: `packages/web/src/shell/shell.ts`. Buttons from the remote are turned into the controller's in `packages/web/src/input/remote.ts`.
 
@@ -66,6 +68,7 @@ A new release installs over an older one (`-r`), and a test build over an older 
 - **The remote.** Every button of the remote that comes with the TV: arrows, OK, holding OK, Back.
 - **Back.** It should close one thing at a time and never leave the app from inside it; in the side menu the first press closes the video, if there is one, and the second leaves.
 - **A controller**, if there is one: that it moves one step per press, and B goes back once.
+- **Live TV with the TV's own player.** A picture beside the guide, in full screen and in the corner; captions; going back ten seconds; changing channel quickly. If something is wrong, Settings → Playback → "Live TV with this TV's own player" turns it off, and what it ran into is in the server's log.
 - **Video.** Live TV, a movie that plays directly, one the server converts, and one in HEVC (what a TV can play differs a lot).
 - **The Home button** while something plays: it should stop, and the server should show the stream ended (Activity).
 - **How big things are.** The app opens the server's `/tv.html`, like the Xbox app. Settings → General → "Size on this screen" changes it.

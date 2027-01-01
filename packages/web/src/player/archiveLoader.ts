@@ -6,7 +6,7 @@
 
 import type MpegtsLib from 'mpegts.js'
 import { isLight } from '../lib/light'
-import { inHand } from './TsPlayback'
+import { inHand } from './tsEngine'
 
 /** This much (s) is kept in hand: enough for a network that hesitates, and little enough to fit */
 const AHEAD = 45

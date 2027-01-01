@@ -92,7 +92,7 @@ export const TitleGrid = memo(function TitleGrid ({
   items, kind, layout, empty, listKey, category, loading, found,
 }: Props) {
   const parent = useRef<HTMLDivElement>(null)
-  const { width, height } = useElementSize(parent)
+  const { width, height } = useElementSize(parent, 'titles')
   const phone = width < 600
   const list = layout === 'list'
   const light = useLight()

@@ -5,7 +5,8 @@ declare module '*.css'
 
 interface Window {
   /** Present when a WebView app (the Xbox or Android TV app) is showing this page: see src/shell/shell.ts */
-  broadcastrHost?: { platform: string, version: string, /** "Xbox Series S" */ model?: string, tv?: boolean }
+  broadcastrHost?: { platform: string, version: string, /** "Xbox Series S" */ model?: string, tv?: boolean,
+    /** Megabytes */ memory?: number, /** It has a player of its own, for these */ shows?: string[] }
   /** Present on the page around this one when that is tv.html */
   broadcastrTv?: {
     fit: () => void

@@ -11,7 +11,7 @@ const enabledSourceIds = () => appStore.get().sources.filter((s) => s.enabled).m
 /** So many titles and channels are kept in all */
 const MOST = 250_000
 /** By what a list is of; a newer one takes the older one's place, which nobody can ask for any more (`as`) */
-const cache = new Map<string, { p: Promise<unknown>, n: number, as: string }>()
+const cache = new Map<string, { p: Promise<unknown>, n: number, as: string, here?: unknown }>()
 function cached<T> ([key, as]: [string, string], build: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
   if (hit?.as === as) {
@@ -19,10 +19,11 @@ function cached<T> ([key, as]: [string, string], build: () => Promise<T>): Promi
     cache.set(key, hit)
     return hit.p as Promise<T>
   }
-  const entry = { p: build(), n: 0, as }
+  const entry: { p: Promise<unknown>, n: number, as: string, here?: unknown } = { p: build(), n: 0, as }
   cache.delete(key)
   cache.set(key, entry)
   entry.p.then((v) => {
+    entry.here = v
     entry.n = Array.isArray(v) ? v.length : 1
     let total = 0
     for (const e of cache.values()) total += e.n
@@ -58,19 +59,27 @@ const listKey = (of: unknown[], ...versions: unknown[]): [string, string] => {
   ].join('|')]
 }
 
-export function groupsFor (kind: ItemKind): Promise<GroupEntry[]> {
-  const v = appStore.get().versions
-  return cached(
-    listKey(['g', kind], v.groups, v.plays, v[kind === 'live' ? 'channels' : kind === 'movie' ? 'movies' : 'series']),
-    () => backend.groups(kind)
-  )
+/** What `cached` would answer, if that is here already: a page that is come back to begins with it */
+function here<T> ([key, as]: [string, string]): T | undefined {
+  const hit = cache.get(key)
+  return hit?.as === as ? hit.here as T | undefined : undefined
 }
 
-export function channelsFor (groupKey: string, sort: 'provider' | 'name' = 'provider'): Promise<Channel[]> {
+const groupsKey = (kind: ItemKind) => {
   const v = appStore.get().versions
-  if (groupKey === 'recent') return backend.channels(groupKey, sort)
-  return cached(listKey(['ch', groupKey, sort], v.channels), () => backend.channels(groupKey, sort))
+  const items = kind === 'live' ? v.channels : kind === 'movie' ? v.movies : v.series
+  return listKey(['g', kind], v.groups, v.plays, items)
 }
+export const groupsFor = (kind: ItemKind): Promise<GroupEntry[]> => cached(groupsKey(kind), () => backend.groups(kind))
+export const groupsHere = (kind: ItemKind) => here<GroupEntry[]>(groupsKey(kind))
+
+export function channelsFor (groupKey: string, sort: 'provider' | 'name' = 'provider'): Promise<Channel[]> {
+  if (groupKey === 'recent') return backend.channels(groupKey, sort)
+  return cached(channelsKey(groupKey, sort), () => backend.channels(groupKey, sort))
+}
+const channelsKey = (groupKey: string, sort: string) =>
+  listKey(['ch', groupKey, sort], appStore.get().versions.channels)
+export const channelsHere = (groupKey: string, sort: string) => here<Channel[]>(channelsKey(groupKey, sort))
 
 export function vodFor (
   kind: 'movie' | 'series',

@@ -10,13 +10,15 @@
 //     screen. The frame is on the same server, so what the shell gives the outer page is read
 //     from there; messages are also sent and heard there (a shell only listens to the outer one).
 //   - Before any script of the page runs, the shell defines
-//       window.broadcastrHost = { platform, version, model, tv }
-//     platform: 'xbox', 'windows' or 'android'
+//       window.broadcastrHost = { platform, version, model, tv, memory, shows }
+//     platform: 'xbox', 'windows' or 'android'; memory: the device's, in megabytes (Android, after 0.4.0);
+//     shows: it has a player of its own, which shows these kinds of picture (Android, after 0.4.0)
 //   - The page sends it one word at a time (window.chrome.webview.postMessage):
 //       'chooseServer'   show the shell's "where is your server?" screen
 //       'awake:on' / 'awake:off'   keep the screen from dimming while something plays
 //       'buzz:40:50:0'   vibrate the controller being pressed: for 40 ms, the light motor at 50
 //                        percent, the heavy one at 0 (a console's WebView can't reach the motors)
+//       'video:{…}'      what the shell's own player is to do (Android: `OwnPlayer` below)
 //       'focus'          the controller is in use but the page hasn't the system's focus: give it that
 //                        (a console can start the app without; input/focusEvents.ts copes meanwhile)
 //       'leave'          Back had nothing left to close: leave the app, as a TV's apps do (Android)
@@ -32,11 +34,34 @@
 //                        right, ok, playpause, play, pause, stop, rewind, fastforward, channelup,
 //                        channeldown, lastchannel, info, menu. Only the first press is sent: the page times a
 //                        held button itself (input/remote.ts). Back is 'back', as above.
+//       'video:{…}'      how the shell's own player is doing (Android)
 //   - A WebView app shows one server and nothing else: a link to another site goes nowhere, and
 //     there is no folder to save a file to or pick one from. `canOpenLinks` and `canUseFiles` say
 //     so; anything that needs one of them is left off the page there.
 //
 // On a computer there is no shell: the server's tray icon opens the page in the computer's own browser.
+
+/**
+ * The shell's own player, which plays a live channel behind the page (src/player/ownVideo.ts). It is told, each
+ * with the number it was opened by (`id`):
+ *   { do: 'open', path, offset }   a stream of the server's, from this byte on (added to the path as `offset`)
+ *   { do: 'play' | 'pause' | 'close' }, { do: 'volume' | 'rate', to }
+ *   { do: 'place', box, picture, front }   where, in ten-thousandths of the page (x, y, width, height; null: nowhere):
+ *                                          the picture, black round it, in front of the page or behind it
+ *   { do: 'behind', colour }       what is painted behind the page
+ * and says, four times a second and when something changed:
+ *   { stage, time, ahead, at, w, h, shown, lost, first }   opening, buffering, ready or ended; seconds since the
+ *       beginning, and in hand; the byte it has read up to; the picture's size; pictures shown and left out; whether
+ *       the first is on the screen just now
+ *   { caption }   what its closed captions say now
+ *   { error, format }   it has given up; `format`: on what is in it
+ */
+export interface OwnPlayer {
+  /** 'h264', 'hevc', 'mpeg2video' */
+  shows: string[]
+  say: (word: Record<string, unknown>) => void
+  hear: (fn: (word: Record<string, any>) => void) => () => void
+}
 
 export interface Shell {
   /** A WebView app such as the Xbox one */
@@ -49,6 +74,10 @@ export interface Shell {
   about?: string
   /** "Xbox Series S" */
   model?: string
+  /** The device's memory in megabytes, if the shell says */
+  memory?: number
+  /** It has a player of its own */
+  ownPlayer?: OwnPlayer
   /** Show the shell's own "choose a server" screen */
   chooseServer: () => void
   /** Ask for the system's focus, which a browser tells the page about its own focus by */
@@ -75,6 +104,8 @@ function tvPage (): Window | null {
   } catch { return null }
 }
 const outer = tvPage()
+/** tv.html, when it is showing this page */
+export const tvPageAround = () => outer
 
 /** Set when tv.html is showing this page: how large it is drawn can be changed */
 export const tvScreen = outer?.broadcastrTv ?? null
@@ -105,6 +136,8 @@ function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
       platform: host.platform,
       tv: !!host.tv,
       model: host.model || undefined,
+      memory: host.memory || undefined,
+      ownPlayer: host.shows?.length ? ownPlayer(host.shows, say) : undefined,
       about: host.version + (host.model ? ` on ${host.model}` : ''),
       chooseServer: () => say('chooseServer'),
       takeFocus: () => say('focus'),
@@ -117,6 +150,13 @@ function find (): { shell: Shell | null, bridge: WebViewBridge | null } {
   }
   return { shell: null, bridge: null }
 }
+
+const VIDEO = 'video:'
+const ownPlayer = (shows: string[], say: (word: string) => void): OwnPlayer => ({
+  shows,
+  say: (word) => say(VIDEO + JSON.stringify(word)),
+  hear: (fn) => onShellMessage((m) => { if (m.startsWith(VIDEO)) fn(JSON.parse(m.slice(VIDEO.length))) }),
+})
 
 const found = find()
 

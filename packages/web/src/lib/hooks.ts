@@ -31,18 +31,26 @@ export const useEpgVersion = () => useSyncExternalStore((fn) => epg.subscribe(fn
 export const useDataVersion = (...tables: string[]) =>
   useStore(appStore, (s) => tables.map((t) => s.versions[t] || 0).join('.'))
 
-export function useElementSize (ref: RefObject<HTMLElement | null>) {
-  const [size, setSize] = useState({ width: 0, height: 0 })
+/** How large the boxes of some pages were when they were last there */
+const sizes = new Map<string, { width: number, height: number }>()
+
+/**
+ * How large an element is: 0 by 0 until the browser has said so. `as`: a page's own box, which begins as it was the
+ * last time. What is in it is then drawn once, where it was drawn for no size at first and then all over again.
+ */
+export function useElementSize (ref: RefObject<HTMLElement | null>, as?: string) {
+  const [size, setSize] = useState(() => (as && sizes.get(as)) || { width: 0, height: 0 })
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const ro = new ResizeObserver(([e]) => {
       const r = e.contentRect
+      if (as && r.width) sizes.set(as, { width: r.width, height: r.height })
       setSize((s) => (s.width === r.width && s.height === r.height ? s : { width: r.width, height: r.height }))
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ref])
+  }, [ref, as])
   return size
 }
 

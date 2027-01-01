@@ -20,7 +20,8 @@ export function toggleFull (variant: string, whole = false) {
     return
   }
   if (variant === 'full') {
-    leaveScreen(whole)
+    // (the TV layout keeps the screen: there it is only the picture that gets smaller)
+    leaveScreen(whole && !isCouch())
     leaveFull()
     unlockOrientation()
   } else {

@@ -7,6 +7,10 @@ import { settingsSection } from '../../app/nav'
 import { Icon } from '../../ui/Icon'
 import { useEvenness, canEven, chooseEvenness, EVENNESS, type Evenness } from '../../player/evenSound'
 import { openTab } from './IptvManager'
+import { chooseOwnPlayer, ownPlayerStore } from '../../player/ownPlayer'
+import { player } from '../../player/controller'
+import { useStore } from '../../lib/store'
+import { shell } from '../../shell/shell'
 import { Group, Row } from './parts'
 import { SUB_SIZES } from '../../player/Subtitles'
 
@@ -23,6 +27,27 @@ function EvenRow () {
     >
       <select value={even} onChange={(e) => chooseEvenness(e.target.value as Evenness)} aria-label="Even volume">
         {EVENNESS.map(([e, label]) => <option key={e} value={e}>{label}</option>)}
+      </select>
+    </Row>
+  )
+}
+
+/** The Android TV app, which has a player of its own */
+function OwnPlayerRow () {
+  const on = useStore(ownPlayerStore, (s) => s.on)
+  return (
+    <Row
+      label="Live TV with this TV's own player"
+      scope="device"
+      hint="Lighter and smoother, above all on a small stick. Turn it off if channels look wrong here. Even volume, and watching in step with another device, use the other player by themselves."
+    >
+      <select
+        value={on ? 'on' : 'off'}
+        aria-label="Live TV with this TV's own player"
+        onChange={(e) => { chooseOwnPlayer(e.target.value === 'on'); player.otherPlayer() }}
+      >
+        <option value="on">On</option>
+        <option value="off">Off</option>
       </select>
     </Row>
   )
@@ -49,6 +74,7 @@ export function PlaybackSettings () {
             <option value="480p">480p (mobile data)</option>
           </select>
         </Row>
+        {shell?.ownPlayer && <OwnPlayerRow />}
         {canEven() && <EvenRow />}
         <Row
           label="Intros and recaps"

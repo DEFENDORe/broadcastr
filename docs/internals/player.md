@@ -70,6 +70,23 @@ What TMDB knows of what is watched is beside the picture the same way (`player/A
 
 The player asks for the browser's full screen when a picture is made full screen, and leaves it when the picture is made small again only if it was the player that asked (`player/pictureScreen.ts`: `fillScreen`, `leaveScreen`). A window that had the whole screen already keeps it: backing out of a video with a controller used to drop the app into a window. Only the button and the key that are for the screen itself (F) leave it whoever entered it.
 
+The TV layout takes the whole screen and keeps it (`app/couchScreen.ts`, tested). A browser gives it only to a press, so it is taken with the first one and again with the next whenever it was lost; F only makes the picture small there. The ways out are a controller's Menu button, respected until it is pressed again, and leaving the layout with T or in Settings. Moving the mouse puts the layout away and leaves the screen as it is: a nudged table shouldn't shrink the window. Esc is Back there, but a browser keeps it for leaving the full screen unless `navigator.keyboard.lock` has it, which only Chrome and Edge have, and only over https or on `localhost`; elsewhere Esc leaves, and the next press takes the screen back.
+
 ## The full-screen picture is a step in the browser's history
 
 The full-screen picture is a step in the browser's history (`app/steps.ts`, tested), so a phone's Back leaves the picture and not the page behind it. `history.back()` only happens a moment later: never call it, or `pushState`, anywhere else. A TV app has no such step, as its Back is ours.
+
+## The small picture on a Fire TV Stick
+
+The picture in the corner and the one beside the guide were a black box on a Fire TV Stick, while the server saw it play and the whole screen was fine. What the small ones had and the large one didn't: rounded corners, a shadow and a layer of their own. In the Android TV app (`html.android-tv`, `tv-player.css`) they have none of those. Found by comparing, not by seeing the fault: an emulator draws both well.
+
+## The Android TV app has a player of its own
+
+A WebView unpacks a channel in the page and draws it as one more part of that. A Fire TV Stick could do that or a guide, not both. So in that app a live channel is played by Android's own player (Media3, `clients/android`: `Picture.java`), which draws with the TV's video chip, and the page is only told how it goes, four times a second. Films, recordings and catch-up still play in the page.
+
+- **The page's one `<video>` stands for it** (`player/ownVideo.ts`): while it plays, the element's own properties (`currentTime`, `buffered`, `paused`, `play()` …) answer for the app's player, and its events are sent when that does something. `controller.ts` and `recovery.ts` don't know the difference. `OwnTs` has the same face as `TsPlayback` (`tsEngine.ts`): it reads the same bytes of the server's buffer, by their number, and rewinding is starting again at another byte.
+- **The picture is behind the page** (`ownPlace.ts`), which is seen through where it paints nothing (`html.own-picture`, `html.own-docked` in `tv-player.css`). Whatever gets a background over the picture hides it. In the TV layout the page lies over the side menu, so beside the guide there is a hole where the picture is, and the page is painted round it. The small picture in the corner lies over the page's lists: that one the app draws in front of the page, so its words are in a strip under it, and it goes away while a dialog is over it.
+- **When not** (`ownPlayer.ts`): turned off in Settings → Playback; a channel it couldn't play (the page's player gets it at once, and after three such channels all of them, until the app is opened again); even volume and two devices in step, which need the video to be the browser's.
+- **Captions** it reads itself (CEA-608, the first channel) and passes on as words; `Subtitles.tsx` draws them like any other.
+- **Only the channel's own address is opened**: the page says a path, the app puts the server it is showing in front and takes only `/api/tuners/`. It sends the page's sign-in to nobody else, and follows no redirect.
+- The Android TV emulator's video chip (`c2.goldfish.h264.decoder`) stops after some ten pictures, while the sound goes on. That is the emulator: leave it out with a `MediaCodecSelector` to try things there.

@@ -36,6 +36,7 @@ class Video extends EventTarget {
   canPlayType () { return '' }
   querySelectorAll () { return [] }
   appendChild () {}
+  closest () { return null }
 }
 
 const thing = () => ({
@@ -72,6 +73,7 @@ define('screen', { width: 1, height: 1 })
 define('history', { state: null, replaceState () {}, pushState () {} })
 define('addEventListener', window.addEventListener.bind(window))
 define('requestAnimationFrame', (fn) => setTimeout(fn, 16))
+define('cancelAnimationFrame', (n) => clearTimeout(n))
 define('HTMLElement', class {})
 define('ResizeObserver', class { observe () {} disconnect () {} })
 define('MutationObserver', class { observe () {} disconnect () {} })

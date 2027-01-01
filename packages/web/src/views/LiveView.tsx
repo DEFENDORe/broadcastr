@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Channel } from '@broadcastr/core/types'
 import { KINDS, type Kind } from '@broadcastr/core/lib/genre'
-import { channelsFor, groupsFor } from '../data/queries'
+import { channelsFor, channelsHere, groupsFor, groupsHere } from '../data/queries'
 import { useAsync, useDataVersion, useEpgVersion, useNow, useMediaQuery, useSticky } from '../lib/hooks'
 import { useApp, useSettings, toast } from '../app/state'
 import { Guide, type GuideHandle } from '../guide/Guide'
@@ -27,7 +27,8 @@ import { Logo } from '../ui/Logo'
 import { LOCKED_TIP, versionsTip } from '../ui/tips'
 import { fmtTime, HOUR } from '@broadcastr/core/lib/util'
 import { backend } from '../backend'
-import { useStore } from '../lib/store'
+import { createStore, useStore } from '../lib/store'
+import { isLight } from '../lib/light'
 import { openProgrammeMenu } from './programme/ProgrammeMenu'
 import { ProgrammeActions, GameBadge } from './programme/ProgrammeActions'
 import { OnTvBackdrop, OnTvFacts, OnTvPeople, OnTvPoster, useOnTv } from './programme/OnTv'
@@ -48,6 +49,18 @@ import { channelOrder, setChannelOrder } from '../data/channelOrder'
 import { GuideOptions } from '../guide/GuideOptions'
 
 let revealConsumed = 0
+
+/**
+ * What the highlight in the guide is on. Not the page's own state: then every press drew the whole page again, where
+ * only the words about the programme are to change.
+ */
+const selectedStore = createStore<{ sel: { ch: Channel, block: Block | null } | null }>({ sel: null })
+function select (ch: Channel, block: Block | null) {
+  selectedStore.set({ sel: { ch, block } })
+  // (for the hints: OK watches what is on now, and opens what can be done with anything else)
+  const now = Date.now()
+  litStore.set({ now: !block?.p || (block.start <= now && block.stop > now) })
+}
 
 /** The kinds the filter above the guide offers, in its order, with the words for one */
 const FILTERS: Kind[] = ['sports', 'movie', 'series', 'news', 'kids', 'docs', 'music']
@@ -96,18 +109,16 @@ export function LiveView () {
   const version = useDataVersion('groups', 'channels', 'sources', 'favorites', 'epg', 'mygroups')
   const playsVersion = useDataVersion('plays')
   const loadingChannels = useApp((s) => Object.values(s.imports).some((i) => i.kind === 'content'))
-  const [groups, groupsComing, groupsFailed] = useAsync(() => groupsFor('live'), [version, playsVersion], [])
+  const [groups, groupsComing, groupsFailed] = useAsync(
+    () => groupsFor('live'), [version, playsVersion], groupsHere('live') ?? []
+  )
   const [groupKey, setGroupKey] = useState<string | null>(() => localStorage.getItem('broadcastr.liveGroup'))
   const [modeChoice, setMode] = useState<'guide' | 'list'>(() =>
     (localStorage.getItem('broadcastr.liveMode') as 'guide' | 'list') || 'guide')
   const [sort, setSort] = useState(channelOrder)
   const [groupsOpen, setGroupsOpen] = useState(false)
-  const [selected, setSelected] = useState<{ ch: Channel, block: Block | null } | null>(null)
-  // (for the hints: OK watches what is on now, and opens what can be done with anything else)
-  useEffect(() => {
-    const b = selected?.block
-    litStore.set({ now: !b?.p || (b.start <= Date.now() && b.stop > Date.now()) })
-  }, [selected])
+  // (a new visit: nothing is highlighted yet)
+  useState(() => selectedStore.set({ sel: null }))
   const pxPerHour = useSettings((s) => s.guidePxPerHour)
   const rowHeight = useSettings((s) => s.guideRowHeight)
   const streams = usePlayer(streamsOf)
@@ -138,16 +149,26 @@ export function LiveView () {
   const activeKey = groupKey && groups.some((g) => g.key === groupKey)
     ? groupKey
     : firstGroup(groups)
+  const atOnce = (activeKey && channelsHere(activeKey, sort)) || null
   const [loaded, , channelsFailed] = useAsync(
     async () => ({ key: activeKey, list: activeKey ? await channelsFor(activeKey, sort) : [] as Channel[] }),
     [activeKey, sort, version, activeKey === 'recent' ? playsVersion : 0],
-    { key: null as string | null, list: [] as Channel[] }
+    { key: atOnce && activeKey, list: atOnce ?? [] }
   )
   const allChannels = loaded.list
   // Neither the groups nor a first list of channels are here yet: the guide's shape, and no word of there being none
   // Asked for in vain. (A group whose list is here already keeps it: only another group's is not to stand in for it)
   const failed = !groups.length ? groupsFailed : loaded.key !== activeKey ? channelsFailed : null
-  const coming = !failed && !allChannels.length && (activeKey ? loaded.key !== activeKey : groupsComing)
+  // (on a weak device the page itself first, which answers the press, and the guide in it a moment later)
+  const [answered, setAnswered] = useState(!isLight())
+  useEffect(() => {
+    if (answered) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const f = requestAnimationFrame(() => { t = setTimeout(() => setAnswered(true)) })
+    return () => { cancelAnimationFrame(f); clearTimeout(t) }
+  }, [answered])
+  const coming = !answered
+    || (!failed && !allChannels.length && (activeKey ? loaded.key !== activeKey : groupsComing))
   const sportsOn = useSettings((s) => s.sportsEnabled)
   // Only the channels with one kind of programme on right now, if somebody chose a kind (kept while away)
   const [kind, setKind] = useSticky<Kind | ''>('live.kind', '')
@@ -307,8 +328,9 @@ export function LiveView () {
     const hurried = now - s.last < 160
     s.last = now
     clearTimeout(s.timer)
-    if (hurried) s.timer = setTimeout(() => setSelected({ ch, block }), 120)
-    else setSelected({ ch, block })
+    // (a slow device moves the highlight first, and writes the words once that is on the screen)
+    if (hurried || isLight()) s.timer = setTimeout(() => select(ch, block), 120)
+    else select(ch, block)
   }, [])
   const onMenu = useCallback(
     (ch: Channel, b: Block, at: { x: number, y: number }) => openProgrammeMenu(ch, b, at, channels, favIds),
@@ -352,7 +374,7 @@ export function LiveView () {
               in the guide instead; `i` or Enter opens any programme's details either way. */}
           {!compact && (tvPlaying
             ? <PlayingInfo lineup={channels} favIds={favIds} />
-            : <ProgrammeInfo sel={selected} lineup={channels} favIds={favIds} />)}
+            : <SelectedInfo lineup={channels} favIds={favIds} />)}
         </div>
         <div className="toolbar" data-nav-group="toolbar">
           <button
@@ -366,7 +388,7 @@ export function LiveView () {
           <h2 className="toolbar-title">
             {groupName} {!failed && <span className="muted">{channels.length.toLocaleString()}</span>}
           </h2>
-          {couch && tvPlaying ? <Browsing sel={selected} playing={marked} /> : <span className="grow" />}
+          {couch && tvPlaying ? <Browsing playing={marked} /> : <span className="grow" />}
           {/* (favourites are a profile's own, so their order is set here and not in the IPTV Manager) */}
           {favIds && favIds.length > 1 && !couch && (
             <button
@@ -495,7 +517,8 @@ export function LiveView () {
  * line above the guide. (The words beside the picture stay about the picture, and say it already when the
  * highlight is on what plays.)
  */
-function Browsing ({ sel, playing }: { sel: { ch: Channel, block: Block | null } | null, playing: Playing | null }) {
+function Browsing ({ playing }: { playing: Playing | null }) {
+  const sel = useStore(selectedStore, (s) => s.sel)
   const p = sel?.block?.p
   if (sel && playing?.id === sel.ch.id && (!sel.block || playsIn(playing, sel.block, Date.now()))) {
     return <span className="grow" />
@@ -536,6 +559,11 @@ function PlayingInfo ({ lineup, favIds }: { lineup: Channel[], favIds: string[] 
       tag={tag}
     />
   )
+}
+
+/** With nothing on the player: what the highlight is on */
+function SelectedInfo ({ lineup, favIds }: { lineup: Channel[], favIds: string[] | null }) {
+  return <ProgrammeInfo sel={useStore(selectedStore, (s) => s.sel)} lineup={lineup} favIds={favIds} />
 }
 
 function ProgrammeInfo ({ sel, lineup, favIds, tag }: {

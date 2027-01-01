@@ -1,6 +1,7 @@
 // The video libraries are large (~600 KB), so they load on demand (and are preloaded when
 // the browser is idle) instead of delaying the first paint of the app.
 import { nativeHlsOnly } from './engines'
+import { startThread } from './tsThread'
 import type HlsType from 'hls.js'
 import type MpegtsType from 'mpegts.js'
 
@@ -10,7 +11,9 @@ let mpegtsP: Promise<typeof MpegtsType> | null = null
 // (one that didn't load is asked for again the next time: remembered, no channel played until the page was reloaded)
 export const loadHls = () => (hlsP ??= import('hls.js').then((m) => m.default)
   .catch((e) => { hlsP = null; throw e }))
-export const loadMpegts = () => (mpegtsP ??= import('mpegts.js').then((m) => (m as any).default ?? m)
+/** mpegts.js, and the thread it unpacks a channel on */
+export const loadMpegts = () => (mpegtsP ??= Promise.all([import('mpegts.js'), startThread()])
+  .then(([m]) => (m as any).default ?? m)
   .catch((e) => { mpegtsP = null; throw e }))
 
 export function preloadPlayers () {

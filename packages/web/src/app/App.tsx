@@ -25,6 +25,7 @@ import { PlayerFrame } from '../player/PlayerFrame'
 import { RemoteBar } from '../ui/Remote'
 import { LiveView } from '../views/LiveView'
 import { GlobalDialogs } from '../views/programme/ProgrammeDialog'
+import { installCouchScreen } from './couchScreen'
 import { installShortcuts } from './shortcuts'
 import { NAV, SETTINGS_ITEM, pageName } from './sections'
 import { useTheme } from './theme'
@@ -79,6 +80,7 @@ export function App () {
     meta.setAttribute('content', phone && bar ? bar : theme === 'light' ? '#f4f6f9' : '#0d1117')
   }, [theme, phone])
   useEffect(() => installShortcuts(), [])
+  useEffect(() => installCouchScreen(), [])
   // (for what lies over the picture and is turned with it on a phone held upright: see `OnTop`)
   useEffect(() => {
     document.documentElement.classList.toggle('picture-full', item && mode === 'full')

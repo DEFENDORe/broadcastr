@@ -12,14 +12,9 @@ import { firstPress } from '../player/mediaKeys'
 import { pipSupported, togglePip } from '../player/pip'
 import { toLastChannel } from '../player/lastChannel'
 import { typeDigit } from '../player/Typed'
-import { onShellMessage, screenDoc } from '../shell/shell'
+import { onShellMessage } from '../shell/shell'
+import { giveBackScreen, wholeScreen } from './couchScreen'
 import { navStore, navigate } from './nav'
-
-/** The app's window over the whole screen, or back (the player has its own button for that) */
-function wholeScreen () {
-  if (screenDoc.fullscreenElement) screenDoc.exitFullscreen().catch(() => undefined)
-  else screenDoc.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => undefined)
-}
 
 /** Held this long (ms), the video's button closes it */
 const HOLD_TO_CLOSE = 550
@@ -102,7 +97,7 @@ export function installShortcuts () {
     if (!/^(Media|Channel)/.test(e.key) && dialogOnTop()) return
     // The TV layout, and back (not while a film fills the screen: there the layout makes no difference)
     if ((e.key === 't' || e.key === 'T') && !e.repeat && !inFull && toggleCouch()) {
-      if (isCouch()) { usingKeyboard(); enterPage() }
+      if (isCouch()) { usingKeyboard(); enterPage() } else giveBackScreen()
       e.preventDefault()
       return
     }
